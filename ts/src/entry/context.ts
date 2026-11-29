@@ -6,6 +6,7 @@ import {createNativeHost, nativeLaunchParams, onNativeLaunch} from '../mobile/in
 import {createPortalAccess} from '../portal/access'
 import {createSignInCache} from './cache'
 import {dsmLinkOpener, withDsmLinks} from './dsm-links'
+import {openInPlace} from './navigate'
 
 export interface AppContextOptions extends Partial<Omit<Context, 'call' | 'batch' | 'files' | 'portal'>> {
  packageId: string
@@ -140,7 +141,7 @@ export function createAppContext(options: AppContextOptions): Context {
  const openDsm = dsmLinkOpener(at.origin)
  const baseHost = options.host ?? withDsmLinks(createNativeHost({dsmStandalone: true, dsmLanguage: options.lang ?? null, appLocale: locale}), openDsm)
  const cache = createSignInCache(options.packageId)
- const navigate = options.navigate ?? (url => location.replace(url))
+ const navigate = options.navigate ?? openInPlace
  if(options.user?.name && session.token()) cache.set('entry', session.token()!, {
   user: options.user.name, admin: options.user.isAdmin, lang: options.lang, locale,
  })

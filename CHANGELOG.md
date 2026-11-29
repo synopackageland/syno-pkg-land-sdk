@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The entry's default sign-out now reloads the page's address instead of replacing the page with it. With a hash route (`entry.html#/notes/42`), `location.replace` to the same address only moved to the fragment, so the page stayed as it was and sign-out looked like it did nothing. The App's route is kept. The entry boot's default navigation does the same for its own address; a custom `AppContextOptions.navigate` or `EntryPageOptions.navigate` is called as before. See [entry pages](docs/entry-page.md#sign-out).
+
 ## 0.53.68 (2026-11-28)
 
 - Add `HandleIntegration(...).AllowCrossSiteNavigation()`. A route that opts in accepts top-level cross-site navigations (GET/HEAD and form POST), such as payment returns and links opened from mail or chat, and strips Cookie, X-SYNO-TOKEN and SynoToken before the handler runs. Routes without the opt-in and ordinary RPC keep refusing cross-site requests.

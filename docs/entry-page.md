@@ -107,7 +107,10 @@ route as `route` when the query names none. On DSM 7.3.2, both sign-ins kept
 Without a host of its own, the entry's `ctx.host.signOut()` clears this
 package's sign-in cache, signs out of DSM (`SYNO.API.Auth` `logout`) and then
 opens the address the page shows, now without a session, through the
-`navigate` option (default `location.replace`). That page takes the same
+`navigate` option. The default reloads the page when the address is the one
+it shows, hash route included, and otherwise uses `location.replace`;
+replacing a page with its own address and a fragment would only move to the
+fragment and leave the App signed in on screen. That page takes the same
 sign-in hand-off as a first open without a session: the entry page
 (`ui.launch: new-page`) and a short path go to DSM's App start, whose sign-in
 opens the App again; a portal alias shows the App's branded sign-in. The App's

@@ -200,3 +200,33 @@ test('a host the page brings keeps its own sign-out', () => {
  ctx.host.signOut?.()
  expect(host.signOut).toHaveBeenCalledOnce()
 })
+
+// Without a navigate of its own, sign-out reloads the address the page shows.
+// location.replace to the same address only moves to its fragment, so a page
+// with a hash route would stay as it was, still looking signed in.
+function stubLocation(href: string) {
+ const reload = vi.fn(), replace = vi.fn()
+ vi.spyOn(window, 'location', 'get').mockReturnValue({...window.location, href, reload, replace} as Location)
+ return {reload, replace}
+}
+
+test.each([
+ ['with a hash route', `${pageURL}#/notes/42`],
+ ['without a hash', `${pageURL}?link=%2Fnotes%2F42`],
+])('sign-out reloads the page %s', async (_name, shown) => {
+ const ctx = createAppContext({packageId: 'ExampleApp', build: 'b', token: 't', pageURL, fetch: vi.fn(async () => json({}))})
+ const {reload, replace} = stubLocation(shown)
+ ctx.host.signOut?.()
+ await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce())
+ expect(replace).not.toHaveBeenCalled()
+})
+
+test('a navigate the page brings gets the address, hash included, and nothing reloads', async () => {
+ const navigate = vi.fn<(url: string) => void>()
+ const ctx = createAppContext({packageId: 'ExampleApp', build: 'b', token: 't', pageURL, navigate, fetch: vi.fn(async () => json({}))})
+ const {reload, replace} = stubLocation(`${pageURL}#/notes/42`)
+ ctx.host.signOut?.()
+ await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith(`${pageURL}#/notes/42`))
+ expect(reload).not.toHaveBeenCalled()
+ expect(replace).not.toHaveBeenCalled()
+})

@@ -5,6 +5,7 @@ import {dsmLaunchParamText, dsmLaunchURL, launchRoute} from '../launch'
 import {uiLocale} from '../i18n'
 import {createSignInCache} from './cache'
 import {createAppContext, entryLaunchParams, entryURLs, pathPagePrefix, statusEndpoint, statusFetch, type AppContextOptions} from './context'
+import {openInPlace} from './navigate'
 import {fetchEntryToken} from './token'
 import {readDsmLanguage} from './language'
 
@@ -144,7 +145,7 @@ export async function bootEntryPage(options: EntryPageOptions): Promise<Context 
  }
  const request = options.fetch ?? globalThis.fetch
  const urls = entryURLs(options.packageId, at.href, options.pathPages)
- const navigate = options.navigate ?? (url => location.replace(url))
+ const navigate = options.navigate ?? openInPlace
  const ingress = statusEndpoint(options.packageId, at.href, options.daemonIngress)
  // Below DSM's alias the prefix is the alias; otherwise the declared default.
  const prefix = new URL(urls.base).pathname
