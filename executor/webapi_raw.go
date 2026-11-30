@@ -377,7 +377,7 @@ func (e *Executor) rawGrantCodeLocked(d Delegation) string {
 // WebAPIRaw uses the same fixed argv and input validation as JSON, with
 // an explicitly streaming command instead of the bounded JSON command buffer.
 func (d *liveDSM) WebAPIRaw(ctx context.Context, runner, api, method string, version int, params map[string]any, out io.Writer) error {
-	raw, err := json.Marshal(params)
+	raw, err := webAPIJSON(params)
 	if err != nil || runner == "" || !validWebAPINames(api, method) || version < 1 || version > 65535 {
 		return errCGI
 	}

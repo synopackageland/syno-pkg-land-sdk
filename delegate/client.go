@@ -87,13 +87,34 @@ func Local(packageID string) *Client {
 	}
 }
 
+// MaxWebAPIParams bounds a webapi.call params object, measured as JSON
+// without HTML escaping (see wireJSON): Linux caps one synowebapi argv string
+// at 128 KiB. Measure with an Encoder using SetEscapeHTML(false), not
+// json.Marshal, whose \u003c escapes make <, > and & cost six bytes each.
+const MaxWebAPIParams = 128 << 10
+
 // requestLimit is the request line an op may send: root programs take params
-// of up to a mebibyte.
+// of up to a mebibyte, and webapi.call its params plus the ordinary frame.
 func requestLimit(op string) int {
 	if op == "root.run" || op == "root.start" {
 		return MaxRootRequest
 	}
+	if op == "webapi.call" {
+		return MaxFrame + MaxWebAPIParams
+	}
 	return MaxFrame
+}
+
+// wireJSON encodes a request without HTML escaping. Escaping changes no JSON
+// value; it only inflates <, > and & (for example HTML mail bodies) sixfold.
+func wireJSON(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 
 // timeoutFor lets root.run wait for its program.
@@ -179,14 +200,14 @@ func (c *Client) callOnce(parent context.Context, op string, auth map[string]str
 	if c == nil || c.Socket == "" {
 		return fail(CodeExecutorUnavailable)
 	}
-	p, e := json.Marshal(params)
+	p, e := wireJSON(params)
 	if e != nil {
 		return fail(CodeInvalidRequest)
 	}
 	if params == nil {
 		p = []byte("{}")
 	}
-	preflight, e := json.Marshal(Request{V: 1, Op: op, Auth: auth, Params: p})
+	preflight, e := wireJSON(Request{V: 1, Op: op, Auth: auth, Params: p})
 	if e != nil {
 		return fail(CodeInvalidRequest)
 	}
@@ -277,7 +298,7 @@ func exchange(parent, ctx context.Context, conn net.Conn, op string, auth map[st
 	if _, ok := parent.Deadline(); ok {
 		deadlineMS = remaining.Milliseconds()
 	}
-	b, e := json.Marshal(Request{V: 1, Op: op, Auth: auth, Params: p, DeadlineMS: deadlineMS})
+	b, e := wireJSON(Request{V: 1, Op: op, Auth: auth, Params: p, DeadlineMS: deadlineMS})
 	if e != nil {
 		return fail(CodeInvalidRequest)
 	}

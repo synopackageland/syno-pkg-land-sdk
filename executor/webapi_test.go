@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"reflect"
 	"strings"
 	"testing"
@@ -110,7 +112,7 @@ func TestWebAPIFailsClosed(t *testing.T) {
 		{"compound injection", "INVALID_REQUEST", map[string]any{"params": map[string]any{"compound": []any{map[string]any{"api": "SYNO.Core.User"}}}}, nil},
 		{"leading underscore", "INVALID_REQUEST", map[string]any{"params": map[string]any{"_sid": "secret"}}, nil},
 		{"key syntax", "INVALID_REQUEST", map[string]any{"params": map[string]any{"a=b": "x"}}, nil},
-		{"large params", "REQUEST_TOO_LARGE", map[string]any{"params": map[string]any{"value": strings.Repeat("a", 33<<10)}}, nil},
+		{"large params", "REQUEST_TOO_LARGE", map[string]any{"params": map[string]any{"value": strings.Repeat("a", maxWebAPIParams)}}, nil},
 		{"wrong job", "DELEGATION_DENIED", map[string]any{"job_id": "other"}, nil},
 		{"account disabled", "INELIGIBLE", nil, func(e *Executor, f *webDSM) { f.user.Expired = "now" }},
 		{"uid reused", "INELIGIBLE", nil, func(e *Executor, f *webDSM) { f.user.UID++ }},
@@ -369,5 +371,41 @@ func TestWebAPIControlParamsNeverReachArgv(t *testing.T) {
 				t.Fatalf("dispatched %q", c.args)
 			}
 		})
+	}
+}
+
+// TestWebAPIHTMLParamsFrame sends 100 KiB of unescaped <, > and & in one
+// webapi.call frame: the frame may exceed 64 KiB, the params reach DSM
+// unchanged, and a frame whose params exceed 128 KiB is refused.
+func TestWebAPIHTMLParamsFrame(t *testing.T) {
+	e, f := webSetup(t)
+	id := webGrant(t, e, false)
+	send := func(body string) Response {
+		params := `{"delegation_id":"` + id + `","job_id":"job1","api":"SYNO.Cal.Event","method":"create","version":6,"params":{"body":"` + body + `"}}`
+		line := `{"v":1,"op":"webapi.call","params":` + params + "}\n"
+		a, z := net.Pipe()
+		go func() {
+			defer a.Close()
+			e.Connection(context.Background(), a, 100, func(net.Conn) (int, error) { return 100, nil })
+		}()
+		go z.Write([]byte(line))
+		reply, _ := bufio.NewReader(z).ReadBytes('\n')
+		z.Close()
+		var out Response
+		json.Unmarshal(reply, &out)
+		return out
+	}
+	body := strings.Repeat("<b>&amp;</b>", 100<<10/12)
+	if r := send(body); !r.OK || f.params["body"] != body {
+		t.Fatalf("100 KiB HTML params: %+v", r)
+	}
+	// The bound is what synowebapi receives: a literal U+2028 (3 bytes) is
+	// re-encoded as \u2028 (6 bytes), so this 96 KiB object is refused.
+	if _, code := webAPIParams([]byte(`{"v":"` + strings.Repeat("\u2028", 32<<10) + `"}`)); code != "REQUEST_TOO_LARGE" {
+		t.Fatalf("canonical size: %q", code)
+	}
+	calls := f.calls
+	if r := send(strings.Repeat("<", maxWebAPIParams)); r.Code != "REQUEST_TOO_LARGE" || f.calls != calls {
+		t.Fatalf("over-limit params: %+v", r)
 	}
 }
