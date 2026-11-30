@@ -32,8 +32,9 @@ and uncertain WebAPI replies can follow execution and remain false.
    accept a connection only from the package user or root (peer credentials).
 2. A connection carries exactly one request and one response.
 3. A request is one line of UTF-8 JSON ending in `\n`. A request line MUST NOT
-   exceed 64 KiB including the newline, or 1 MiB for `root.run` and
-   `root.start`; the executor answers `REQUEST_TOO_LARGE`.
+   exceed 64 KiB including the newline, 1 MiB for `root.run` and
+   `root.start`, or 192 KiB (64 KiB plus the params limit) for `webapi.call`;
+   the executor answers `REQUEST_TOO_LARGE`.
 4. The executor MUST answer one line of JSON ending in `\n` and close.
 5. The executor SHOULD close a connection that sends nothing for 15 seconds.
 
@@ -477,7 +478,9 @@ or `token` MUST reach DSM unchanged. Only synowebapi's own keys (`api`,
 `method`, `version`, `runner`, `outfile`, `custom_event`, in any case) and
 `compound` MUST be refused; see
 [Request parameters](../../../docs/webapi-json.md#request-parameters). The
-encoded params object MUST be at most 32 KiB. The DSM JSON envelope MUST be at
+params object MUST be at most 128 KiB as encoded for synowebapi, without HTML
+escaping (`<`, `>` and `&` count one byte each); clients SHOULD NOT HTML-escape
+it either. 128 KiB is the Linux `MAX_ARG_STRLEN` for one argv string. The DSM JSON envelope MUST be at
 most 20 MiB after removing insignificant whitespace. The shared operation
 budget includes account revalidation; it is not shortened for large replies.
 Duplicate JSON keys MUST be refused. JSON WebAPI reply frames MAY use the

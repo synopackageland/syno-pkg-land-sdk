@@ -38,7 +38,7 @@
     },
     "params": {
       "type": "object",
-      "description": "JSON API arguments, at most 32768 encoded bytes; authentication, runner and dispatch keys are forbidden."
+      "description": "JSON API arguments, at most 131072 bytes encoded without HTML escaping; authentication, runner and dispatch keys are forbidden."
     }
   },
   "required": [

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/synopackageland/syno-pkg-land-sdk/api"
@@ -53,5 +54,55 @@ func TestWebAPIParamNamesEndToEnd(t *testing.T) {
 		if !errors.As(err, &refusal) || refusal.Code != CodeInvalidRequest {
 			t.Fatalf("%s: %v", key, err)
 		}
+	}
+}
+
+// TestWebAPIHTMLParamsEndToEnd sends a 100 KiB HTML body full of <, > and &
+// through the Go client and the production executor. Both encode without HTML
+// escaping, so the body reaches synowebapi's argv byte for byte, and only a
+// params object over 128 KiB as synowebapi receives it is refused.
+func TestWebAPIHTMLParamsEndToEnd(t *testing.T) {
+	f := newContractFixture(t, contractServer)
+	policy := `{"v":1,"package":"contract","app":"app","operations":["status","delegate.create","delegate.list","delegate.revoke","webapi.call"],"webapi":{"mail":{"purpose":"Send approved mail","apis":{"SYNO.MailClient.Draft":{"create":[1]}}}}}`
+	if err := os.WriteFile(filepath.Join(f.dir, "policy.json"), []byte(policy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.restart(t)
+	grant, err := CreateWebAPIGrant(context.Background(), f.s.Client, contractAuth("alice"), "mail", WebAPIGrantOptions{UntilRevoked: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := JobContext{Client: f.s.Client, DelegationID: grant.DelegationID}.WebAPI()
+	body := strings.Repeat(`<td a="1">&amp;</td>`, 100<<10/20)
+	got, err := w.Call(context.Background(), "SYNO.MailClient.Draft", "create", 1, map[string]any{"argv_probe": true, "body": body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reply struct {
+		Data struct {
+			Argv []string `json:"argv"`
+		} `json:"data"`
+	}
+	if err = json.Unmarshal(got, &reply); err != nil {
+		t.Fatal(err)
+	}
+	quoted := strings.ReplaceAll(body, `"`, `\"`)
+	if n := len(reply.Data.Argv); n == 0 || reply.Data.Argv[n-1] != `body="`+quoted+`"` {
+		t.Fatalf("body argv was re-encoded")
+	}
+	for _, arg := range reply.Data.Argv {
+		if len(arg)+1 > 128<<10 {
+			t.Fatalf("argv string of %d bytes exceeds MAX_ARG_STRLEN", len(arg))
+		}
+	}
+	// {"argv_probe":true,"body":"…"} is 29 bytes plus the body.
+	over := strings.Repeat("<", MaxWebAPIParams-29+1)
+	_, err = w.Call(context.Background(), "SYNO.MailClient.Draft", "create", 1, map[string]any{"argv_probe": true, "body": over})
+	var refusal *api.Error
+	if !errors.As(err, &refusal) || refusal.Code != "REQUEST_TOO_LARGE" {
+		t.Fatalf("over-limit params: %v", err)
+	}
+	if _, err = w.Call(context.Background(), "SYNO.MailClient.Draft", "create", 1, map[string]any{"argv_probe": true, "body": over[1:]}); err != nil {
+		t.Fatalf("params at the limit: %v", err)
 	}
 }

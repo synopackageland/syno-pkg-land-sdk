@@ -12,7 +12,7 @@ The shared definition is [limits.json](../spec/protocol/v1/limits.json).
 TypeScript, Node, and Python bounds; `--check` detects drift. Socket and App
 bridge replies allow another 64 KiB for their envelopes, for a total of
 21,037,056 bytes including the newline. Ordinary executor requests still have
-a 64 KiB limit, WebAPI params still have a 32 KiB limit, and `root.run` keeps
+a 64 KiB limit, WebAPI params have a 128 KiB limit (see below), and `root.run` keeps
 its 64 KiB inline reply and existing staging contract. Raw WebAPI bodies keep
 their separate approved limit and 32 KiB inline threshold.
 
@@ -34,7 +34,18 @@ who the call runs as: the executor always sets `runner` to the grant's owner.
 
 The executor runs `/usr/syno/bin/synowebapi --exec api=... method=...
 version=... runner=<owner>` followed by the params, sorted by name, as
-`name=<JSON value>`. synowebapi matches its own argument keys exactly and
+`name=<JSON value>`.
+
+Params are encoded without HTML escaping: `<`, `>` and `&` stay one byte
+instead of `\u003c`-style six-byte escapes, which carry the same JSON value. The
+params object, encoded that way, may be at most 128 KiB (`delegate.MaxWebAPIParams`);
+larger objects get `REQUEST_TOO_LARGE` before dispatch. The bound is Linux's
+`MAX_ARG_STRLEN` (131072 bytes, NUL included) for one argv string: `name=value`
+plus its NUL is always shorter than `{"name":value}`, so any admitted param fits.
+The Go client encodes the same way; measure an HTML mail body with an Encoder
+that calls `SetEscapeHTML(false)`, not with `json.Marshal`.
+
+synowebapi matches its own argument keys exactly and
 case-insensitively, and a later duplicate replaces an earlier one. A request
 is therefore refused with `INVALID_REQUEST` when a param name, in any case, is:
 

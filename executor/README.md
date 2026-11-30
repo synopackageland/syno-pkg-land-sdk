@@ -624,7 +624,7 @@ to list that person's groups. They never change who the call runs as: the
 executor always sets `runner` to the grant's owner; see
 [request parameters](../docs/webapi-json.md#request-parameters).
 Exact API/method/version matches only; no wildcard profiles. Maximum: 32
-profiles, 256 version entries, 1024-byte purpose, 32 KiB encoded params, 20 MiB
+profiles, 256 version entries, 1024-byte purpose, 128 KiB params (encoded without HTML escaping), 20 MiB
 compact JSON reply, and the shared operation call bound (including
 revalidation). Invalid/duplicate JSON is refused. JSON reply
 frames allow that payload plus 64 KiB for the envelope; requests keep their

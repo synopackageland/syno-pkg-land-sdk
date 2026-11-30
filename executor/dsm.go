@@ -153,7 +153,7 @@ func webAPIArgs(api, method, version, runner string, params map[string]any) ([]s
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		b, err := json.Marshal(params[k])
+		b, err := webAPIJSON(params[k])
 		if err != nil {
 			return nil, err
 		}

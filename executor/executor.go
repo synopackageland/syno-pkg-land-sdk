@@ -342,7 +342,8 @@ func (e *Executor) Connection(parent context.Context, c net.Conn, uid int, peer 
 		return
 	}
 	c.SetDeadline(time.Now().Add(budget.Operation))
-	// Only root.run and root.start may exceed 64 KiB: they carry params.
+	// Only root.run, root.start and webapi.call may exceed 64 KiB: they carry
+	// params. webapi.call is bounded again by maxWebAPIRequest below.
 	reader := bufio.NewReader(c)
 	line, err := readBatchLine(reader, maxRootRequest)
 	var out Response
@@ -356,7 +357,7 @@ func (e *Executor) Connection(parent context.Context, c net.Conn, uid int, peer 
 		if len(line) > maxRequest {
 			out = deny("REQUEST_TOO_LARGE")
 		}
-	} else if len(line) > maxRequest && req.Op != "root.run" && req.Op != "root.start" {
+	} else if len(line) > maxRequest && req.Op != "root.run" && req.Op != "root.start" && (req.Op != "webapi.call" || len(line) > maxWebAPIRequest) {
 		out = deny("REQUEST_TOO_LARGE")
 	} else if req.Op == "root.batch" {
 		e.batchConnection(parent, c, reader, req, got, uid)

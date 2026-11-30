@@ -18,7 +18,14 @@ import (
 	"unicode/utf8"
 )
 
-const maxWebAPIParams = 32 << 10
+// maxWebAPIParams bounds the params object as encoded for synowebapi (no
+// HTML escaping). Each param travels as one `key=value` argv string, and Linux
+// refuses a single argv string over MAX_ARG_STRLEN (32 pages = 131072 bytes,
+// NUL included). For `{"k":v}` the argument plus NUL is two bytes shorter than
+// the object, so an object of at most 128 KiB always fits; a larger one could
+// fail exec. Request frames for webapi.call grow by the same amount.
+const maxWebAPIParams = 128 << 10
+const maxWebAPIRequest = maxRequest + maxWebAPIParams
 const maxWebAPIReply = wirelimits.MaxWebAPIReply
 const webAPITimeout = budget.Operation
 
@@ -206,6 +213,10 @@ func webAPIParams(raw json.RawMessage) (map[string]any, string) {
 	if decoder.Decode(&params) != nil || params == nil {
 		return nil, "INVALID_REQUEST"
 	}
+	// Bound what synowebapi receives, not how the client chose to escape it.
+	if canonical, err := webAPIJSON(params); err != nil || len(canonical) > maxWebAPIParams {
+		return nil, "REQUEST_TOO_LARGE"
+	}
 	for k := range params {
 		if !webAPIParam.MatchString(k) || strings.HasPrefix(k, "_") || webAPIControlParam(k) {
 			return nil, "INVALID_REQUEST"
@@ -239,6 +250,20 @@ func webAPIControlParam(key string) bool {
 		return true
 	}
 	return false
+}
+
+// webAPIJSON encodes WebAPI params without HTML escaping. json.Marshal turns
+// each <, > and & into a six-byte \u escape; synowebapi decodes both forms to
+// the same string (RFC 8259 section 7 requires escaping only '"', '\\' and
+// control characters), so escaping only shrinks the usable HTML budget.
+func webAPIJSON(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 
 type webAPICaller interface {
@@ -349,7 +374,7 @@ func (e *Executor) callWebAPI(ctx context.Context, r Request) Response {
 // executor admits the approved profile first; this adapter repeats the name
 // format and control-parameter checks before constructing fixed argv.
 func (d *liveDSM) WebAPI(ctx context.Context, runner, api, method string, version int, params map[string]any) (json.RawMessage, error) {
-	raw, err := json.Marshal(params)
+	raw, err := webAPIJSON(params)
 	if err != nil {
 		return nil, err
 	}
