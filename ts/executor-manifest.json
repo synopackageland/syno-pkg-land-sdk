@@ -1,11 +1,11 @@
 {
   "formatVersion": 1,
-  "sdkVersion": "0.53.69",
-  "executorVersion": "0.53.6",
+  "sdkVersion": "0.53.70",
+  "executorVersion": "0.53.7",
   "executorDigests": {
-    "x86_64": "e77dbf846ea4555355fa15ee3a6ca3b20e1b1aaa9768321243589d9ec15ffabe",
-    "aarch64": "741a7c37757b56b3acc304cef56de5e59c1ca9278a83be0f1e1ff1ad17b24dd6",
-    "armv7": "f0a3059b982d0210621254adf7d1a3343d2a89d114e053e5b3bd646898293b1a",
+    "x86_64": "9757a0e00a1f0b6f090e54f94986c154ef40002f4d32f301a9eb8e4dc03b8e74",
+    "aarch64": "706349a545935e0c51e170cde5c9dc68e706bf58fb726f2e35446a6864b76f89",
+    "armv7": "6a97d3992aafbe6be54a8c10d77dafb01ab6e0f7eb355afea7ccefb9667fc484",
     "lifecycle": {
       "x86_64": "9790e518b4c5793ad5c33605becd4384997a7be19b9f4daff12ea74f0a67af7b",
       "aarch64": "054d5a9195fd15ccc646e4212d3fdc013e91f3d3db1067d0387c2c7f04032182",
