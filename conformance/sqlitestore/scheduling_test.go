@@ -476,3 +476,154 @@ func TestWriterReusesManyStatements(t *testing.T) {
 	}
 	count(t, s.Reader, 302)
 }
+
+// A request that arrives while a long Background backlog is committing waits
+// for the group running, not for the backlog queued before it. Aging by queue
+// age once ran that whole backlog first, because every Background head was
+// older than the request.
+func TestRequestAfterBackgroundBacklogWaitsOneGroup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const backlog, group, holdAt = 200, 8, 81 // holdAt is in the 11th group
+		s := openStore(t, sqlitestore.Options{QueueSize: backlog, MaxBatchItems: group})
+		ctx := t.Context()
+		release, first := hold(t, s)
+		var mu sync.Mutex
+		var order []string
+		held, unblock := make(chan struct{}), make(chan struct{})
+		results := make(chan error, backlog+1)
+		for range backlog {
+			go func() {
+				results <- s.WriteWith(ctx, sqlitestore.WriteOptions{Priority: sqlitestore.Background},
+					func(context.Context, sqlitestore.Tx) error {
+						mu.Lock()
+						order = append(order, "background")
+						n := len(order)
+						mu.Unlock()
+						if n == holdAt {
+							close(held)
+							<-unblock
+						}
+						return nil
+					})
+			}()
+		}
+		synctest.Wait()
+		if got := s.PendingByPriority()[sqlitestore.Background]; got != backlog {
+			t.Fatalf("queued %d Background writes, want %d", got, backlog)
+		}
+		release()
+		if err := <-first; err != nil {
+			t.Fatal(err)
+		}
+		<-held
+		go func() {
+			results <- s.Write(ctx, func(context.Context, sqlitestore.Tx) error {
+				mu.Lock()
+				order = append(order, "request")
+				mu.Unlock()
+				return nil
+			})
+		}()
+		synctest.Wait()
+		close(unblock)
+		for range backlog + 1 {
+			if err := <-results; err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Only the rest of the held group may commit before the request.
+		if ahead := slices.Index(order, "request") - holdAt; ahead < 0 || ahead >= group {
+			t.Fatalf("request ran after %d Background writes queued before it, want fewer than %d", ahead, group)
+		}
+	})
+}
+
+// A stream of Urgent work passes over waiting Interactive and Background work
+// for at most eight dispatches, so neither starves.
+func TestUrgentStreamYieldsToWaitingPriorities(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const agingTurns = 8
+		s := openStore(t, sqlitestore.Options{MaxBatchItems: 1})
+		ctx := t.Context()
+		release, first := hold(t, s)
+		var mu sync.Mutex
+		var order []string
+		results := make(chan error, 32)
+		submit := func(name string, priority sqlitestore.Priority) {
+			go func() {
+				results <- s.WriteWith(ctx, sqlitestore.WriteOptions{Priority: priority},
+					func(context.Context, sqlitestore.Tx) error {
+						mu.Lock()
+						order = append(order, name)
+						mu.Unlock()
+						return nil
+					})
+			}()
+			synctest.Wait()
+		}
+		for range 30 {
+			submit("urgent", sqlitestore.Urgent)
+		}
+		submit("interactive", sqlitestore.Interactive)
+		submit("background", sqlitestore.Background)
+		release()
+		if err := <-first; err != nil {
+			t.Fatal(err)
+		}
+		for range 32 {
+			if err := <-results; err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, name := range []string{"interactive", "background"} {
+			if i := slices.Index(order, name); i < 0 || i > agingTurns+1 {
+				t.Fatalf("%s ran at dispatch %d behind Urgent work: %v", name, i, order)
+			}
+		}
+	})
+}
+
+// Background work still takes every other dispatch behind a long Interactive
+// queue, and Interactive work behind a long Background queue.
+func TestInteractiveAndBackgroundAlternateUnderLoad(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := openStore(t, sqlitestore.Options{MaxBatchItems: 1})
+		ctx := t.Context()
+		release, first := hold(t, s)
+		var mu sync.Mutex
+		var order []sqlitestore.Priority
+		results := make(chan error, 60)
+		for i := range 60 {
+			priority := sqlitestore.Interactive
+			if i < 20 || i >= 50 {
+				priority = sqlitestore.Background
+			}
+			go func() {
+				results <- s.WriteWith(ctx, sqlitestore.WriteOptions{Priority: priority},
+					func(context.Context, sqlitestore.Tx) error {
+						mu.Lock()
+						order = append(order, priority)
+						mu.Unlock()
+						return nil
+					})
+			}()
+			synctest.Wait()
+		}
+		release()
+		if err := <-first; err != nil {
+			t.Fatal(err)
+		}
+		for range 60 {
+			if err := <-results; err != nil {
+				t.Fatal(err)
+			}
+		}
+		// 30 of each: they alternate, starting with Background after the
+		// held Interactive write.
+		for i, p := range order {
+			if want := sqlitestore.Priority([]sqlitestore.Priority{sqlitestore.Background, sqlitestore.Interactive}[i%2]); p != want {
+				t.Fatalf("dispatch %d ran priority %d, want %d: %v", i, p, want, order)
+			}
+		}
+	})
+}
