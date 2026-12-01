@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.53.71 (2026-12-01)
 
 - `sqlitestore` aging now counts the dispatches that passed over a waiting priority instead of the age of its queue head. A burst of Background writes queued before a request was always older than it, so aging ran the whole backlog first, together with Urgent writes such as lease renewals. A request that arrives during a Background backlog now waits for at most the group running and one Background group. Background writes still take every other dispatch and never starve, and a stream of Urgent work yields to the other priorities every eight dispatches. See [SQLite store](docs/sqlite-store.md#choose-priority-and-durability-per-write).
 - Add `sqlitestore.Options.BackgroundCheckpoint`. The writer runs with `wal_autocheckpoint=0`, and an SDK-owned `query_only` connection checkpoints main (PASSIVE, and TRUNCATE for an idle WAL file over `JournalSizeLimit`) between writer groups, so no COMMIT includes a checkpoint. `Options.ObserveCheckpoint` receives `CheckpointStats`. Opt-in; the default is unchanged. See [Checkpoint off the writer](docs/sqlite-store.md#checkpoint-off-the-writer).
+- Reuse the existing executor release and digests.
 
 ## 0.53.70 (2026-11-30)
 
