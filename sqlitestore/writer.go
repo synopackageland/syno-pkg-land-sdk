@@ -204,7 +204,6 @@ type job struct {
 	bytes, work       int
 	observe           func(WriteStats)
 	queuedAt          time.Time
-	enqueuedTurn      uint64
 	hooks             []func() // Owned by the writer goroutine.
 	started           bool     // Protected by writeQueue.mu.
 	done              chan result
@@ -223,7 +222,9 @@ type writeQueue struct {
 	mu      sync.Mutex
 	items   [priorities][]*job
 	closing bool
-	turn    uint64 // Writer dispatches, regardless of duration or batch size.
+	// passed counts, per priority, the consecutive dispatches that passed
+	// over its waiting work.
+	passed [priorities]uint64
 	// interactiveLast records which of Interactive and Background ran last.
 	interactiveLast bool
 	changed         chan struct{} // Closed and replaced whenever the queue changes.
@@ -360,7 +361,6 @@ func (s *Store) enqueue(j *job) error {
 			return ErrClosed
 		}
 		if len(q.items[j.priority]) < s.opts.QueueSize {
-			j.enqueuedTurn = q.turn
 			q.items[j.priority] = append(q.items[j.priority], j)
 			leave()
 			q.signal()
@@ -379,36 +379,56 @@ func (s *Store) enqueue(j *job) error {
 	}
 }
 
-// Age lower priorities after eight writer dispatches. Choose the oldest
-// waiting head when both have aged; ties fall through to normal ordering.
+// agingTurns is how many consecutive dispatches may pass over a priority
+// that has work waiting. The next dispatch serves it first.
+//
+// Aging counts the dispatches a waiting priority was passed over, not how long
+// its queue head has waited. A burst of Background work queued before a
+// request is older than the request, so aging by age would run that whole
+// backlog first and turn the queue into FIFO. Counted this way, Interactive
+// and Background each run at least every other non-Urgent dispatch, a
+// request that arrives during a Background backlog waits at most for the
+// group running and one Background group, and a flood of Urgent work still
+// yields to the other priorities every agingTurns dispatches.
 const agingTurns = 8
 
+// next chooses the priority of the next dispatch and updates the counts of
+// dispatches that passed over waiting priorities. Hold q.mu.
 func (q *writeQueue) next() Priority {
-	var aged Priority
-	var age uint64
-	for _, p := range [...]Priority{Urgent, Interactive, Background} {
-		if items := q.items[p]; len(items) != 0 {
-			wait := q.turn - items[0].enqueuedTurn
-			if wait >= agingTurns && (wait > age || (wait == age && aged == Interactive && p == Background && q.interactiveLast)) {
-				aged, age = p, wait
-			}
+	p := q.choose()
+	for c := range q.items {
+		if Priority(c) == p || len(q.items[c]) == 0 {
+			q.passed[c] = 0
+		} else {
+			q.passed[c]++
 		}
 	}
-	if age != 0 {
-		if aged != Urgent {
-			q.interactiveLast = aged == Interactive
+	if p != Urgent {
+		q.interactiveLast = p == Interactive
+	}
+	return p
+}
+
+func (q *writeQueue) choose() Priority {
+	interactive, background := len(q.items[Interactive]) != 0, len(q.items[Background]) != 0
+	// Of the aged priorities the one passed over most runs first; between
+	// Interactive and Background a tie alternates.
+	aged, most := priorities, uint64(agingTurns-1)
+	for _, p := range [...]Priority{Urgent, Interactive, Background} {
+		if n := q.passed[p]; len(q.items[p]) != 0 && (n > most ||
+			(n == most && aged == Interactive && p == Background && q.interactiveLast)) {
+			aged, most = p, n
 		}
+	}
+	if aged != priorities {
 		return aged
 	}
 	if len(q.items[Urgent]) != 0 {
 		return Urgent
 	}
-	interactive, background := len(q.items[Interactive]) != 0, len(q.items[Background]) != 0
 	if interactive && (!background || !q.interactiveLast) {
-		q.interactiveLast = true
 		return Interactive
 	}
-	q.interactiveLast = false
 	return Background
 }
 
@@ -436,7 +456,6 @@ func (s *Store) nextBatch() []*job {
 		}
 		if !q.empty() {
 			p := q.next()
-			q.turn++
 			items := q.items[p]
 			first := items[0]
 			batch, rest := []*job{first}, items[1:]
@@ -488,7 +507,9 @@ func (s *Store) run() {
 	defer close(s.done)
 	for batch := s.nextBatch(); len(batch) > 0; batch = s.nextBatch() {
 		if batch[0].exclusive != nil {
-			batch[0].done <- result{err: s.withTurn(batch[0].ctx, func() error { return s.runExclusive(batch[0]) })}
+			err := s.withTurn(batch[0].ctx, func() error { return s.runExclusive(batch[0]) })
+			s.grouped()
+			batch[0].done <- result{err: err}
 			continue
 		}
 		var timing *groupTiming
@@ -501,6 +522,7 @@ func (s *Store) run() {
 		if err == nil {
 			s.afterCommit(batch, results)
 		}
+		s.grouped()
 		for i, j := range batch {
 			if results[i].err == nil && results[i].panicValue == nil {
 				results[i].err = err
@@ -510,6 +532,13 @@ func (s *Store) run() {
 			}
 			j.done <- results[i]
 		}
+	}
+}
+
+// grouped tells the checkpointer that the writer finished a group.
+func (s *Store) grouped() {
+	if s.checkpoints != nil {
+		s.checkpoints.grouped()
 	}
 }
 

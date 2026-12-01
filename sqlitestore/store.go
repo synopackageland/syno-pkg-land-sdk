@@ -65,7 +65,20 @@ type Options struct {
 	JournalSizeLimit int64
 	// AutoCheckpointPages sets the number of WAL pages that triggers an
 	// automatic checkpoint. Zero uses the sqlitefile default of 1000 pages.
+	// With BackgroundCheckpoint it is the WAL size the checkpointer aims
+	// for.
 	AutoCheckpointPages int
+	// BackgroundCheckpoint moves WAL checkpoints out of the writer's
+	// COMMITs. The writer runs with wal_autocheckpoint=0 and a separate
+	// query_only connection checkpoints main (PASSIVE, and TRUNCATE when
+	// an idle WAL file exceeds JournalSizeLimit) between writer groups,
+	// without blocking the writer. Attached WAL databases written by the
+	// writer are no longer checkpointed automatically.
+	BackgroundCheckpoint bool
+	// ObserveCheckpoint, when set, receives the CheckpointStats of each
+	// background checkpoint on the checkpointer's goroutine. It must not
+	// block or use the Store; a panic in it is ignored.
+	ObserveCheckpoint func(CheckpointStats)
 
 	// DSNParams are added to every connection's file URI, for driver
 	// options such as modernc's _txlock. The Store sets mode itself; with
@@ -149,7 +162,9 @@ type Store struct {
 	sync       Durability // The writer connection's current sync mode.
 	statements statementCache
 	queue      writeQueue
-	readers    struct {
+	// checkpoints is set with Options.BackgroundCheckpoint.
+	checkpoints *checkpointer
+	readers     struct {
 		sync.Mutex
 		extra  []*sql.DB
 		closed bool
@@ -222,6 +237,13 @@ func Open(ctx context.Context, path string, opts Options) (_ *Store, err error) 
 		if err != nil {
 			return nil, fmt.Errorf("open SQLite background reader: %w", err)
 		}
+	}
+	if opts.BackgroundCheckpoint {
+		s.checkpoints, err = s.newCheckpointer()
+		if err != nil {
+			return nil, fmt.Errorf("open SQLite checkpointer: %w", err)
+		}
+		s.checkpoints.start()
 	}
 	go s.run()
 	return s, nil
@@ -338,9 +360,17 @@ func (s *Store) applyWriterPragmas(ctx context.Context, conn *sql.Conn, setup []
 }
 
 func (s *Store) configureCheckpoints(ctx context.Context, conn *sql.Conn) error {
-	return sqlitefile.ConfigureWith(ctx, conn, sqlitefile.ConfigureOptions{
+	if err := sqlitefile.ConfigureWith(ctx, conn, sqlitefile.ConfigureOptions{
 		JournalSizeLimit: s.opts.JournalSizeLimit, AutoCheckpointPages: s.opts.AutoCheckpointPages,
-	})
+	}); err != nil {
+		return err
+	}
+	if s.opts.BackgroundCheckpoint {
+		if _, err := conn.ExecContext(ctx, "PRAGMA wal_autocheckpoint=0"); err != nil {
+			return fmt.Errorf("disable SQLite WAL autocheckpoint: %w", err)
+		}
+	}
+	return nil
 }
 
 func (s *Store) configureWriter(ctx context.Context, conn *sql.Conn) error {
@@ -375,6 +405,9 @@ func (s *Store) Close() error {
 	s.close.Do(func() {
 		s.queue.stop()
 		<-s.done
+		if s.checkpoints != nil {
+			s.checkpoints.close()
+		}
 		s.closeErr = s.closeHandles()
 	})
 	return s.closeErr
@@ -424,6 +457,9 @@ func (s *Store) closeHandles() error {
 	extra := s.readers.extra
 	s.readers.extra = nil
 	s.readers.Unlock()
+	if s.checkpoints != nil {
+		extra = append(extra, s.checkpoints.db)
+	}
 	for _, db := range append(extra, s.BackgroundReader, s.Reader) {
 		if db != nil {
 			errs = append(errs, db.Close())

@@ -12,7 +12,7 @@ import (
 
 func (s *Store) newReader(limit, overflow, cacheKiB, overflowCacheKiB int) (*sql.DB, error) {
 	pragmas := append(s.opts.pragmas(cacheKiB), s.opts.ConnectionInit...)
-	connector, err := s.readConnector(append(pragmas, "PRAGMA query_only=ON"))
+	connector, err := s.connector("ro", append(pragmas, "PRAGMA query_only=ON"))
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +44,7 @@ func (s *Store) VacuumInto(ctx context.Context, destination string) error {
 	if closed {
 		return ErrClosed
 	}
-	connector, err := s.readConnector(s.opts.pragmas(s.opts.ReaderCacheKiB))
+	connector, err := s.connector("ro", s.opts.pragmas(s.opts.ReaderCacheKiB))
 	if err != nil {
 		return fmt.Errorf("open SQLite backup connection: %w", err)
 	}
@@ -56,9 +56,11 @@ func (s *Store) VacuumInto(ctx context.Context, destination string) error {
 	return nil
 }
 
-func (s *Store) readConnector(pragmas []string) (readerConnector, error) {
+// connector opens main with the file URI mode and runs pragmas on every
+// physical connection.
+func (s *Store) connector(mode string, pragmas []string) (readerConnector, error) {
 	d := s.writerDB.Driver()
-	dsn := s.opts.fileURI(s.path, "ro", nil)
+	dsn := s.opts.fileURI(s.path, mode, nil)
 	var base driver.Connector = namedConnector{driver: d, dsn: dsn}
 	if dc, ok := d.(driver.DriverContext); ok {
 		var err error

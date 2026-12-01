@@ -63,7 +63,7 @@ exclusive maintenance lock.
 | Cache per connection | 2,048 KiB writer, 512 KiB interactive, 1,024 KiB background | `WriterCacheKiB`, `ReaderCacheKiB`, `BackgroundCacheKiB` |
 | Read connections | 2 interactive, background pool disabled | `Readers`, `BackgroundReaders` |
 | Extra interactive connections under load | 0 | `OverflowReaders` adds capacity to `Reader`. `OverflowCacheKiB` defaults to `ReaderCacheKiB`. Connections with a distinct overflow cache close on release |
-| WAL auto-checkpoint | 1,000 pages | `AutoCheckpointPages` |
+| WAL auto-checkpoint | 1,000 pages, run inside the writer's COMMIT | `AutoCheckpointPages`; `BackgroundCheckpoint` moves checkpoints off the writer (see [Checkpoint off the writer](#checkpoint-off-the-writer)) |
 | Retained WAL size | 64 MiB | `JournalSizeLimit` |
 | Per-connection setup | None | `ConnectionInit` statements once per physical connection; `DSNParams` on every file URI |
 | Pending operations | 128 per priority | `QueueSize` |
@@ -168,9 +168,18 @@ err := store.WriteWith(ctx, sqlitestore.WriteOptions{
 
 A running callback is never interrupted by a higher priority. Each priority
 has its own `QueueSize`, so a full Background queue never blocks an Urgent
-write. Queue heads become eligible for aging after eight writer dispatches.
-At the next boundary the oldest eligible head runs first, with normal
-priority rules breaking ties. Aging depends on the amount of work dispatched
+write.
+
+Aging counts how many dispatches in a row passed over a priority that has
+work waiting, not how long its queue head has waited. After eight, that
+priority runs at the next boundary; when several have aged, the one passed
+over most runs first. Interactive and Background each run at least every
+other non-Urgent dispatch, so they never age against each other: a request
+that arrives while a Background backlog of any size is committing waits for
+the group running and at most one Background group, never for the backlog
+queued before it. A stream of Urgent work yields to waiting Interactive and
+Background work every eight dispatches. Background work only gets slower
+under load; it always progresses. Aging depends on the number of dispatches
 and has no time budget.
 
 ## Write with `*sql.Tx`
@@ -288,6 +297,55 @@ The writer keeps up to 256 prepared single statements per connection, so
 repeated callbacks do not compile their SQL again. It clears that cache
 before a caller-bound native transaction because cancellation can close
 the connection.
+
+## Checkpoint off the writer
+
+By default SQLite checkpoints the WAL inside the COMMIT that makes it reach
+`AutoCheckpointPages`. On a slow disk that COMMIT also copies the WAL into
+the database and syncs it, which can take several times as long as a COMMIT
+without one, and every caller in that group waits for it. Read connections
+are `mode=ro` and cannot checkpoint.
+
+Set `BackgroundCheckpoint: true` to move checkpoints out of the writer:
+
+```go
+store, err := sqlitestore.Open(ctx, path, sqlitestore.Options{
+    DriverName:           "sqlite",
+    BackgroundCheckpoint: true,
+    ObserveCheckpoint:    func(v sqlitestore.CheckpointStats) { /* metrics */ },
+})
+```
+
+- The writer runs with `wal_autocheckpoint=0`, also after `Exclusive` work, so
+  no COMMIT checkpoints. Durability is unchanged: a `Full` commit still syncs
+  the WAL before it returns.
+- An SDK-owned connection opened `mode=rw` with `query_only=ON` runs
+  `PRAGMA main.wal_checkpoint(PASSIVE)` between writer groups. It never
+  writes a transaction, so the Store keeps one writer. A PASSIVE checkpoint
+  takes no write lock and never makes the writer wait. That connection uses
+  `synchronous=FULL`, so a checkpoint syncs the WAL before copying it and the
+  database before the WAL can be reused.
+- SQLite does not report the WAL size without checkpointing, so the interval
+  is counted in writer groups. It starts at 8 groups and adapts: it doubles
+  while a checkpoint finds less than half of `AutoCheckpointPages` frames and
+  halves when it finds more. A checkpoint waits while Urgent or Interactive
+  work is queued, up to twice the interval, so it overlaps request commits
+  less.
+- When a PASSIVE checkpoint copied every frame, the WAL file is larger than
+  `JournalSizeLimit` and the queue is empty, it runs `TRUNCATE` with no busy
+  wait. If the writer or a reader is active, TRUNCATE gives up and is tried
+  after a later checkpoint.
+- `ObserveCheckpoint` receives `CheckpointStats` (mode, start, duration, busy,
+  SQLite's frame counts, groups since the previous checkpoint and any error)
+  on the checkpointer's goroutine.
+- `Close` stops the checkpointer, interrupting a running checkpoint; closing
+  the writer checkpoints what is left as before.
+
+`wal_autocheckpoint` applies to every database attached to the writer, while
+the checkpointer only checkpoints `main`. With `BackgroundCheckpoint`, an App
+that writes an attached WAL database checkpoints it itself, for example with
+`Exclusive`. A checkpoint the App runs through `Exclusive` can report busy
+while the background checkpoint runs.
 
 ## Run maintenance
 
