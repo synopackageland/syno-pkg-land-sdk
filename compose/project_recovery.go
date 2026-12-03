@@ -10,10 +10,10 @@ import (
 	"syscall"
 )
 
-// ProjectRecoveryHint supplies Package Center hook logs with a recovery path.
-// The docker-project worker runs after preinst, outside the App's privileges;
-// an App cannot catch its acquisition errors or edit its root-owned inventory.
-// This is conditional guidance, not evidence that a conflict exists.
+// ProjectRecoveryHint describes how to recover after a reported project conflict.
+// Callers must establish the conflict separately; the lock only identifies the
+// App. The docker-project worker runs after preinst, so preflight cannot attest
+// that its acquisition failed.
 func ProjectRecoveryHint(project string) string {
 	f, err := os.OpenFile(filepath.Join(project, "compose.lock.json"), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {

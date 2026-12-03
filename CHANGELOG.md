@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Keep successful Compose installs free of unverified project-conflict guidance.
+- Keep the Compose App launcher on DSM until its same-origin ingress path answers for that package. Retry temporary connection errors and 404 responses.
+
 ## 0.53.71 (2026-12-01)
 
 - `sqlitestore` aging now counts the dispatches that passed over a waiting priority instead of the age of its queue head. A burst of Background writes queued before a request was always older than it, so aging ran the whole backlog first, together with Urgent writes such as lease renewals. A request that arrives during a Background backlog now waits for at most the group running and one Background group. Background writes still take every other dispatch and never starve, and a stream of Urgent work yields to the other priorities every eight dispatches. See [SQLite store](docs/sqlite-store.md#choose-priority-and-durability-per-write).
