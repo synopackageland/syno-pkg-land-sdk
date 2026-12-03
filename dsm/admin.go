@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/synopackageland/syno-pkg-land-sdk/internal/runtimebudget"
 	"io"
 	"os/exec"
 	"time"
+
+	"github.com/synopackageland/syno-pkg-land-sdk/internal/dsmverify"
+	"github.com/synopackageland/syno-pkg-land-sdk/internal/runtimebudget"
 )
 
 // IsAdministrator is the single DSM role provider. The native SDK owns group
@@ -70,6 +72,12 @@ func parseNativeRole(out []byte, err error) (bool, error) {
 // including a failed run, is the caller's unavailable error.
 func parseNativeBit(out []byte, err, unavailable error) (bool, error) {
 	if err != nil {
+		var exit interface{ ExitCode() int }
+		// The boolean bridges use exit 2 when they cannot produce a decision.
+		// A valid denial has a successful exit and prints "0\n".
+		if errors.As(err, &exit) && exit.ExitCode() == 2 {
+			return false, fmt.Errorf("%w: %w: %w", unavailable, dsmverify.ErrBridgeUnavailable, err)
+		}
 		return false, fmt.Errorf("%w: %w", unavailable, err)
 	}
 	switch string(out) {

@@ -503,7 +503,7 @@ func (f *Front) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s, sessionErr := f.lookupSession(w, verifiedRequest)
 	if sessionErr != nil && !errors.Is(sessionErr, errSessionChanged) {
 		w.Header().Set("X-Synopkgland-Error-Stage", "admission")
-		f.writeFailure(w, r, "temporarily_unavailable", "", isNavigation(r))
+		f.writeFailure(w, r, "temporarily_unavailable", r.URL.RequestURI(), isNavigation(r))
 		return
 	}
 	if sessionErr != nil {
@@ -516,7 +516,7 @@ func (f *Front) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := f.admitSession(verifiedRequest); err != nil {
 		w.Header().Set("X-Synopkgland-Error-Stage", "admission")
-		f.writeFailure(w, r, admissionCode(err), "", isNavigation(r))
+		f.writeFailure(w, r, admissionCode(err), r.URL.RequestURI(), isNavigation(r))
 		return
 	}
 	stopVerify()

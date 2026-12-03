@@ -11,7 +11,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/synopackageland/syno-pkg-land-sdk/internal/runtimebudget"
 	"net"
 	"net/http"
 	"net/url"
@@ -21,6 +20,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/synopackageland/syno-pkg-land-sdk/api"
+	"github.com/synopackageland/syno-pkg-land-sdk/internal/dsmverify"
+	"github.com/synopackageland/syno-pkg-land-sdk/internal/runtimebudget"
 )
 
 // AuthenticateCGI is DSM's session check for third-party CGIs.
@@ -60,14 +61,14 @@ func (a *Authenticator) Authenticate(r *http.Request) (api.Identity, error) {
 	defer cancel()
 	out, err := a.run(ctx, AuthenticateCGI, sessionEnv(r, cookie))
 	if ctx.Err() != nil {
-		return api.Identity{}, ctx.Err()
+		return api.Identity{}, dsmverify.At("authenticate_cgi", ctx.Err())
 	}
 	var exit interface{ ExitCode() int }
 	if errors.As(err, &exit) {
 		return api.Identity{}, api.ErrNoSession
 	}
 	if err != nil {
-		return api.Identity{}, fmt.Errorf("run %s: %w", AuthenticateCGI, err)
+		return api.Identity{}, dsmverify.At("authenticate_cgi", fmt.Errorf("run %s: %w", AuthenticateCGI, err))
 	}
 	user := strings.TrimSuffix(strings.TrimSuffix(string(out), "\n"), "\r")
 	if !validPrincipal(user) {
@@ -75,7 +76,7 @@ func (a *Authenticator) Authenticate(r *http.Request) (api.Identity, error) {
 	}
 	admin, err := a.isAdministrator(ctx, user)
 	if err != nil {
-		return api.Identity{}, err
+		return api.Identity{}, dsmverify.At("admin_bridge", err)
 	}
 	return api.Identity{User: user, Admin: admin}, nil
 }

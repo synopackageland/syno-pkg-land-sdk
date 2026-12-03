@@ -17,6 +17,7 @@ import (
 
 	"github.com/synopackageland/syno-pkg-land-sdk/api"
 	"github.com/synopackageland/syno-pkg-land-sdk/dsm"
+	"github.com/synopackageland/syno-pkg-land-sdk/internal/dsmverify"
 	"github.com/synopackageland/syno-pkg-land-sdk/internal/sharepreflight"
 	"path/filepath"
 )
@@ -37,7 +38,7 @@ func admissionError(ctx context.Context, s Subject, access string, wanted []stri
 	if access == "dsm-admins" {
 		admin, err := administrator(ctx, s.Name, m)
 		if err != nil {
-			return err
+			return dsmverify.At("admin_bridge", err)
 		}
 		if admin {
 			return nil
@@ -49,7 +50,7 @@ func admissionError(ctx context.Context, s Subject, access string, wanted []stri
 	}
 	groups, err := m.Groups(ctx, s.Name)
 	if err != nil {
-		return err
+		return dsmverify.At("nss_groups", err)
 	}
 	for _, g := range wanted {
 		if slices.Contains(groups, g) {
@@ -120,13 +121,21 @@ func (v AccessVerifier) Authenticate(r *http.Request) (api.Identity, error) {
 	var id api.Identity
 	err := retryVerification(r.Context(), func(ctx context.Context) error {
 		var err error
-		id, err = v.Next.Authenticate(r.WithContext(ctx))
-		if err != nil {
-			return err
-		}
-		return admissionError(ctx, Subject{Name: id.User, Admin: id.Admin}, v.Access, v.Groups, v.Membership)
+		id, err = v.authenticateOnce(r.WithContext(ctx))
+		return err
 	})
 	if err != nil {
+		return api.Identity{}, err
+	}
+	return id, nil
+}
+
+func (v AccessVerifier) authenticateOnce(r *http.Request) (api.Identity, error) {
+	id, err := v.Next.Authenticate(r)
+	if err != nil {
+		return api.Identity{}, err
+	}
+	if err := admissionError(r.Context(), Subject{Name: id.User, Admin: id.Admin}, v.Access, v.Groups, v.Membership); err != nil {
 		return api.Identity{}, err
 	}
 	return id, nil

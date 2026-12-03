@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/synopackageland/syno-pkg-land-sdk/api"
+	"github.com/synopackageland/syno-pkg-land-sdk/internal/dsmverify"
 )
 
 // ReturnPath is where the authorize CGI sends the browser back to the gateway.
@@ -166,15 +168,25 @@ func (h *AuthorizeCGI) verify(w http.ResponseWriter, r *http.Request, ret *url.U
 	// is process-local, never logged or persisted; transaction assertions stay separate.
 	carriers, _ := json.Marshal([3]string{session.Header.Get("Cookie"), token, remoteIP(session)})
 	digest := sha256.Sum256(carriers)
+	authenticate := h.Verifier.Authenticate
+	// The CGI owns the retry allowance for authentication, admission and UID
+	// resolution together. AccessVerifier can also run outside this flow.
+	switch verifier := h.Verifier.(type) {
+	case AccessVerifier:
+		authenticate = verifier.authenticateOnce
+	case *AccessVerifier:
+		authenticate = verifier.authenticateOnce
+	}
 	account, err := h.checks.do(r.Context(), sessionCheckKey{id: string(digest[:])}, func(ctx context.Context) (verifiedAccount, error) {
 		var account verifiedAccount
-		err := retryVerification(ctx, func(ctx context.Context) error {
+		err := retryVerificationWithLimit(ctx, verificationAttemptLimit, func(ctx context.Context) error {
 			var err error
-			account.id, err = h.Verifier.Authenticate(session.WithContext(ctx))
-			if err == nil {
-				account.uid, err = h.Accounts.UID(ctx, account.id.User)
+			account.id, err = authenticate(session.WithContext(ctx))
+			if err != nil {
+				return dsmverify.At("session_verifier", err)
 			}
-			return err
+			account.uid, err = h.Accounts.UID(ctx, account.id.User)
+			return dsmverify.At("nss_uid", err)
 		})
 		return account, err
 	})
@@ -201,6 +213,11 @@ func (h *AuthorizeCGI) verify(w http.ResponseWriter, r *http.Request, ret *url.U
 		}
 		q.Set("error", "login_required")
 	case err != nil:
+		class := dsmverify.Class(err)
+		if class == "" {
+			class = "unclassified"
+		}
+		log.Printf("idgateway: DSM authorize verification unavailable stage=%s class=%s", dsmverify.Stage(err, "verification"), class)
 		q.Set("error", "temporarily_unavailable")
 	default:
 		sealed, err := SealAssertion(h.Key, Assertion{Txn: txn, Origin: ret.Scheme + "://" + ret.Host, Subject: Subject{UID: uid, Name: id.User, Admin: id.Admin}, Expires: h.Now().Add(AssertionTTL).Unix()})

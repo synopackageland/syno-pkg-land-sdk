@@ -3,9 +3,11 @@ package dsm
 import (
 	"context"
 	"errors"
-	"github.com/synopackageland/syno-pkg-land-sdk/internal/runtimebudget"
 	"net/netip"
 	"regexp"
+
+	"github.com/synopackageland/syno-pkg-land-sdk/internal/dsmverify"
+	"github.com/synopackageland/syno-pkg-land-sdk/internal/runtimebudget"
 )
 
 var errNativeAppPriv = errors.New("DSM Application Privileges verification unavailable")
@@ -26,5 +28,6 @@ func AppPrivilege(ctx context.Context, principal, app, addr string) (bool, error
 	}
 	ctx, cancel := context.WithTimeout(ctx, runtimebudget.Remaining(ctx, runtimebudget.Operation))
 	defer cancel()
-	return nativeAppPrivilege(ctx, principal, app, addr)
+	allowed, err := nativeAppPrivilege(ctx, principal, app, addr)
+	return allowed, dsmverify.At("app_privilege_bridge", err)
 }
