@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.53.72 (2026-12-03)
 
 - Keep successful Compose installs free of unverified project-conflict guidance.
 - Keep the Compose App launcher on DSM until its same-origin ingress path answers for that package. Retry temporary connection errors and 404 responses.
+- Reuse the existing executor release and digests.
 
 ## 0.53.71 (2026-12-01)
 

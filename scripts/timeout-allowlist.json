@@ -534,6 +534,12 @@
     "reason": "Diagnostic log throttling and binding evidence freshness"
   },
   {
+    "file": "idgateway/compose_entry.js",
+    "statement": "setTimeout(check, 2000)",
+    "class": "B",
+    "reason": "Spacing after a failed read-only ingress probe; each probe uses the shared operation budget"
+  },
+  {
     "file": "idgateway/front.go",
     "statement": "TxnTTL = 5 * time.Minute",
     "class": "B",
