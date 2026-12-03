@@ -86,3 +86,23 @@ func TestInstalledPreflightRefreshesExternalOriginBeforeContainerStart(t *testin
 		}
 	}
 }
+
+func TestIncomingComposePreflightDoesNotReportUnobservedProjectConflict(t *testing.T) {
+	incoming := t.TempDir()
+	project := filepath.Join(incoming, "compose")
+	if err := os.Mkdir(project, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "compose.lock.json"), []byte(`{"schema":1,"package":"Fixture","project_name":"fixture","services":[{"service":"web"}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(incoming, "install.log")
+	t.Setenv("SYNOPKG_PKGINST_TEMP_DIR", incoming)
+	t.Setenv("SYNOPKG_TEMP_LOGFILE", log)
+	if err := preflightWith(func() error { return nil }, func() (string, error) { return filepath.Join(project, "control"), nil }); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(log); !os.IsNotExist(err) {
+		t.Fatalf("successful preflight wrote to the installer log: %q (%v)", raw, err)
+	}
+}

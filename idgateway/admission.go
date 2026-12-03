@@ -208,7 +208,8 @@ func entryHandlerWithAvailability(cfg Config, preflight func() error, shares fun
 				return
 			}
 		}
-		if available != nil && !available() {
+		waitForComposePath := !post && cfg.ContainerApp && cfg.NativeIngress && cfg.IngressPath != "" && r.URL.RawQuery == ""
+		if available != nil && !waitForComposePath && !available() {
 			writeAppStopped(w, r)
 			return
 		}
@@ -315,6 +316,10 @@ func entryHandlerWithAvailability(cfg Config, preflight func() error, shares fun
 			w.Header().Add("Vary", "Accept-Language")
 			w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 			fmt.Fprintf(w, `<!doctype html><html lang="%s"><meta charset="utf-8"><title>%s</title><p data-i18n="gateway.direct_notice">%s</p><a data-i18n="gateway.direct_continue" href="%s">%s</a></html>`, locale, html.EscapeString(messages["direct_title"]), html.EscapeString(messages["direct_notice"]), html.EscapeString(target), html.EscapeString(messages["direct_continue"]))
+			return
+		}
+		if cfg.ContainerApp && cfg.IngressPath != "" {
+			writeComposeIngressWait(w, r, cfg, target)
 			return
 		}
 		http.Redirect(w, r, target, http.StatusFound)
