@@ -1,8 +1,8 @@
 (async function () {
-  const { package: pkg, ping, target } = document.documentElement.dataset;
+  const { package: pkg, ping, target, timeout: timeoutMs } = document.documentElement.dataset;
   async function check() {
     const request = new AbortController();
-    const timeout = setTimeout(() => request.abort(), 10000);
+    const timeout = setTimeout(() => request.abort(), Number(timeoutMs));
     try {
       const response = await fetch(ping, {
         cache: "no-store", credentials: "omit", redirect: "error", signal: request.signal,

@@ -1,11 +1,14 @@
 package idgateway
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/synopackageland/syno-pkg-land-sdk/internal/runtimebudget"
 )
 
 func TestComposeEntryWaitsForPublicIngress(t *testing.T) {
@@ -16,7 +19,10 @@ func TestComposeEntryWaitsForPublicIngress(t *testing.T) {
 		!strings.Contains(w.Header().Get("Content-Security-Policy"), composeIngressWaitHash) {
 		t.Fatal(w.Code, w.Header())
 	}
-	for _, want := range []string{`data-package="Fixture"`, `data-ping="/reader/_spl/ping"`, `data-target="https://nas.example:5001/reader/app/#/home"`} {
+	for _, want := range []string{
+		`data-package="Fixture"`, `data-ping="/reader/_spl/ping"`, `data-target="https://nas.example:5001/reader/app/#/home"`,
+		fmt.Sprintf(`data-timeout="%d"`, runtimebudget.Operation.Milliseconds()),
+	} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Fatalf("missing %q in %s", want, w.Body.String())
 		}

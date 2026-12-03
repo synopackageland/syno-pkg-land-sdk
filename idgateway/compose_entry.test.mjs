@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm";
 
 test("waits through 404, wrong package and connection failure before navigating once", async () => {
   const script = readFileSync(new URL("./compose_entry.js", import.meta.url), "utf8");
-  const dataset = { package: "Fixture", ping: "/reader/_spl/ping", target: "/reader/app/#/home" };
+  const dataset = { package: "Fixture", ping: "/reader/_spl/ping", target: "/reader/app/#/home", timeout: "45000" };
   const responses = [
     { ok: false },
     { ok: true, json: async () => ({ package: "Foreign" }) },
@@ -23,6 +23,7 @@ test("waits through 404, wrong package and connection failure before navigating 
       assert.equal(init.redirect, "error");
       assert.equal(init.cache, "no-store");
       assert.equal(init.credentials, "omit");
+      assert.deepEqual([...timers.values()].map(timer => timer.delay), [45000]);
       const received = responses.shift();
       if (received instanceof Error) throw received;
       return received;
