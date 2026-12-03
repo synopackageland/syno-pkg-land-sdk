@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.53.73 (2026-12-03)
+
+- Retry temporary DSM verification failures during sign-in, including access checks and account lookup. DSM gets up to four attempts within the existing timeout. Explicit denials take effect immediately.
+- Show a localized “Try again” link when DSM verification remains unavailable so users can restart sign-in. Record the stage and failure category in the authorize CGI logs.
+- Reuse the existing executor release and digests.
+
 ## 0.53.72 (2026-12-03)
 
 - Keep successful Compose installs free of unverified project-conflict guidance.
