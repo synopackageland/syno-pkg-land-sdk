@@ -36,7 +36,8 @@ func assertDenial(t *testing.T, w *httptest.ResponseRecorder, status int, code, 
 	if w.Code != status || !strings.Contains(body, `data-error-code="`+code+`"`) || !strings.Contains(body, `data-i18n="gateway.`+key+`"`) || !strings.Contains(body, message) {
 		t.Fatalf("denial: %d %s", w.Code, body)
 	}
-	if strings.Contains(body, `data-i18n="gateway.sign_in"`) != retry {
+	hasRecovery := strings.Contains(body, `data-i18n="gateway.sign_in"`) || strings.Contains(body, `data-i18n="gateway.retry"`)
+	if hasRecovery != retry {
 		t.Fatalf("retry=%v: %s", retry, body)
 	}
 	if w.Header().Get("Location") != "" || w.Header().Get("Cache-Control") != "no-store" || !strings.Contains(w.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
@@ -144,6 +145,10 @@ type brokenMembership struct{}
 
 func (brokenMembership) Groups(context.Context, string) ([]string, error) {
 	return nil, errors.New("private NSS failure")
+}
+
+func (brokenMembership) IsAdministrator(context.Context, string) (bool, error) {
+	return false, errors.New("private native role failure")
 }
 
 func TestGatewayMembershipFailureIsNotPermissionDenial(t *testing.T) {

@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"github.com/synopackageland/syno-pkg-land-sdk/api"
+	"github.com/synopackageland/syno-pkg-land-sdk/internal/dsmverify"
 	"github.com/synopackageland/syno-pkg-land-sdk/internal/runtimebudget"
 )
 
@@ -75,6 +78,22 @@ func TestVerificationTransientBudgetReturnsExisting503(t *testing.T) {
 		}
 	})
 }
+
+func TestVerificationBridgeUnavailableCapsGatewayAttempts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		f := retryFront(t, func(context.Context, string) (bool, error) {
+			calls++
+			return false, dsmverify.ErrBridgeUnavailable
+		})
+		start := time.Now()
+		w := retryPage(f, context.Background())
+		if w.Code != 503 || calls != 4 || time.Since(start) >= runtimebudget.Operation {
+			t.Fatalf("status=%d calls=%d elapsed=%s", w.Code, calls, time.Since(start))
+		}
+	})
+}
+
 func TestVerificationDefinitiveNeverRetries(t *testing.T) {
 	for _, answer := range []error{api.ErrAdminRequired, ErrGroupRequired, api.ErrAppPrivilegeDenied, errors.New("unknown verification failure")} {
 		t.Run(answer.Error(), func(t *testing.T) {
@@ -147,13 +166,13 @@ func TestCGIVerificationRetriesBeforeAssertion(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		calls := 0
 		h := newCGI(&fakeDSM{})
-		h.Verifier = verifierFunc(func(*http.Request) (api.Identity, error) {
+		h.Verifier = AccessVerifier{Next: verifierFunc(func(*http.Request) (api.Identity, error) {
 			calls++
 			if calls == 1 {
-				return api.Identity{}, io.ErrUnexpectedEOF
+				return api.Identity{}, dsmverify.At("admin_bridge", dsmverify.ErrBridgeUnavailable)
 			}
 			return api.Identity{User: "alice", Admin: true}, nil
-		})
+		}), Access: "dsm-users"}
 		w := cgiPost(t, h, cgiQuery("https://nas.example:18443/_sso/dsm-return"), "fixture")
 		if calls != 2 || !strings.Contains(w.Header().Get("Location"), "assertion=") {
 			t.Fatalf("calls=%d return=%s", calls, w.Header().Get("Location"))
@@ -161,17 +180,113 @@ func TestCGIVerificationRetriesBeforeAssertion(t *testing.T) {
 	})
 }
 
+func TestCGIPersistentVerificationOffersFreshSignIn(t *testing.T) {
+	for _, mode := range []Mode{ModeHeader, ModeOIDC} {
+		t.Run(string(mode), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const appPath = "/synopkgland/App/"
+				const origin = "https://nas.example:5001"
+				f, clock := newFront(t, mode, &upstream{Server: &httptest.Server{URL: "http://127.0.0.1:18081"}}, func(c *FrontConfig) {
+					c.IngressPath = appPath
+					c.Access = "dsm-users"
+				})
+				b := newBrowser(t, f)
+				target := origin + appPath + "app/?view=recent"
+				callback := origin + "/accounts/oidc/dsm/login/callback/"
+				query := authQuery("paperless", callback, "v")
+				if mode == ModeOIDC {
+					target = origin + appPath + "_sso/authorize?" + query.Encode()
+				}
+				start := b.do("GET", target, navigate...)
+				startURL, err := url.Parse(start.Header().Get("Location"))
+				if start.Code != http.StatusFound || err != nil || startURL.Path != f.cfg.AuthorizeCGI {
+					t.Fatalf("start status=%d location=%s", start.Code, startURL)
+				}
+
+				calls := 0
+				h := newCGI(&fakeDSM{})
+				h.IngressPath, h.Now = appPath, clock.now
+				h.Verifier = AccessVerifier{Next: verifierFunc(func(*http.Request) (api.Identity, error) {
+					calls++
+					return api.Identity{}, dsmverify.At("admin_bridge", fmt.Errorf("private detail: %w", dsmverify.ErrBridgeUnavailable))
+				}), Access: "dsm-users"}
+				var logs strings.Builder
+				old := log.Writer()
+				log.SetOutput(&logs)
+				defer log.SetOutput(old)
+
+				w := cgiPost(t, h, "?"+startURL.RawQuery, "private-token")
+				ret, err := url.Parse(w.Header().Get("Location"))
+				if w.Code != http.StatusFound || err != nil || ret.Query().Get("error") != "temporarily_unavailable" || ret.Query().Has("assertion") || calls != 4 {
+					t.Fatalf("CGI status=%d calls=%d return=%s", w.Code, calls, ret)
+				}
+				gotLogs := logs.String()
+				if strings.Count(gotLogs, "stage=admin_bridge class=bridge_unavailable") != calls ||
+					!strings.Contains(gotLogs, "DSM authorize verification unavailable") ||
+					strings.Contains(gotLogs, "private") || strings.Contains(gotLogs, startURL.Query().Get("txn")) {
+					t.Fatalf("unexpected verification logs: %s", gotLogs)
+				}
+
+				page := b.do("GET", ret.String(), navigate...)
+				assertDenial(t, page, http.StatusServiceUnavailable, "dsm_verification_failed", "verification_failed", "DSM could not verify", true)
+				_, link, _ := strings.Cut(page.Body.String(), `data-i18n="gateway.retry" href="`)
+				retry, err := url.Parse(html.UnescapeString(strings.SplitN(link, "\"", 2)[0]))
+				if err != nil || retry.Path != f.cfg.AuthorizeCGI || retry.Query().Get("txn") == "" || retry.Query().Get("txn") == startURL.Query().Get("txn") || len(f.sessions) != 0 {
+					t.Fatalf("retry URL=%v sessions=%d", retry, len(f.sessions))
+				}
+				bootstrap := httptest.NewRecorder()
+				h.ServeHTTP(bootstrap, httptest.NewRequest(http.MethodGet, retry.String(), nil))
+				if bootstrap.Code != http.StatusOK || !strings.Contains(bootstrap.Body.String(), "/webman/login.cgi?enable_syno_token=yes") {
+					t.Fatalf("retry bootstrap: %d %s", bootstrap.Code, bootstrap.Body)
+				}
+				h.Verifier = AccessVerifier{Next: verifierFunc(func(*http.Request) (api.Identity, error) {
+					return api.Identity{User: "alice", Admin: true}, nil
+				}), Access: "dsm-users"}
+				w = cgiPost(t, h, "?"+retry.RawQuery, "fresh-token")
+				done := b.do("GET", w.Header().Get("Location"), navigate...)
+				redirect := done.Header().Get("Location")
+				if done.Code != http.StatusFound || len(f.sessions) != 1 {
+					t.Fatalf("retry completion: %d %s", done.Code, done.Body)
+				}
+				if mode == ModeHeader && redirect != appPath+"app/?view=recent" {
+					t.Fatalf("lost App target: %s", redirect)
+				}
+				if mode == ModeOIDC {
+					loc, err := url.Parse(redirect)
+					if err != nil || !strings.HasPrefix(redirect, callback+"?") || loc.Query().Get("code") == "" || loc.Query().Get("state") != query.Get("state") {
+						t.Fatalf("lost OIDC request: %s", redirect)
+					}
+				}
+			})
+		})
+	}
+}
+
 func TestCGIDefinitiveVerificationNeverRetries(t *testing.T) {
-	for _, answer := range []error{api.ErrNoSession, api.ErrAdminRequired, ErrGroupRequired, api.ErrAppPrivilegeDenied, ErrNoAccount} {
-		t.Run(answer.Error(), func(t *testing.T) {
+	for _, tc := range []struct {
+		answer     error
+		code       string
+		privDenied string
+	}{
+		{api.ErrNoSession, "login_required", ""},
+		{api.ErrAdminRequired, "access_denied", ""},
+		{ErrGroupRequired, "access_denied", ""},
+		{api.ErrAppPrivilegeDenied, "access_denied", "app_privilege_denied"},
+		{ErrNoAccount, "login_required", ""},
+	} {
+		t.Run(tc.answer.Error(), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h := newCGI(&fakeDSM{})
 				calls := 0
-				h.Verifier = verifierFunc(func(*http.Request) (api.Identity, error) { calls++; return api.Identity{}, answer })
+				h.Verifier = AccessVerifier{Next: verifierFunc(func(*http.Request) (api.Identity, error) {
+					calls++
+					return api.Identity{}, tc.answer
+				}), Access: "dsm-users"}
 				start := time.Now()
 				w := cgiPost(t, h, cgiQuery("https://nas.example:18443/_sso/dsm-return"), "fixture")
-				if calls != 1 || time.Since(start) != 0 || !strings.Contains(w.Header().Get("Location"), "error=") {
-					t.Fatalf("calls=%d elapsed=%s", calls, time.Since(start))
+				ret, err := url.Parse(w.Header().Get("Location"))
+				if calls != 1 || time.Since(start) != 0 || err != nil || ret.Query().Get("error") != tc.code || ret.Query().Get("error_reason") != tc.privDenied || ret.Query().Has("assertion") {
+					t.Fatalf("calls=%d elapsed=%s return=%s", calls, time.Since(start), ret)
 				}
 			})
 		})

@@ -90,13 +90,23 @@ func (f *Front) writeFailure(w http.ResponseWriter, r *http.Request, code, retry
 	}
 	// Preserve an OIDC request as well as a local path/query across an explicit
 	// retry. Never use the callback URL or an untrusted absolute return target.
-	var signIn string
+	var target string
+	action := "sign_in"
 	if status != http.StatusForbidden {
 		t := txn{returnTo: localTarget(retry)}
 		if len(transactions) != 0 {
 			t = transactions[0]
 		}
-		signIn, _ = f.signInTarget(w, r, t, requestOrigin(r), true)
+		login := code != "temporarily_unavailable"
+		if !login {
+			action = "retry"
+			t.recovery = false
+		}
+		origin, _ := r.Context().Value(originKey).(string)
+		if origin == "" {
+			origin = requestOrigin(r)
+		}
+		target, _ = f.signInTarget(w, r, t, origin, login)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src "+cspHash(denialStyle)+"; img-src data:; frame-ancestors 'none'")
@@ -114,8 +124,8 @@ func (f *Front) writeFailure(w http.ResponseWriter, r *http.Request, code, retry
 	}
 	fmt.Fprint(w, "<footer>")
 	switch {
-	case signIn != "":
-		fmt.Fprintf(w, `<a class="primary" data-i18n="gateway.sign_in" href="%s">%s</a>`, html.EscapeString(signIn), html.EscapeString(messages["sign_in"]))
+	case target != "":
+		fmt.Fprintf(w, `<a class="primary" data-i18n="gateway.%s" href="%s">%s</a>`, action, html.EscapeString(target), html.EscapeString(messages[action]))
 	case status == http.StatusForbidden:
 		origin := f.dsmOrigin(r)
 		if e := f.external(r); e.Index(requestOrigin(r)) >= 0 {
