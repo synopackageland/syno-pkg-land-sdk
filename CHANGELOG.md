@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.53.74 (2026-12-04)
+
+- Add opt-in `sqlitestore.Options.PreferInteractive` so waiting interactive writes can run before queued background groups at a transaction boundary. Urgent priority and dispatch-count aging still apply. ([#281](https://github.com/synopackageland/syno-pkg-land-sdk/pull/281))
+- Reuse the existing executor release and digests.
+
 ## 0.53.73 (2026-12-03)
 
 - Retry temporary DSM verification failures during sign-in, including access checks and account lookup. DSM gets up to four attempts within the existing timeout. Explicit denials take effect immediately.
