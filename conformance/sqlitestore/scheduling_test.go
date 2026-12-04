@@ -583,6 +583,46 @@ func TestUrgentStreamYieldsToWaitingPriorities(t *testing.T) {
 	})
 }
 
+func TestPreferInteractivePrecedesBackgroundAndAges(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const writes = 12
+		s := openStore(t, sqlitestore.Options{PreferInteractive: true, MaxBatchItems: 1})
+		release, first := hold(t, s)
+		var order []sqlitestore.Priority
+		results := make(chan error, writes+2)
+		submit := func(priority sqlitestore.Priority) {
+			go func() {
+				results <- s.WriteWith(t.Context(), sqlitestore.WriteOptions{Priority: priority},
+					func(context.Context, sqlitestore.Tx) error {
+						order = append(order, priority)
+						return nil
+					})
+			}()
+			synctest.Wait()
+		}
+		submit(sqlitestore.Background)
+		for range writes {
+			submit(sqlitestore.Interactive)
+		}
+		submit(sqlitestore.Urgent)
+		release()
+		if err := <-first; err != nil {
+			t.Fatal(err)
+		}
+		for range writes + 2 {
+			if err := <-results; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if order[0] != sqlitestore.Urgent || order[1] != sqlitestore.Interactive {
+			t.Fatalf("expected Urgent and Interactive ahead of Background: %v", order)
+		}
+		if got := slices.Index(order, sqlitestore.Background); got != 8 {
+			t.Fatalf("Background ran after %d dispatches, want 8", got)
+		}
+	})
+}
+
 // Background work still takes every other dispatch behind a long Interactive
 // queue, and Interactive work behind a long Background queue.
 func TestInteractiveAndBackgroundAlternateUnderLoad(t *testing.T) {

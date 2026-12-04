@@ -38,7 +38,8 @@ const (
 	// such as a lease renewal. Aged lower-priority work can run first.
 	Urgent
 	// Background is for bulk or periodic work. When Interactive and
-	// Background operations both wait, the writer alternates between them.
+	// Background operations both wait, the writer alternates between them
+	// by default (see Options.PreferInteractive).
 	Background
 	priorities
 )
@@ -386,16 +387,15 @@ func (s *Store) enqueue(j *job) error {
 // its queue head has waited. A burst of Background work queued before a
 // request is older than the request, so aging by age would run that whole
 // backlog first and turn the queue into FIFO. Counted this way, Interactive
-// and Background each run at least every other non-Urgent dispatch, a
-// request that arrives during a Background backlog waits at most for the
-// group running and one Background group, and a flood of Urgent work still
-// yields to the other priorities every agingTurns dispatches.
+// and Background each run at least every other non-Urgent dispatch by
+// default. When PreferInteractive is set, aging also ensures Background
+// work progresses under a steady flow of Interactive writes.
 const agingTurns = 8
 
 // next chooses the priority of the next dispatch and updates the counts of
 // dispatches that passed over waiting priorities. Hold q.mu.
-func (q *writeQueue) next() Priority {
-	p := q.choose()
+func (q *writeQueue) next(preferInteractive bool) Priority {
+	p := q.choose(preferInteractive)
 	for c := range q.items {
 		if Priority(c) == p || len(q.items[c]) == 0 {
 			q.passed[c] = 0
@@ -409,7 +409,7 @@ func (q *writeQueue) next() Priority {
 	return p
 }
 
-func (q *writeQueue) choose() Priority {
+func (q *writeQueue) choose(preferInteractive bool) Priority {
 	interactive, background := len(q.items[Interactive]) != 0, len(q.items[Background]) != 0
 	// Of the aged priorities the one passed over most runs first; between
 	// Interactive and Background a tie alternates.
@@ -426,7 +426,7 @@ func (q *writeQueue) choose() Priority {
 	if len(q.items[Urgent]) != 0 {
 		return Urgent
 	}
-	if interactive && (!background || !q.interactiveLast) {
+	if interactive && (preferInteractive || !background || !q.interactiveLast) {
 		return Interactive
 	}
 	return Background
@@ -455,7 +455,7 @@ func (s *Store) nextBatch() []*job {
 			}
 		}
 		if !q.empty() {
-			p := q.next()
+			p := q.next(s.opts.PreferInteractive)
 			items := q.items[p]
 			first := items[0]
 			batch, rest := []*job{first}, items[1:]

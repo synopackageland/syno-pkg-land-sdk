@@ -56,6 +56,10 @@ type Options struct {
 	// MaxBatchWork caps the sum of declared WriteOptions.Work in a shared
 	// transaction. Zero disables this limit.
 	MaxBatchWork int
+	// PreferInteractive dispatches Interactive work ahead of Background
+	// work at a transaction boundary. Urgent work and aging still take
+	// precedence. By default Interactive and Background alternate.
+	PreferInteractive bool
 
 	DisableForeignKeys bool // Foreign keys are enabled by default.
 	TempStoreMemory    bool // SQLite temporary storage defaults to FILE.
