@@ -182,6 +182,11 @@ Background work every eight dispatches. Background work only gets slower
 under load; it always progresses. Aging depends on the number of dispatches
 and has no time budget.
 
+Use `Options.PreferInteractive` to dispatch a waiting Interactive group
+ahead of a waiting Background group even when the previous group was
+Interactive. Urgent dispatch and the eight-dispatch aging rule still apply,
+so Background work continues to make progress while callers keep writing.
+
 ## Write with `*sql.Tx`
 
 Code written against `database/sql` transactions can use `WriteTx`:
