@@ -2,8 +2,10 @@ package dsm
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -103,5 +105,76 @@ func TestSessionCacheIsBounded(t *testing.T) {
 	}
 	if len(c.entries) > sessionCacheEntries {
 		t.Fatalf("%d entries", len(c.entries))
+	}
+}
+
+func TestSessionCacheOverflowPreservesRecentlyUsedSessions(t *testing.T) {
+	for _, hot := range []int{100, 500, 1000, 2000, sessionCacheEntries} {
+		next := &countingAuth{}
+		c, _ := CacheSessions(next, time.Hour)
+		request := func(i int) {
+			t.Helper()
+			if _, err := c.Authenticate(cacheRequest(fmt.Sprintf("id=s%d", i), "t", "192.0.2.1")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i := range sessionCacheEntries {
+			request(i)
+		}
+		for i := range hot {
+			request(i)
+		}
+		before := next.calls
+		request(sessionCacheEntries)
+		for i := range hot {
+			request(i)
+		}
+		want := 1
+		if hot == sessionCacheEntries {
+			want += hot
+		}
+		if got := next.calls - before; got != want || c.SessionCacheStats()["capacityEvictions"] != uint64(want) {
+			t.Fatalf("hot=%d got=%d want=%d stats=%v", hot, got, want, c.SessionCacheStats())
+		}
+		t.Logf("hot=%d native=%d", hot, next.calls-before)
+	}
+}
+
+type parallelVerifier struct{}
+
+func (parallelVerifier) Authenticate(*http.Request) (api.Identity, error) {
+	return api.Identity{User: "alice"}, nil
+}
+func TestSessionCacheConcurrentCapacityAndExpiry(t *testing.T) {
+	c, _ := CacheSessions(parallelVerifier{}, time.Minute)
+	now := time.Unix(1000, 0)
+	c.now = func() time.Time { return now }
+	var group sync.WaitGroup
+	for worker := range 8 {
+		group.Go(func() {
+			for i := range sessionCacheEntries + 1 {
+				_, err := c.Authenticate(cacheRequest(fmt.Sprintf("id=s%d", (i+worker)%(sessionCacheEntries+1)), "t", "192.0.2.1"))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	group.Wait()
+	if len(c.entries) != sessionCacheEntries || len(c.entries) != c.recent.Len() {
+		t.Fatal(len(c.entries), c.recent.Len())
+	}
+	req := cacheRequest("id=revoked", "t", "192.0.2.1")
+	c.Authenticate(req)
+	now = now.Add(time.Minute)
+	c.next = &countingAuth{err: api.ErrNoSession}
+	for range 2 {
+		if _, err := c.Authenticate(req); !errors.Is(err, api.ErrNoSession) {
+			t.Fatal(err)
+		}
+	}
+	if c.SessionCacheStats()["expiredEvictions"] != 1 {
+		t.Fatal(c.SessionCacheStats())
 	}
 }
