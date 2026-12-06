@@ -9,7 +9,16 @@ import {afterEach,expect,test} from 'vitest'
 
 const id='data-v-fill'
 const source=readFileSync('src/shell/AppShell.vue','utf8')
-const css=parse(source).descriptor.styles.filter(style=>style.scoped).map(style=>compileStyle({source:style.content,filename:'AppShell.vue',id,scoped:true}).code).join('\n')
+const css=parse(source).descriptor.styles.filter(style=>style.scoped).map(style=>{
+ const result=compileStyle({source:style.content,filename:'AppShell.vue',id,scoped:true})
+ const root=result.rawResult!.root
+ // None of these plain-page fixtures contains SettingsPage or SectionTabs.
+ // Chromium covers those layouts in test/browser/shell-fill-rules.mjs.
+ root.walkRules(rule=>{
+  if(rule.selector.includes(':has(')&&rule.selector.includes('[data-ui-settings-page]')) rule.remove()
+ })
+ return root.toString()
+}).join('\n')
 
 function content(children:string){
  const sheet=document.createElement('style');sheet.textContent=css;document.head.append(sheet)
