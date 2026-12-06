@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.53.75 (2026-12-06)
+
+- The only runtime change is backward-compatible bounded LRU eviction in the verified DSM session cache. At capacity, one least-recently-used entry is evicted; existing callers retain the same verification keys, expiration and fresh authorization behavior. ([#283](https://github.com/synopackageland/syno-pkg-land-sdk/pull/283))
+- Reuse the existing executor release and digests.
+
 ## 0.53.74 (2026-12-04)
 
 - Add opt-in `sqlitestore.Options.PreferInteractive` so waiting interactive writes can run before queued background groups at a transaction boundary. Urgent priority and dispatch-count aging still apply. ([#281](https://github.com/synopackageland/syno-pkg-land-sdk/pull/281))
