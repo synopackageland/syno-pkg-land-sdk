@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/synopackageland/syno-pkg-land-sdk/internal/runtimebudget"
+	"github.com/synopackageland/syno-pkg-land-sdk/ipc"
 	"net"
 	"net/http"
 	"net/netip"
@@ -24,7 +25,7 @@ const (
 const DefaultIngressStreamTimeout = runtimebudget.Operation
 
 var (
-	ingressSocket = regexp.MustCompile(`^/tmp/synopkgland-ingress-([A-Za-z][A-Za-z0-9]{1,63})\.sock$`)
+	ingressSocket = regexp.MustCompile(`^/var/packages/([A-Za-z][A-Za-z0-9]{1,63})/var/ingress/ingress\.sock$`)
 )
 
 type ingressOptions struct {
@@ -48,10 +49,11 @@ func IngressTimeouts(request, stream time.Duration) IngressOption {
 //
 // The request path loses the ingress prefix ("/synopkgland/<package>/rpc" arrives as
 // "/rpc"), so api.HandleHTTP prefixes match as under CGI. The client address
-// is nginx's X-Real-IP, which nginx sets from the TCP peer; the socket is
-// mode 0666 because nginx runs as another account, so another local account
-// that connects to it directly can choose that address. It never replaces
-// DSM session verification.
+// is nginx's X-Real-IP, which nginx sets from the TCP peer. The socket is
+// /var/packages/<package>/var/ingress/ingress.sock (ipc.ListenIngress): only
+// the package account can create or replace it, but it is mode 0666 because
+// nginx runs as another account, so another local account that connects to it
+// directly can choose that address. It never replaces DSM session verification.
 func ServeIngress(ctx context.Context, h http.Handler, opts ...IngressOption) error {
 	if os.Getenv("GATEWAY_INTERFACE") != "" {
 		return errors.New("api: ServeIngress runs in a daemon, not under CGI")
@@ -69,30 +71,20 @@ func ServeIngress(ctx context.Context, h http.Handler, opts ...IngressOption) er
 	socket, prefix := os.Getenv(IngressSocketEnv), os.Getenv(IngressPathEnv)
 	match := ingressSocket.FindStringSubmatch(socket)
 	if len(match) != 2 || prefix != "/synopkgland/"+match[1]+"/" {
-		return fmt.Errorf("api: %s and %s must name the same package's /synopkgland/<package>/ ingress", IngressSocketEnv, IngressPathEnv)
+		return fmt.Errorf("api: %s and %s must name the same package's /var/packages/<package>/var/ingress/ingress.sock and /synopkgland/<package>/ ingress", IngressSocketEnv, IngressPathEnv)
 	}
-	return serveIngress(ctx, socket, ingressHandler(h, prefix, o))
+	if ctx.Err() != nil {
+		return nil
+	}
+	ln, err := ipc.ListenIngress(ctx, match[1])
+	if err != nil {
+		return fmt.Errorf("api: daemon ingress: %w", err)
+	}
+	return serveIngress(ctx, ln, ingressHandler(h, prefix, o))
 }
 
-func serveIngress(ctx context.Context, socket string, h http.Handler) error {
-	// A socket left by a stopped daemon is replaced; anything else refuses.
-	if st, err := os.Lstat(socket); err == nil {
-		if st.Mode()&os.ModeSocket == 0 {
-			return fmt.Errorf("api: %s exists and is not a socket", socket)
-		}
-		if err := os.Remove(socket); err != nil {
-			return err
-		}
-	}
-	ln, err := net.Listen("unix", socket)
-	if err != nil {
-		return err
-	}
-	defer os.Remove(socket)
-	if err := os.Chmod(socket, 0o666); err != nil {
-		ln.Close()
-		return err
-	}
+// serveIngress serves ln until ctx is canceled and closes it.
+func serveIngress(ctx context.Context, ln net.Listener, h http.Handler) error {
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second}
 	srv.ConnContext = accepted
 	done := make(chan error, 1)

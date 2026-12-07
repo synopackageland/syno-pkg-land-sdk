@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.53.78 (2026-12-07)
+
+- Security: `api.ServeIngress` now listens on `/var/packages/<package>/var/ingress/ingress.sock` instead of `/tmp/synopkgland-ingress-<package>.sock`. While the daemon was not listening, for example at App start, during an upgrade or after a crash, another package or local account could bind the /tmp path first. The package account could not remove that socket from sticky /tmp, and DSM's nginx then sent users' requests there, with the `id` cookie and `X-SYNO-TOKEN`. `var/ingress` is owned by the package account with mode 0711, so nginx can still connect but no other account can create, replace or remove the socket. The socket keeps mode 0666, and nginx still answers 502 while the daemon is down. Build with CLI 0.54.27 or later, which writes the new path into the daemon environment and nginx; this SDK refuses the old /tmp path. See [`api.ServeIngress`](docs/http-boundaries.md).
+- Add `ipc.IngressSocket`, `ipc.PrepareIngress` and `ipc.ListenIngress`. They use the package peer socket rules: a stale socket of the package's own account is replaced only after a refused connection, and a live listener or any other file is refused. The daemon supervisor creates the directory before it starts a daemon of any language that declares `daemon.ingress`.
+- Reuse the existing executor release and digests.
+
 ## 0.53.77 (2026-12-07)
 
 - With a declared `daemonIngress`, browser `ctx.call`, `ctx.batch` and `ctx.files.endpoint` go to the App's daemon ingress, with the same cookie, `X-SYNO-TOKEN` header, deadline, session recovery and error envelope. The CGI is the fallback only when nginx has no location or no daemon to reach (HTTP 404, 502 or 503 without a JSON reply); a 504 or broken connection rejects instead of running a write twice. `synopkgland.describe` and the SDK's identity, executor, delegate and portal status stay on the CGI, as in CLI 0.54.16's `ctl`. The decision is in the plain `ts/src/ingress-route.js` for CLI-generated DSM windows to embed. See [Calls through the daemon ingress](docs/entry-page.md#calls-through-the-daemon-ingress).

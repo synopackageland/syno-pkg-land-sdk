@@ -269,14 +269,27 @@ err := api.ServeIngress(ctx, srv)
 ```
 
 `ServeIngress` refuses under CGI and outside the CLI's ingress environment.
-The path must be exactly `/synopkgland/<package>/`, using the same case-sensitive
-package ID as `SYNOPKGLAND_INGRESS_SOCKET`. Encoded names, additional path
+`SYNOPKGLAND_INGRESS_SOCKET` must be `/var/packages/<package>/var/ingress/ingress.sock`
+and the path exactly `/synopkgland/<package>/`, with the same case-sensitive
+package ID. Encoded names, additional path
 segments and other package names are refused.
 It removes the ingress prefix from the path (`/synopkgland/SampleApp/proxy/x` reaches the
 server as `/proxy/x`), sets the client address from nginx's `X-Real-IP` and
 applies the request deadline to JSON and transfer calls and the longer stream
 deadline to `api.HandleHTTP` routes. Do not wrap the handler in
 `WithRequestDeadline` as well.
+
+`ipc.ListenIngress` binds that socket. `var/ingress` is owned by the package
+account with mode 0711, inside a package `var` that only the package account
+may write, so no other package or local account can create, replace or remove
+the socket, also while the App is stopped, starting or upgrading. A leftover
+socket of the package's own account is replaced only after a refused
+connection; a live listener or any other file stops the start. The daemon
+supervisor creates the directory before it starts a daemon of any language
+that declares `daemon.ingress`. Earlier SDK releases used
+`/tmp/synopkgland-ingress-<package>.sock`, which any account could bind first
+while the daemon was not listening; nginx then sent DSM users' cookies and
+`X-SYNO-TOKEN` there.
 
 The socket is mode 0666 because nginx runs as another account. A local
 process that connects to it directly cannot skip DSM session verification but
