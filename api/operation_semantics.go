@@ -253,6 +253,15 @@ func validateOperationClass(name string, op Operation, ops map[string]Operation)
 			return err
 		}
 	}
+	switch op.Subject {
+	case "", SubjectApp:
+	case SubjectCaller:
+		if op.Permission == "public" || op.Permission == IntegrationPermission {
+			return fmt.Errorf("subject caller requires a signed-in caller permission: %s", name)
+		}
+	default:
+		return fmt.Errorf("subject must be caller or app: %s", name)
+	}
 	if op.DynamicProvider && !AITool(op.AI) {
 		return fmt.Errorf("dynamicProvider requires an AI tool class: %s", name)
 	}

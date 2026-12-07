@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -110,6 +111,53 @@ func TestDescriptionDataBindsPackagedEntryMode(t *testing.T) {
 			h.ServeHTTP(w, r)
 			if !bytes.Contains(w.Body.Bytes(), []byte(`"auth_unavailable"`)) || bytes.Contains(w.Body.Bytes(), []byte("must-not-disclose")) {
 				t.Fatalf("%s accepted mismatched entry gate: %s", mode, w.Body.String())
+			}
+		}
+	}
+}
+
+func TestDescriptionIfNoneMatch(t *testing.T) {
+	sum := strings.Repeat("ab", 32)
+	file := filepath.Join(t.TempDir(), "synopkgland-api.json")
+	full := `{"format":"synopkgland.api","version":1,"payload":{},"sha256":"` + sum + `"}`
+	if err := os.WriteFile(file, []byte(full), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a := &descriptionAuth{id: Identity{User: "fixtureuser1"}}
+	for name, h := range map[string]http.Handler{
+		"file": WithDescription(http.NotFoundHandler(), a, file),
+		"data": WithDescriptionData(http.NotFoundHandler(), a, []byte(full)),
+	} {
+		for _, tc := range []struct{ params, want string }{
+			{`{}`, full},
+			{`{"if_none_match":"` + sum + `"}`, `{"not_modified":true,"sha256":"` + sum + `"}`},
+			{`{"if_none_match":"` + strings.Repeat("cd", 32) + `"}`, full},
+			{`{"if_none_match":"ABC"}`, "bad_request"},
+			{`{"if_none_match":"` + sum + `","other":1}`, "bad_request"},
+			{`{"other":1}`, "bad_request"},
+			{`[]`, "bad_request"},
+		} {
+			r := httptest.NewRequest("POST", "http://nas/cgi/api.cgi", bytes.NewBufferString(`{"method":"synopkgland.describe","params":`+tc.params+`}`))
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Origin", "http://nas")
+			r.Header.Set("Cookie", "id=sid")
+			r.Header.Set("X-SYNO-TOKEN", "token")
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			var out struct {
+				Success bool
+				Error   struct{ Code string }
+				Data    json.RawMessage
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+				t.Fatal(err)
+			}
+			got := string(out.Data)
+			if !out.Success {
+				got = out.Error.Code
+			}
+			if got != tc.want {
+				t.Fatalf("%s %s: got %s, want %s", name, tc.params, got, tc.want)
 			}
 		}
 	}

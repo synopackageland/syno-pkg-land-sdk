@@ -16,7 +16,7 @@ Origin: https://nas.example:5001
 {"method":"synopkgland.describe","params":{}}
 ```
 
-驗證 DSM session、SynoToken 與 App entry 後，HTTP 200 JSON `{ "success":true, "data":<description> }`。未登入回 `{ "success":false, "error":{"code":"session_required"} }`；缺 token 回 `credential_not_ready`；管理員／App privilege 拒絕沿用後端 `admin_required`／`app_privilege_denied`。參數必須空物件。失敗不能回傳描述片段。Cache-Control: no-store，request／response 上限 1 MiB，禁止 redirects。
+驗證 DSM session、SynoToken 與 App entry 後，HTTP 200 JSON `{ "success":true, "data":<description> }`。未登入回 `{ "success":false, "error":{"code":"session_required"} }`；缺 token 回 `credential_not_ready`；管理員／App privilege 拒絕沿用後端 `admin_required`／`app_privilege_denied`。參數必須是空物件，或選填的 `{"if_none_match":"<sha256>"}`（64 個小寫 hex，即呼叫端快取描述的頂層 sha256）：相同時回 `{ "success":true, "data":{"not_modified":true,"sha256":"<sha256>"} }`，不同時照常回完整描述；其他參數一律 `bad_request`。較舊的 SDK 對 if_none_match 也回 `bad_request`，用戶端應改送空物件重問。失敗不能回傳描述片段。Cache-Control: no-store，request／response 上限 1 MiB，禁止 redirects。
 
 選擇完整描述＋逐 command／binding 標示 permission，讓 build hash 對各帳號一致。一般使用者仍須通過 App entry 才能讀；完整清單不承諾他能操作全部命令或每個資源。實際每一步照常檢查管理員、App Privileges、owner、ACL、grant。描述不是授權證明。
 
@@ -37,6 +37,10 @@ sha256 是移除頂層 sha256 後，對其餘 `{format,version,payload}` 使用 
 transport.path 固定 `/webman/3rdparty/<package.id>/cgi/api.cgi`，auth 是 dsm-session 或 dsm-app-session。v1 採固定路徑以避免驗證前相信描述中的任意 CGI；不接受 host、port、完整 URL、query、fragment、percent escapes、反斜線或點段。所有傳送都綁在使用者已註冊的同一 NAS origin。
 
 ingressPath 選填，與 v2 相同：App 的 daemon ingress 同源絕對 base path，前後皆有斜線，預設為 `/synopkgland/<package.id>/`，最長 255 字元。CLI 僅在 `daemon.backend` 搭配 `daemon.ingress` 時寫入，並納入 sha256。宣告時，business 方法、batch、NDJSON 與 upload 送往 ingress；`synopkgland.describe`、`app.status` 及 SDK 的 identity／executor／delegate／portal 狀態與 App session 仍使用 transport.path。未宣告時一律使用 transport.path。ingressPath 不得含 host、port、query、fragment、percent escapes、反斜線或點段，且同樣只綁在已註冊的 NAS origin。瀏覽器 SDK 從 CLI 生成的 entry options 讀取同一路徑（`daemonIngress`），不從頁面 URL 推得。
+
+ingress 選填：`{"path":"<ingressPath>","serves":"rpc"}` 明確宣告 daemon ingress 提供與 transport.path 相同的 JSON RPC 路由（business 方法、batch、NDJSON 與 upload）。path 必須等於 ingressPath，沒有 ingressPath 時不得宣告；serves 目前只有 `rpc`。CLI 在寫入 ingressPath 時一併寫入。沒有 ingress 的描述照舊以 ingressPath 判斷。
+
+Go 消費端用 `api.ValidateDescriptor(raw, packageID, version)` 驗證 v1／v2 描述，規則與 CLI 的 validateDescriptor 相同；兩邊共用 `api/testdata/descriptor-conformance.json` 的一致性案例（CLI 保留位元組相同的副本）。
 
 ## 任務指令，而非 API 方法選單
 
