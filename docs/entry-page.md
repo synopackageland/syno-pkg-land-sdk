@@ -154,8 +154,11 @@ in this tab's sessionStorage. The next entry boot in the tab that carries
 neither restores them once, as `?link=`/`?intake=` in the address and in
 `ctx.launchParams`; a hand-off older than `LAUNCH_HANDOFF_MAX_AGE_MS` (30
 minutes) or malformed is dropped. A launch DSM forwards to the entry as
-`launchParam` (including the per-character form a url launcher receives) is
-read into `ctx.launchParams` too; the page's own query wins.
+`launchParam` (including the per-character form a `type: "url"` launcher sends
+via `WindowLauncher`) is read into `ctx.launchParams` too; the page's own
+query wins, and `bootEntryPage` removes `launchParam` from `location.search`
+via `history.replaceState` once resolved while keeping the hash and other
+query parameters.
 
 ## Links and DSM Apps
 

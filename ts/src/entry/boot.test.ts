@@ -439,6 +439,49 @@ test('a signed-out visitor with only a hash route reaches DSM App start with tha
  expect(launchOf(url)).toEqual({route: '/a/notes/42'})
 })
 
+test('a signed-out ?link=/devices round-trip keeps the route and drops the character-indexed launchParam from the URL', async () => {
+ sessionStorage.clear()
+ const launchPage = 'https://localhost/webman/3rdparty/ExampleApp/app/launch.html'
+ history.replaceState(null, '', `${launchPage}?link=%2Fdevices`)
+ const first = {...options(), token: undefined, pageURL: undefined}
+ const signInFetch = vi.fn<typeof globalThis.fetch>(async (url, init) => init?.method === 'GET' && String(url) === 'https://localhost/example/'
+  ? new Response('') : new Response(JSON.stringify({success: false})))
+ await bootEntryPage({...first, fetch: signInFetch, portal: {defaultAlias: 'example'}})
+ const signInURL = new URL(first.navigate.mock.calls[0]![0])
+ expect(signInURL.origin + signInURL.pathname).toBe('https://localhost/example/')
+ expect(signInURL.searchParams.get('link')).toBe('/devices')
+ const sentLaunchParam = signInURL.searchParams.get('launchParam')!
+ expect(sentLaunchParam).toBe('link=%2Fdevices&route=%2Fdevices')
+ // After sign-in, DSM's url-type WindowLauncher runs Object.entries on the
+ // string launchParam and redirects back with 0=l&1=i&..., dropping ?link=.
+ const dsmReturned = [...sentLaunchParam].map((char, index) => `${index}=${char}`).join('&')
+ history.replaceState(null, '', `${launchPage}?launchParam=${encodeURIComponent(dsmReturned)}&tab=all#/devices`)
+ const ctx = await bootEntryPage({...options(), pageURL: undefined, fetch: statusFetch()})
+ expect(ctx?.launchParams).toEqual({tab: 'all', link: '/devices', route: '/devices'})
+ expect(location.href).toBe(`${launchPage}?tab=all#/devices`)
+ ctx!.host.dispose()
+})
+
+test('a DSM-window launchParam still works on sign-in and when passed ungarbled to the entry', async () => {
+ sessionStorage.clear()
+ const launchPage = 'https://localhost/webman/3rdparty/ExampleApp/app/launch.html'
+ // Portal sign-in keeps key=value launchParam so non-url DSM windows receive it via SYNO.SDS.urlDecode.
+ const first = {...options(), pageURL: `${launchPage}?link=%2Fdevices&intake=item`}
+ const request = vi.fn<typeof globalThis.fetch>(async (_url, init) => init?.method === 'GET'
+  ? new Response('') : reply('session_required'))
+ await bootEntryPage({...first, fetch: request, portal: {defaultAlias: 'example'}})
+ const signInURL = new URL(first.navigate.mock.calls[0]![0])
+ expect(signInURL.searchParams.get('launchParam')).toBe('link=%2Fdevices&route=%2Fdevices&intake=item')
+ expect(launchOf(signInURL)).toEqual({link: '/devices', route: '/devices', intake: 'item'})
+ // Plain (non-character-indexed) launchParam on the entry page is also resolved and stripped from the URL.
+ sessionStorage.clear()
+ history.replaceState(null, '', `${launchPage}?launchParam=${encodeURIComponent('route=%2Fdevices&view=table')}&keep=1#/devices`)
+ const ctx = await bootEntryPage({...options(), pageURL: undefined, fetch: statusFetch()})
+ expect(ctx?.launchParams).toEqual({keep: '1', route: '/devices', view: 'table'})
+ expect(location.href).toBe(`${launchPage}?keep=1#/devices`)
+ ctx!.host.dispose()
+})
+
 // Security: a sign-in redirect stays on this origin at a fixed path, carries
 // only an App-relative route and never a session or secret.
 const UNSAFE_ROUTES = ['//evil.example/x', '/\\evil.example', 'https://evil.example/', 'javascript:alert(1)', '/%2Fevil.example', '/%5Cevil.example', '/%252F%252Fevil.example', '%2F%2Fevil.example']
