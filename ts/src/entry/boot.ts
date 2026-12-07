@@ -3,7 +3,10 @@ import {createClient} from '../client'
 import {nativeBridge} from '../mobile/index'
 import {dsmLaunchParamText, dsmLaunchURL, launchRoute} from '../launch'
 import {uiLocale} from '../i18n'
-import {createSignInCache} from './cache'
+import {appRefusal} from '../authorization/refusal'
+import {identityCopy} from '../identity/i18n'
+import {createSignInCache, fingerprint} from './cache'
+import type {EntryMode} from './check'
 import {createAppContext, entryLaunchParams, entryURLs, pathPagePrefix, statusEndpoint, statusFetch, type AppContextOptions} from './context'
 import {openInPlace} from './navigate'
 import {fetchEntryToken} from './token'
@@ -27,6 +30,15 @@ export interface EntryPageOptions extends AppContextOptions {
   * reload then opens). Off by default: a reload of the alias boots DSM's
   * whole desktop before the App, the entry page does not. */
  rewriteToAlias?: boolean
+ /** The manifest's `entry` rule, which the CLI writes into the generated
+  * entry. Under `app-privilege` the CGI's entry gate refuses a signed-in
+  * account only with app_privilege_denied, and it runs before route
+  * permissions; an admin_required from app.status then means app.status
+  * itself is reserved for administrators, not that the App is. The page
+  * mounts without the status fields (user, status language), as a DSM
+  * window does. Without this, or with `admin-only`, admin_required stays a
+  * refusal. */
+ entry?: EntryMode
 }
 /** Waits between app.status attempts after a failure that is not a refusal
  * (busy, request_timeout, an unreadable reply, a network error). The number
@@ -42,6 +54,48 @@ const REFUSALS = new Set(['session_required', 'admin_required', 'app_privilege_d
 /** How long a launch kept across a DSM sign-in stays usable. An expiry of a
  * stored hint, not a request deadline: an older one is dropped. */
 export const LAUNCH_HANDOFF_MAX_AGE_MS = 30 * 60 * 1000
+/** How long after sending this tab to DSM a return with the same sign-in
+ * (or still none) counts as DSM sending it straight back. The page then shows
+ * why it cannot open instead of leaving again; a reload tries DSM once more. */
+export const ENTRY_BOUNCE_WINDOW_MS = 60 * 1000
+const bounceKey = (packageId: string) => `synopkgland.${packageId}.bounce`
+/** Whether this tab left for DSM with the same sign-in moments ago. One-shot:
+ * the mark is removed either way. */
+function bounced(packageId: string, session: string): boolean {
+ try {
+  const storage = globalThis.sessionStorage
+  const raw = storage?.getItem(bounceKey(packageId))
+  if(!raw) return false
+  storage!.removeItem(bounceKey(packageId))
+  const value = JSON.parse(raw) as {at?: unknown; session?: unknown} | null
+  const age = Date.now() - Number(value?.at)
+  return value?.session === session && age >= 0 && age <= ENTRY_BOUNCE_WINDOW_MS
+ } catch {return false}
+}
+function markBounce(packageId: string, session: string) {
+ try {globalThis.sessionStorage?.setItem(bounceKey(packageId), JSON.stringify({at: Date.now(), session}))} catch {/* optional storage */}
+}
+function clearBounce(packageId: string) {
+ try {globalThis.sessionStorage?.removeItem(bounceKey(packageId))} catch {/* optional storage */}
+}
+/** The page shown instead of a second trip to DSM: the App's refusal copy for
+ * an entry refusal, else the session or unavailable message. */
+function showUnavailable(root: HTMLElement, code: string | undefined, locale: string, displayName?: string) {
+ const refusal = appRefusal({code}, locale, displayName)
+ const identity = identityCopy(locale)
+ const box = document.createElement('section')
+ box.setAttribute('role', 'alert')
+ box.dataset.synopkglandEntry = code ?? 'auth_unavailable'
+ box.style.cssText = 'max-width:32rem;margin:0 auto;padding:15vh 16px 0;font:14px/1.5 system-ui,sans-serif'
+ const title = document.createElement('h1')
+ title.style.cssText = 'font-size:20px;margin:0 0 8px'
+ title.textContent = refusal?.title ?? identity.failedTitle
+ const message = document.createElement('p')
+ message.textContent = refusal?.message ?? (code === 'session_required' ? identity.errors.session_required : identity.errors.auth_unavailable)
+ box.append(title, message)
+ root.lang = locale
+ root.replaceChildren(box)
+}
 type Handoff = {v: 1; at: number; link?: string; intake?: string; short?: string; path?: string}
 const SHORT_PATH = /^\/[a-z0-9]+(?:-[a-z0-9]+)*$/
 /** The marker DSM's short-path redirect puts first in the query of the page it
@@ -109,22 +163,22 @@ const isAccount = (value: unknown): value is Account => {
   (v.lang === undefined || typeof v.lang === 'string') && (v.locale === undefined || typeof v.locale === 'string')
 }
 
-/** One verified identity, or undefined when the CGI refused the caller,
- * answered without an identity, or failed every attempt. A failure that is
+/** One verified identity; else the CGI's refusal code, or nothing when it
+ * answered without an identity or failed every attempt. A failure that is
  * not a refusal is retried after each ENTRY_STATUS_RETRY_DELAYS_MS wait.
  * dsmLanguage, when DSM answered it, lets app.status answer in the DSM
  * display language without the backend replaying this browser's session. */
-async function readAccount(client: ReturnType<typeof createClient>, dsmLanguage: string | undefined): Promise<Account | undefined> {
+async function readAccount(client: ReturnType<typeof createClient>, dsmLanguage: string | undefined): Promise<{account?: Account; refusal?: string}> {
  for(let attempt = 0; ; attempt++) {
   let failure: unknown
   try {
    const status = await client.call<AppStatus>('app.status', dsmLanguage === undefined ? {} : {dsmLanguage})
-   return isAccount(status) ? {user: status.user, admin: status.admin, lang: status.lang, locale: status.locale} : undefined
+   return isAccount(status) ? {account: {user: status.user, admin: status.admin, lang: status.lang, locale: status.locale}} : {}
   } catch(error) {failure = error}
   const code = (failure as {code?: unknown} | null)?.code
-  if(typeof code === 'string' && REFUSALS.has(code)) return undefined
+  if(typeof code === 'string' && REFUSALS.has(code)) return {refusal: code}
   const wait = ENTRY_STATUS_RETRY_DELAYS_MS[attempt]
-  if(wait === undefined) return undefined
+  if(wait === undefined) return {}
   await new Promise(resolve => setTimeout(resolve, wait))
  }
 }
@@ -200,7 +254,16 @@ export async function bootEntryPage(options: EntryPageOptions): Promise<Context 
   return landing.href
  }
  // A portal alias first, else DSM's App start; both keep the launch intent.
- async function fallback(): Promise<undefined> {
+ // DSM that sends the tab straight back with the same sign-in (an account
+ // the App refuses, a session DSM still accepts) would loop: the second
+ // time this page says why instead.
+ async function fallback(code: string | undefined, session: string | undefined): Promise<undefined> {
+  const mark = session ? fingerprint(session) : ''
+  if(bounced(options.packageId, mark)) {
+   showUnavailable(options.root, code, uiLocale(globalThis.navigator?.language || 'en'), options.displayName)
+   return undefined
+  }
+  markBounce(options.packageId, mark)
   if(pathPage) {
    // The whole URL stays in this tab. DSM sees only the application's launcher.
    keepLaunch(options.packageId, undefined, undefined, undefined, at.pathname + at.search + at.hash)
@@ -235,8 +298,8 @@ export async function bootEntryPage(options: EntryPageOptions): Promise<Context 
  document.head.append(...preloads)
  let token: string | undefined
  try {token = options.session ? await options.session.ready() : options.token ?? await fetchEntryToken(urls.token, request)}
- catch {return fallback()}
- if(!token) return fallback()
+ catch {return fallback('session_required', undefined)}
+ if(!token) return fallback('session_required', undefined)
  const cache = createSignInCache(options.packageId)
  const statusClient = () => createClient({endpoint: ingress ?? urls.cgi, requestTimeout: options.requestTimeout,
   fetch: ingress ? statusFetch(request, ingress, urls.cgi) : request, token: () => token})
@@ -247,13 +310,19 @@ export async function bootEntryPage(options: EntryPageOptions): Promise<Context 
  // read meanwhile and sent as the status hint, so a language changed in DSM,
  // or a cache written before the hint existed, does not stay in effect. An
  // unreadable language sends nothing and keeps the cached one.
- const recheck = account ? dsmLanguage().then(language => language === undefined ? undefined : readAccount(statusClient(), language)).catch(() => undefined) : undefined
+ const recheck = account ? dsmLanguage().then(language => language === undefined ? undefined : readAccount(statusClient(), language).then(read => read.account)).catch(() => undefined) : undefined
+ let language: string | undefined
  if(!account) {
-  account = await readAccount(statusClient(), await dsmLanguage())
-  if(!account) return fallback()
-  cache.set('entry', token, account)
+  language = await dsmLanguage()
+  const read = await readAccount(statusClient(), language)
+  account = read.account
+  // app.status reserved for administrators in an App that admits users:
+  // the entry gate passed, so mount without the status fields.
+  if(account) cache.set('entry', token, account)
+  else if(!(read.refusal === 'admin_required' && options.entry === 'app-privilege')) return fallback(read.refusal, token)
  }
- const locale = localeOf(account)
+ clearBounce(options.packageId)
+ const locale = account ? localeOf(account) : uiLocale(language || globalThis.navigator?.language || 'en')
  // A launch kept across a sign-in comes back when this page carries none.
  const own = entryLaunchParams(at.search)
  const kept = takeLaunch(options.packageId)
@@ -286,7 +355,8 @@ export async function bootEntryPage(options: EntryPageOptions): Promise<Context 
  if(rewrite) {
   try {history.replaceState(history.state, '', short ? `${shortPath}${restored.search}${restored.hash}` : restored.href)} catch {/* The App still gets launchParams */}
  }
- const ctx = createAppContext({...options, ...(launchParams ? {launchParams} : {}), pageURL: at.href, token, locale, lang: account.lang, user: {name: account.user, isAdmin: account.admin}})
+ const ctx = createAppContext({...options, ...(launchParams ? {launchParams} : {}), pageURL: at.href, token, locale,
+  ...(account ? {lang: account.lang, user: {name: account.user, isAdmin: account.admin}} : {lang: language || undefined})})
  let active = true
  const disposeHost = ctx.host.dispose.bind(ctx.host)
  ctx.host.dispose = () => {active = false; disposeHost()}

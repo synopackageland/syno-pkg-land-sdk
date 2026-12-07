@@ -82,7 +82,28 @@ deadline.
 The boot hands off to a DSM sign-in only when the caller cannot be verified:
 no token, an EntryGate refusal (`session_required`, `admin_required`,
 `app_privilege_denied`), a status without an identity, or every attempt
-failing. With `portal`, it first probes the alias (`/<alias>/`, or the
+failing.
+
+An `admin_required` from `app.status` is a refusal only when the App's entry
+rule can refuse that way. The CLI writes the manifest's `entry` into the
+generated entry. Under `entry: app-privilege` the entry gate refuses a
+signed-in account only with `app_privilege_denied`, and it runs before route
+permissions, so `admin_required` there means `app.status` itself is reserved
+for administrators in `permissions.json`. The boot then mounts the App without
+the status fields, as a DSM window does: `ctx.user` is unset, `ctx.lang` is the
+DSM display language when DSM answered it, and nothing is cached. With
+`entry: admin-only`, or without `entry`, `admin_required` stays a refusal and
+non-administrators are not mounted.
+
+DSM may send the tab straight back to the entry page, for example for an
+account the App refuses while DSM still accepts the session. The boot keeps a
+one-shot mark in `sessionStorage` when it leaves for DSM; a return with the
+same sign-in (or still none) within `ENTRY_BOUNCE_WINDOW_MS` (60 s) shows why
+the App cannot open (the App's refusal copy, or the session or unavailable
+message) instead of leaving again. A reload, a new sign-in or a later return
+goes to DSM once more.
+
+With `portal`, it first probes the alias (`/<alias>/`, or the
 entry's own alias prefix). An active alias shows the App's branded DSM sign-in
 and keeps the query across it, so the boot goes there with the entry's query
 (without `launch`) and hash; a hash route such as `#/a/notes/42` also becomes

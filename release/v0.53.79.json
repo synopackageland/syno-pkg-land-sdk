@@ -1,0 +1,44 @@
+{
+  "version": "0.53.79",
+  "executorVersion": "0.53.7",
+  "executorRootSDK": "v0.53.5-0.20261108042008-8de6636006f9",
+  "packages": {
+    "@synopackageland/sdk": "0.53.79",
+    "@synopackageland/app": "0.53.79",
+    "syno-pkg-land-app": "0.53.79",
+    "synopkgland_app": "0.53.79"
+  },
+  "executorDigests": {
+    "x86_64": "9757a0e00a1f0b6f090e54f94986c154ef40002f4d32f301a9eb8e4dc03b8e74",
+    "aarch64": "706349a545935e0c51e170cde5c9dc68e706bf58fb726f2e35446a6864b76f89",
+    "armv7": "6a97d3992aafbe6be54a8c10d77dafb01ab6e0f7eb355afea7ccefb9667fc484",
+    "lifecycle": {
+      "x86_64": "9790e518b4c5793ad5c33605becd4384997a7be19b9f4daff12ea74f0a67af7b",
+      "aarch64": "054d5a9195fd15ccc646e4212d3fdc013e91f3d3db1067d0387c2c7f04032182",
+      "armv7": "66a8df4e689e3e4e98bc6c03975c6bac65e92fb0425e1e50c126187e727b11c1"
+    },
+    "goToolchain": "go1.26.10"
+  },
+  "verification": {
+    "executorSourceUnchanged": true,
+    "executorReleaseReused": true,
+    "canonicalTaskDefinitionsUnchanged": true,
+    "nasAcceptance": false,
+    "rustCratePublished": false,
+    "validation": "The entry-page boot tests (non-administrator mounting under entry: app-privilege with an administrators-only app.status, admin_required staying a refusal under entry: admin-only or without entry, and the one-shot DSM bounce guard), TypeScript typecheck and the ts build."
+  },
+  "ui": {
+    "builtAgainst": "0.25.10",
+    "peer": ">=0.23.5 <0.26.0",
+    "source": "https://registry.npmjs.org/@synopackageland/ui/-/ui-0.25.10.tgz"
+  },
+  "node": {
+    "build": "22.22.0",
+    "minimum": "22"
+  },
+  "changes": [
+    "bootEntryPage takes the manifest's entry rule (EntryPageOptions.entry, filled by CLI 0.54.28 or later); under entry: app-privilege an admin_required from app.status means app.status is administrators-only, so the page mounts without the status fields instead of sending a non-administrator to DSM, which opened the entry page again in a loop.",
+    "A one-shot sessionStorage mark stops the entry page from leaving for DSM a second time when DSM sends the tab straight back with the same sign-in within 60 seconds; the page shows the refusal, session or unavailable message instead.",
+    "Reuse executor 0.53.7 and its existing lifecycle and executor digests."
+  ]
+}
