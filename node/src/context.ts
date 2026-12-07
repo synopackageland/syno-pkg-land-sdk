@@ -8,6 +8,13 @@ import type { CallContext, SvcError } from './frames.js'
  */
 export type CancelReason = 'deadline' | 'canceled'
 
+/** Audit attribution of an administrator's call: via which system, confirmed by whom, its reference. */
+export interface OnBehalf {
+  readonly via: string
+  readonly actor: string
+  readonly ref?: string
+}
+
 /**
  * What the runtime verified about the call, and the way back to it. A
  * Context belongs to one call; do not keep it after the handler returns.
@@ -25,6 +32,13 @@ export interface Context {
   readonly deadline: number
   /** The time that was left when the runtime sent the call, in milliseconds. */
   readonly deadlineMs: number
+  /**
+   * Who confirmed an administrator's call made through another system, from
+   * its X-Synopkgland-On-Behalf header: for the App's audit entries and
+   * display only, never for a permission decision. Undefined for every other
+   * caller and request.
+   */
+  readonly onBehalf?: OnBehalf
   /**
    * Aborted when the request is over; its reason is a CancelReason. Pass it
    * to fetch, fs and timers to stop with the request.
@@ -66,6 +80,7 @@ export class Call {
       requestId: c.request_id,
       deadline: (startedAt ?? Date.now()) + c.deadline_ms,
       deadlineMs: c.deadline_ms,
+      ...(c.on_behalf ? { onBehalf: Object.freeze({ via: c.on_behalf.via, actor: c.on_behalf.actor, ...(c.on_behalf.ref ? { ref: c.on_behalf.ref } : {}) }) } : {}),
       signal,
       get cancelled() {
         return signal.aborted

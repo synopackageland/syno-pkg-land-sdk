@@ -109,6 +109,10 @@ func (s *Server) serveHTTPRoute(w http.ResponseWriter, r *http.Request) bool {
 			writeStreamError(w, &Error{"session_required", "sign in to DSM again"})
 			return true
 		}
+		if key, e := s.idempotencyKeyOf(r, method, caller); e != nil || key != "" {
+			writeStreamError(w, BadRequest(IdempotencyKeyHeader+" is not supported by this method"))
+			return true
+		}
 		ctx := context.WithValue(context.WithValue(r.Context(), httpCallerKey{}, caller), httpPathKey{}, requestPath)
 		route.httpHandler.ServeHTTP(w, r.WithContext(ctx))
 		return true

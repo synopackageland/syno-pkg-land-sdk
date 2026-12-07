@@ -115,11 +115,22 @@ type Identity struct {
 type Caller struct {
 	identity      Identity
 	authenticated bool
+	onBehalf      *OnBehalf
 }
 
 func (c Caller) Authenticated() bool { return c.authenticated }
 func (c Caller) User() string        { return c.identity.User }
 func (c Caller) Admin() bool         { return c.authenticated && c.identity.Admin }
+
+// OnBehalf is the audit attribution an administrator's request carried in
+// OnBehalfHeader, or false. It is for the App's audit entries and display
+// only: it never changes who the Caller is or what the Caller may do.
+func (c Caller) OnBehalf() (OnBehalf, bool) {
+	if c.onBehalf == nil || !c.Admin() {
+		return OnBehalf{}, false
+	}
+	return *c.onBehalf, true
+}
 
 var adminRequired = &Error{"admin_required", "this action needs the DSM administrators group"}
 

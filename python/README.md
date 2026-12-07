@@ -80,6 +80,7 @@ to end through the runtime, as a package would.
 | `request_id: str` | 32 hex digits, unique per request |
 | `deadline: float` | the `time.monotonic()` value at which the request ends |
 | `deadline_ms: int` | the time that was left when the runtime sent the call |
+| `on_behalf: Optional[OnBehalf]` | an administrator's [`X-Synopkgland-On-Behalf`](../api/REQUESTS.md#on-behalf-attribution) attribution, a named tuple `(via, actor, ref)` with `ref` `""` when absent, for audit entries and display only; `None` for every other call |
 | `cancelled: threading.Event` | set when the request is over: deadline, browser gone, or channel closed |
 | `runtime(op, params=None)` | asks the runtime for a service; returns its `result` |
 

@@ -14,7 +14,7 @@ import re
 import sys
 import threading
 import time
-from typing import TYPE_CHECKING, Any, BinaryIO, Callable, Dict, List, Optional, Tuple, TypeVar
+from typing import TYPE_CHECKING, Any, BinaryIO, Callable, Dict, List, NamedTuple, Optional, Tuple, TypeVar
 
 from ._refusals import REFUSALS
 from ._version import SDK_VERSION
@@ -23,7 +23,7 @@ from ._limits import MAX_REPLY_FRAME
 if TYPE_CHECKING:
     from . import frames
 
-__all__ = ["App", "Context", "Error", "SDK", "VERSION", "SharedFolderConfig"]
+__all__ = ["App", "Context", "Error", "OnBehalf", "SDK", "VERSION", "SharedFolderConfig"]
 
 VERSION = 1
 SDK = "python/" + SDK_VERSION
@@ -79,6 +79,15 @@ def _canceled() -> Error:
     return Error("request_canceled", "the request is over")
 
 
+class OnBehalf(NamedTuple):
+    """Audit attribution of an administrator's call: via which system,
+    confirmed by whom (actor), and that system's reference ("" when none)."""
+
+    via: str
+    actor: str
+    ref: str
+
+
 class Context:
     """What the runtime verified about the call, and the way back to it.
 
@@ -87,7 +96,10 @@ class Context:
     deadline is the time.monotonic() value at which the request ends
     (deadline_ms is the time that was left when the call was sent).
     cancelled is set when the request is over: deadline, browser gone or
-    channel closed. Never keep a Context beyond its call.
+    channel closed. on_behalf is an administrator's X-Synopkgland-On-Behalf
+    attribution (via, actor and optional ref), for the App's audit entries
+    and display only, never for a permission decision; None for every other
+    caller. Never keep a Context beyond its call.
     """
 
     def __init__(self, ctx: frames.Context, channel: _Channel, batch_id: Optional[int] = None, started_at: Optional[float] = None) -> None:
@@ -97,6 +109,8 @@ class Context:
         self.locale: str = ctx["locale"]
         self.request_id: str = ctx["request_id"]
         self.deadline_ms: int = ctx["deadline_ms"]
+        on_behalf = ctx.get("on_behalf")
+        self.on_behalf: Optional[OnBehalf] = OnBehalf(on_behalf["via"], on_behalf["actor"], on_behalf.get("ref", "")) if on_behalf else None
         self.deadline: float = (time.monotonic() if started_at is None else started_at) + self.deadline_ms / 1000
         self.cancelled: threading.Event = channel.cancelled
         self._channel = channel

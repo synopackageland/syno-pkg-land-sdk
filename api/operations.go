@@ -164,5 +164,14 @@ func NewServerWithOperations(auth Authenticator, registry, permissions []byte, r
 	if err := ValidateOperationRegistry(registry, permissions, routes...); err != nil {
 		return nil, err
 	}
-	return NewServerWithPermissions(auth, permissions, routes...)
+	effects, err := operationEffects(registry)
+	if err != nil {
+		return nil, err
+	}
+	s, err := NewServerWithPermissions(auth, permissions, routes...)
+	if err != nil {
+		return nil, err
+	}
+	s.effects = effects
+	return s, nil
 }

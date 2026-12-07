@@ -868,5 +868,23 @@
     "statement": "DefaultProposalRetention = 30 * 24 * time.Hour",
     "class": "B",
     "reason": "Retention of ended AI proposal records before an App may delete them; no call or handler is cut off by the clock"
+  },
+  {
+    "file": "api/idempotency.go",
+    "statement": "IdempotencyTTL = 24 * time.Hour",
+    "class": "B",
+    "reason": "Retention of a stored Idempotency-Key reply; after it a repeated key runs as a new call. It never fails, aborts or retries a request"
+  },
+  {
+    "file": "api/idempotency.go",
+    "statement": "idempotencyLease = time.Minute",
+    "class": "B",
+    "reason": "Grace after a keyed call's own request deadline before an unfinished claim is reported as idempotency_unknown instead of idempotency_in_progress; it never aborts the call or runs it again"
+  },
+  {
+    "file": "api/idempotency.go",
+    "statement": "if age > time.Hour {",
+    "class": "B",
+    "reason": "Removes temporary files an interrupted reply write left in the idempotency store; no request is failed or retried"
   }
 ]

@@ -93,6 +93,10 @@ type Server struct {
 	routes          map[string]Route
 	maxRequestBytes int64
 	entry           string
+	// effects are the operation effects of NewServerWithOperations;
+	// idempotency is set by EnableIdempotency.
+	effects     map[string]string
+	idempotency *IdempotencyStore
 }
 
 // NewServerWithPermissions builds the CGI server from the App's trusted
@@ -257,6 +261,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeFailure(w, BadRequest("not an HTTP transfer method"))
 			return
 		}
+		if key, e := s.idempotencyKeyOf(r, method, caller); e != nil || key != "" {
+			writeFailure(w, BadRequest(IdempotencyKeyHeader+" is not supported by this method"))
+			return
+		}
 		if err := route.streamHandler(r.Context(), caller, w, r); err != nil {
 			writeFailure(w, asRequestError(ctx, err))
 		}
@@ -269,6 +277,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Calls != nil {
 		noteBatch(r)
+		if s.idempotency != nil && len(r.Header.Values(IdempotencyKeyHeader)) > 0 {
+			for _, call := range req.Calls {
+				if s.writes(call.Method) {
+					writeFailure(w, BadRequest(IdempotencyKeyHeader+" applies to one call, not a batch with a write"))
+					return
+				}
+			}
+		}
 		s.serveBatch(w, r, req.Calls)
 		return
 	}
@@ -281,6 +297,32 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeFailure(w, BadRequest("use HTTP transfer endpoint"))
 		return
 	}
+	key, apiErr := s.idempotencyKeyOf(r, req.Method, caller)
+	if apiErr != nil {
+		writeFailure(w, apiErr)
+		return
+	}
+	if key != "" && route.responseHandler != nil {
+		writeFailure(w, BadRequest(IdempotencyKeyHeader+" is not supported by this method"))
+		return
+	}
+	var claim *idempotencyClaim
+	if key != "" {
+		digest, err := DigestJSON(req.Params)
+		if err != nil {
+			writeFailure(w, BadRequest("invalid params"))
+			return
+		}
+		if claim, apiErr = s.idempotency.begin(ctx, caller.User(), req.Method, key, digest); apiErr != nil {
+			writeFailure(w, apiErr)
+			return
+		}
+		if claim.record.Done {
+			claim.writeReplay(w)
+			return
+		}
+		w.Header().Set(IdempotentReplayedHeader, "false")
+	}
 	if route.responseHandler != nil {
 		if err := route.responseHandler(r.Context(), caller, w, r, req.Params); err != nil {
 			writeFailure(w, asRequestError(ctx, err))
@@ -289,6 +331,26 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var data any
 	var err error
+	if claim != nil {
+		// A panic leaves the claim running; a repeat then answers
+		// idempotency_in_progress and, after its lease, idempotency_unknown.
+		var reply []byte
+		if route.requestHandler != nil {
+			data, err = route.requestHandler(r.Context(), caller, r, req.Params)
+		} else {
+			data, err = route.handler(r.Context(), caller, req.Params)
+		}
+		if err != nil {
+			err = asRequestError(ctx, err)
+			reply = encodeJSON(errorBody(err))
+			noteCode(w, asError(err).Code)
+		} else {
+			reply = encodeJSON(map[string]any{"success": true, "data": data})
+		}
+		claim.finish(reply)
+		writePayload(w, http.StatusOK, reply)
+		return
+	}
 	if route.requestHandler != nil {
 		data, err = route.requestHandler(r.Context(), caller, r, req.Params)
 	} else {
@@ -369,7 +431,14 @@ func (s *Server) authorize(r *http.Request, method string) (Caller, Route, *Erro
 	if route.policy == policyAdmin && !identity.Admin {
 		return Caller{}, Route{}, adminRequired
 	}
-	caller := Caller{identity: identity, authenticated: true}
+	// Audit attribution only: parsed after every access decision, for
+	// administrators only, and never consulted by one.
+	onBehalf, e := onBehalfOf(r, identity)
+	if e != nil {
+		return Caller{}, Route{}, e
+	}
+	noteOnBehalf(r, onBehalf)
+	caller := Caller{identity: identity, authenticated: true, onBehalf: onBehalf}
 	return caller, route, nil
 }
 
@@ -508,30 +577,49 @@ func CheckOrigin(r *http.Request) *Error {
 	return nil
 }
 
-func writeJSON(w http.ResponseWriter, status int, body any) {
+// unavailableBody replaces a body that cannot be encoded. DSM replaces CGI
+// 5xx bodies with HTML, so it keeps the API envelope and status 200.
+const unavailableBody = `{"success":false,"error":{"code":"internal","message":"Response unavailable"}}`
+
+// encodeJSON is the response body writeJSON sends for body.
+func encodeJSON(body any) []byte {
 	var payload bytes.Buffer
 	if err := json.NewEncoder(&payload).Encode(body); err != nil {
-		// DSM replaces CGI 5xx bodies with HTML; preserve the API envelope.
-		status = http.StatusOK
-		payload.Reset()
-		payload.WriteString(`{"success":false,"error":{"code":"internal","message":"Response unavailable"}}`)
+		return []byte(unavailableBody)
 	}
+	return payload.Bytes()
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	payload := encodeJSON(body)
+	if string(payload) == unavailableBody {
+		status = http.StatusOK
+	}
+	writePayload(w, status, payload)
+}
+
+// writePayload sends an encoded JSON body.
+func writePayload(w http.ResponseWriter, status int, payload []byte) {
 	h := w.Header()
 	h.Set("Content-Type", "application/json")
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	// DSM's CGI bridge can terminate chunked responses without a final chunk.
 	// Exact byte lengths frame successful and refused responses consistently.
-	h.Set("Content-Length", strconv.Itoa(payload.Len()))
+	h.Set("Content-Length", strconv.Itoa(len(payload)))
 	w.WriteHeader(status)
-	_, _ = w.Write(payload.Bytes())
+	_, _ = w.Write(payload)
 }
 
 func writeError(w http.ResponseWriter, err error) {
+	noteCode(w, asError(err).Code)
+	writeJSON(w, http.StatusOK, errorBody(err))
+}
+
+func errorBody(err error) map[string]any {
 	e := asError(err)
-	noteCode(w, e.Code)
-	writeJSON(w, http.StatusOK, map[string]any{
+	return map[string]any{
 		"success": false,
 		"error":   BatchError{Code: e.Code, Message: e.Message, Details: errorDetails(err)},
-	})
+	}
 }

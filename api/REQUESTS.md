@@ -82,3 +82,78 @@ Refusals travel as `{"success":false,"error":{"code","message"}}` with HTTP
 | `origin_required` | A request that changes state proved no origin |
 | `request_timeout` | The handler passed the request deadline |
 | `request_canceled` | The browser went away before the reply |
+| `idempotency_conflict` | The `Idempotency-Key` was used for a different method or params |
+| `idempotency_in_progress` | A call with the same `Idempotency-Key` is still running |
+| `idempotency_unknown` | An earlier call with the key ended without a recorded reply |
+| `idempotency_result_too_large` | The first call finished; its reply was too large to keep |
+| `idempotency_unavailable` | The key store cannot be used; nothing ran |
+
+## On-behalf attribution
+
+Since 0.53.80. A system that calls an App with a DSM administrator's session
+for someone else (a fleet controller acting after a person confirmed an
+operation) MAY send
+
+    X-Synopkgland-On-Behalf: {"via":"controller","actor":"alice","ref":"op_123"}
+
+- `via` (required): the sending system, `^[a-z][a-z0-9-]{0,31}$`.
+- `actor` (required): the person who confirmed, 1 to 128 bytes of UTF-8
+  without control or bidirectional formatting characters or surrounding space.
+- `ref` (optional): the sender's reference, `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`.
+
+The value is at most 512 bytes and one JSON object with exactly these member
+names, each once.
+
+The server reads it only after every access decision and only when the
+request was authenticated as a DSM administrator. It is then audit data for
+the call: `Caller.OnBehalf()` (also through `api.HTTPCaller` in raw HTTP
+handlers), `Outcome.OnBehalf` for `api.WithObserver`, and `ctx.on_behalf`
+for a bridge App (`ctx.onBehalf` in Node). `OnBehalf.String()` is
+"via controller, confirmed by alice, ref op_123" and `OnBehalf.Fields()`
+gives `on_behalf_via`, `on_behalf_actor` and `on_behalf_ref` for the App's
+audit entry. The SDK does not verify `actor`; it is what the administrator's
+system says.
+
+It never grants or changes anything: permissions, entry rules, `User()` and
+`Admin()` stay those of the administrator's session, and Apps MUST NOT use it
+for a decision. Any other caller's header, and the header on a public route,
+is ignored and not parsed. An administrator's malformed or repeated header
+refuses the request with `bad_request`, so the sender learns at once that its
+attribution was not recorded, rather than a write running without it.
+
+## Idempotency keys
+
+Since 0.53.80. A client that may need to retry a write MAY send
+`Idempotency-Key: <key>`, 1 to 128 characters of `[A-Za-z0-9._:-]` starting
+with a letter or digit. The server applies it only when the App enabled it
+(`Server.EnableIdempotency` on a server from `NewServerWithOperations`; the
+bridge runtime enables it when the App ships its operation registry) and only
+to a single call of a method whose operation `effect` is `write` or
+`destructive`, by a signed-in caller. Elsewhere it is ignored, as by older
+SDKs: read methods, public calls, SDK methods and Apps without it.
+
+- The first call runs. Its reply, success or refusal, is stored with the
+  caller, method and the SHA-256 of the canonical params (`api.DigestJSON`)
+  for 24 hours, and answered with `Idempotent-Replayed: false`.
+- A repeat by the same caller with the same key, method and params does not
+  run: it answers the stored reply with `Idempotent-Replayed: true`.
+- The same key with another method or params is `idempotency_conflict`.
+  Keys belong to the caller; another user's equal key is a different call.
+- While the first call runs, a repeat is `idempotency_in_progress`. If that
+  call ended without a stored reply (the process died), a repeat after its
+  deadline plus one minute is `idempotency_unknown`: check the App's state
+  before retrying with a new key.
+- A reply over 64 KiB is kept as its size and SHA-256 only; a repeat answers
+  `idempotency_result_too_large` with `details.bytes` and `details.sha256`.
+- A timeout or cancellation is stored like any reply (`request_timeout`), so
+  a repeat reports it instead of running the write a second time.
+- A malformed or repeated header on a write is `bad_request`. A key on a
+  transfer, raw HTTP or response-writing write method, or on a batch that
+  includes a write, is `bad_request`. Nothing runs.
+
+Replies live in a private 0700 directory of the App
+(`<data>/idempotency` for bridge Apps), one 0600 file per caller and key.
+Creating the file claims the key, so the CGI and a daemon ingress run one key
+once. At most 1024 keys are kept; the oldest finished ones go first. A
+directory that is a symlink, belongs to another account or is readable by
+others makes keyed writes `idempotency_unavailable`.

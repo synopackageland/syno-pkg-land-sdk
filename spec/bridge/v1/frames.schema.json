@@ -166,6 +166,30 @@
           "type": "integer",
           "minimum": 0,
           "$comment": "time left when the call was sent"
+        },
+        "on_behalf": {
+          "$comment": "optional, SDK 0.53.80: an administrator's X-Synopkgland-On-Behalf attribution, audit and display only; absent for other callers",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "via",
+            "actor"
+          ],
+          "properties": {
+            "via": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,31}$"
+            },
+            "actor": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "ref": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            }
+          }
         }
       }
     },
