@@ -211,7 +211,7 @@ non-mutating preview and human confirmation; no AI write runs without a
 person's click, and Allow changes only lets the model propose. The shared
 proposal, receipt and AI audit formats are in the same document. Long operations use a fixed job flow. Optional consent, targets,
 risk, tier, undo, audit, MCP and ctl exposure, ctl gateways, runtime-tool
-carriers, labels and shared schema `$defs` are described in
+carriers, labels, subject (caller or App data) and shared schema `$defs` are described in
 [AI operation semantics](docs/ai-operation-semantics.md), together with
 `api.NewToolCatalog` for runtime namespaces.
 
@@ -220,6 +220,14 @@ Go Apps embed the generated full registry and construct the server with
 spec and permission equality before handlers or migrations run. Only the fixed
 describe and identity ceremony routes are infrastructure exceptions. SDK-owned
 capability metadata lives in `api/operations.json` and defaults to hidden.
+
+A Go consumer of another App's description (`synopkgland.describe` or
+`generated/synopkgland-api.json`) checks it with
+`api.ValidateDescriptor(raw, packageID, version)`, the same rules as the CLI's
+ctl discovery; both run the cases in `api/testdata/descriptor-conformance.json`.
+`synopkgland.describe` also accepts `{"if_none_match":"<sha256>"}` and then
+answers `{"not_modified":true,"sha256":...}` when the description is unchanged
+(see [API description v1](spec/api/v1/README.md)).
 
 The bridge exporter `bridge/cmd/describe` constructs its actual route set without
 starting an App. Python, Node and Rust share the existing bridge runtime: the

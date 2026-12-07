@@ -39,6 +39,8 @@ func semanticsRegistry(t *testing.T, mutate func(map[string]map[string]any)) ([]
 	ops["rows.read"]["consent"] = map[string]any{"param": "/source"}
 	ops["rows.read"]["dynamicProvider"] = true
 	ops["notes.save"]["dynamicProvider"] = true
+	ops["notes.list"]["subject"] = "caller"
+	ops["notes.export"]["subject"] = "app"
 	if mutate != nil {
 		mutate(ops)
 	}
@@ -112,6 +114,8 @@ func TestOperationSemanticsRejected(t *testing.T) {
 			o["rows.read"]["mcp"] = "human-only"
 		}},
 		{"dynamicProvider on human-only", "dynamicProvider", func(o map[string]map[string]any) { o["notes.undo"]["dynamicProvider"] = true }},
+		{"subject enum", "subject", func(o map[string]map[string]any) { o["notes.list"]["subject"] = "user" }},
+		{"subject caller on public", "subject", func(o map[string]map[string]any) { o["notes.list"]["permission"] = "public" }},
 		{"labels key", "labels", func(o map[string]map[string]any) { o["notes.list"]["labels"] = map[string]any{"Group": "notes"} }},
 		{"labels value", "labels", func(o map[string]map[string]any) { o["notes.list"]["labels"] = map[string]any{"group": "a\nb"} }},
 		{"labels count", "labels", func(o map[string]map[string]any) {

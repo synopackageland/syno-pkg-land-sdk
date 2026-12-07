@@ -128,6 +128,9 @@ so the write traces back to the AI turn.
 | `gateway` | operation name, for example `"ctl.notes.get"` | ctl and external callers reach this operation through the named gateway operation instead of its own route (see below) |
 | `dynamicProvider` | `true` | The App binds runtime tools to this operation (see below). Generators note that its tool list is completed at runtime. Only on AI tool classes |
 | `labels` | `{"group": "devices"}` | Up to 16 App-defined one-line strings, carried unchanged. Never use them for authorization |
+| `subject` | `caller`, `app` | Whose data the operation acts on: `caller` for the signed-in caller's own data, `app` for the App as a whole (settings, every user's data, jobs). A host can offer `caller` operations to any signed-in user and keep `app` ones for administrators. Undeclared means unknown; treat it as `app`. `caller` needs an `authenticated` or `administrators` permission. The App still authorizes every call |
+
+`synopkgland check` warns, without failing, when AI tool operations declare no `consent` or AI tool writes declare no `risk`; it prints one line per field with the count and the first names.
 
 Chat exposure is the AI class; ctl exposure is `ctl`; MCP exposure is `mcp`. Generated `tools.json` entries add these fields only when an
 operation declares them, so existing readers keep working.

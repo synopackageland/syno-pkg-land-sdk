@@ -1,0 +1,982 @@
+{
+  "comment": "Shared descriptor conformance cases. The SDK (api/testdata/descriptor-conformance.json, ValidateDescriptor) and the CLI (test/fixtures/descriptor-conformance.json, validateDescriptor) keep byte-identical copies and must agree on every case. Each case copies bases[base], applies patch (JSON pointer set, or remove), recomputes sha256 unless rehash is false, and validates against id/version (default package). error null means valid; otherwise the exact refusal message.",
+  "package": {
+    "id": "ExampleApp",
+    "version": "1.0.0-0001"
+  },
+  "bases": {
+    "v1": {
+      "format": "synopkgland.api",
+      "version": 1,
+      "payload": {
+        "package": {
+          "id": "ExampleApp",
+          "version": "1.0.0-0001",
+          "displayName": "Example App"
+        },
+        "aliases": [
+          "example"
+        ],
+        "provenance": {
+          "developedBy": "unknown",
+          "generator": "hand-written"
+        },
+        "entry": "admin-only",
+        "transport": {
+          "path": "/webman/3rdparty/ExampleApp/cgi/api.cgi",
+          "auth": "dsm-session"
+        },
+        "commands": {
+          "tasks.list": {
+            "summary": "List tasks",
+            "cli": [
+              "tasks",
+              "list"
+            ],
+            "effect": "read",
+            "permission": "authenticated",
+            "paramsSchema": {
+              "type": "object"
+            },
+            "resultSchema": {
+              "type": "object"
+            },
+            "flow": {
+              "type": "invoke",
+              "method": "tasks.list"
+            }
+          },
+          "tasks.purge": {
+            "summary": "Purge finished tasks",
+            "cli": [
+              "tasks",
+              "purge"
+            ],
+            "effect": "destructive",
+            "permission": "administrators",
+            "flow": {
+              "type": "invoke",
+              "method": "tasks.purge"
+            }
+          }
+        },
+        "bindings": {
+          "tasks.list": {
+            "effect": "read",
+            "permission": "authenticated"
+          },
+          "tasks.purge": {
+            "effect": "destructive",
+            "permission": "administrators"
+          }
+        }
+      },
+      "sha256": "159d846cd77da317d4a297d07c23f2dc120df7abb5ffe3dd0c0cb48424acf0ad"
+    },
+    "v2": {
+      "format": "synopkgland.api",
+      "version": 2,
+      "payload": {
+        "package": {
+          "id": "ExampleApp",
+          "version": "1.0.0-0001",
+          "displayName": "Example App"
+        },
+        "aliases": [
+          "example"
+        ],
+        "provenance": {
+          "developedBy": "third-party",
+          "generator": "synopkgland-cli"
+        },
+        "entry": "policy",
+        "transport": {
+          "path": "/webman/3rdparty/ExampleApp/cgi/api.cgi",
+          "auth": "dsm-session"
+        },
+        "ingressPath": "/synopkgland/ExampleApp/",
+        "ingress": {
+          "path": "/synopkgland/ExampleApp/",
+          "serves": "rpc"
+        },
+        "operations": {
+          "notes.list": {
+            "summary": "List the caller's notes, newest first; use it to find a note by title.",
+            "ai": "read",
+            "cli": [
+              "notes",
+              "list"
+            ],
+            "effect": "read",
+            "permission": "authenticated",
+            "paramsSchema": {
+              "type": "object",
+              "properties": {
+                "offset": {
+                  "type": "integer"
+                },
+                "limit": {
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false
+            },
+            "resultSchema": {
+              "type": "object",
+              "properties": {
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/note"
+                  }
+                }
+              }
+            },
+            "flow": {
+              "type": "paginate",
+              "method": "notes.list",
+              "items": "items",
+              "offsetParam": "offset",
+              "limitParam": "limit",
+              "pageSize": 50,
+              "maxPages": 10
+            },
+            "consent": {
+              "category": "app-data"
+            },
+            "subject": "caller"
+          },
+          "notes.preview_delete": {
+            "summary": "Show which of the caller's notes a delete would remove before confirming it.",
+            "ai": "preview",
+            "cli": [
+              "notes",
+              "preview-delete"
+            ],
+            "effect": "read",
+            "permission": "authenticated",
+            "paramsSchema": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id"
+              ]
+            },
+            "resultSchema": {
+              "$ref": "#/$defs/note"
+            },
+            "flow": {
+              "type": "invoke",
+              "method": "notes.preview_delete"
+            },
+            "consent": {
+              "category": "app-data"
+            },
+            "subject": "caller"
+          },
+          "notes.delete": {
+            "summary": "Delete one of the caller's notes after a person confirms the preview.",
+            "ai": "draft",
+            "preview": "notes.preview_delete",
+            "cli": [
+              "notes",
+              "delete"
+            ],
+            "effect": "destructive",
+            "permission": "authenticated",
+            "paramsSchema": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id"
+              ]
+            },
+            "resultSchema": {
+              "type": "object"
+            },
+            "flow": {
+              "type": "invoke",
+              "method": "notes.delete"
+            },
+            "consent": {
+              "category": "app-data"
+            },
+            "risk": "high",
+            "subject": "caller"
+          },
+          "export.start": {
+            "summary": "Start an export of every note in the App for an administrator.",
+            "ai": "human-only",
+            "cli": [
+              "export",
+              "start"
+            ],
+            "effect": "write",
+            "permission": "administrators",
+            "paramsSchema": {
+              "type": "object"
+            },
+            "resultSchema": {
+              "type": "object"
+            },
+            "flow": {
+              "type": "job",
+              "start": "export.start",
+              "poll": "export.status",
+              "jobId": "job",
+              "idParam": "job",
+              "state": "state",
+              "done": [
+                "done"
+              ],
+              "failed": [
+                "failed"
+              ],
+              "intervalMs": 1000,
+              "timeoutMs": 600000
+            },
+            "longRunning": true,
+            "subject": "app"
+          },
+          "export.status": {
+            "summary": "Read the state of an export job.",
+            "ai": "hidden",
+            "cli": [
+              "export",
+              "status"
+            ],
+            "effect": "read",
+            "permission": "administrators",
+            "paramsSchema": {
+              "type": "object",
+              "properties": {
+                "job": {
+                  "type": "string"
+                }
+              }
+            },
+            "resultSchema": {
+              "type": "object"
+            },
+            "flow": {
+              "type": "invoke",
+              "method": "export.status"
+            }
+          }
+        },
+        "commands": {
+          "notes.list": {
+            "summary": "List the caller's notes, newest first; use it to find a note by title.",
+            "ai": "read",
+            "cli": [
+              "notes",
+              "list"
+            ],
+            "effect": "read",
+            "permission": "authenticated",
+            "paramsSchema": {
+              "type": "object",
+              "properties": {
+                "offset": {
+                  "type": "integer"
+                },
+                "limit": {
+                  "type": "integer"
+                }
+              },
+              "additionalProperties": false
+            },
+            "resultSchema": {
+              "type": "object",
+              "properties": {
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/note"
+                  }
+                }
+              },
+              "$defs": {
+                "note": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              }
+            },
+            "flow": {
+              "type": "paginate",
+              "method": "notes.list",
+              "items": "items",
+              "offsetParam": "offset",
+              "limitParam": "limit",
+              "pageSize": 50,
+              "maxPages": 10
+            },
+            "consent": {
+              "category": "app-data"
+            },
+            "subject": "caller"
+          },
+          "notes.preview_delete": {
+            "summary": "Show which of the caller's notes a delete would remove before confirming it.",
+            "ai": "preview",
+            "cli": [
+              "notes",
+              "preview-delete"
+            ],
+            "effect": "read",
+            "permission": "authenticated",
+            "paramsSchema": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id"
+              ]
+            },
+            "resultSchema": {
+              "$ref": "#/$defs/note",
+              "$defs": {
+                "note": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ]
+                }
+              }
+            },
+            "flow": {
+              "type": "invoke",
+              "method": "notes.preview_delete"
+            },
+            "consent": {
+              "category": "app-data"
+            },
+            "subject": "caller"
+          },
+          "notes.delete": {
+            "summary": "Delete one of the caller's notes after a person confirms the preview.",
+            "ai": "draft",
+            "preview": "notes.preview_delete",
+            "cli": [
+              "notes",
+              "delete"
+            ],
+            "effect": "destructive",
+            "permission": "authenticated",
+            "paramsSchema": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id"
+              ]
+            },
+            "resultSchema": {
+              "type": "object"
+            },
+            "flow": {
+              "type": "invoke",
+              "method": "notes.delete"
+            },
+            "consent": {
+              "category": "app-data"
+            },
+            "risk": "high",
+            "subject": "caller"
+          },
+          "export.start": {
+            "summary": "Start an export of every note in the App for an administrator.",
+            "ai": "human-only",
+            "cli": [
+              "export",
+              "start"
+            ],
+            "effect": "write",
+            "permission": "administrators",
+            "paramsSchema": {
+              "type": "object"
+            },
+            "resultSchema": {
+              "type": "object"
+            },
+            "flow": {
+              "type": "job",
+              "start": "export.start",
+              "poll": "export.status",
+              "jobId": "job",
+              "idParam": "job",
+              "state": "state",
+              "done": [
+                "done"
+              ],
+              "failed": [
+                "failed"
+              ],
+              "intervalMs": 1000,
+              "timeoutMs": 600000
+            },
+            "longRunning": true,
+            "subject": "app"
+          }
+        },
+        "bindings": {
+          "notes.list": {
+            "effect": "read",
+            "permission": "authenticated"
+          },
+          "notes.preview_delete": {
+            "effect": "read",
+            "permission": "authenticated"
+          },
+          "notes.delete": {
+            "effect": "destructive",
+            "permission": "authenticated"
+          },
+          "export.start": {
+            "effect": "write",
+            "permission": "administrators"
+          },
+          "export.status": {
+            "effect": "read",
+            "permission": "administrators"
+          }
+        },
+        "$defs": {
+          "note": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        }
+      },
+      "sha256": "b291dea41734ae0b5b94d2a91a2d7e55c84e58c2aba2fcdfea445f74937a4aa0"
+    }
+  },
+  "cases": [
+    {
+      "name": "v2 with registry, shared $defs, subject and ingress is valid",
+      "base": "v2",
+      "error": null
+    },
+    {
+      "name": "v1 command allowlist is valid",
+      "base": "v1",
+      "error": null
+    },
+    {
+      "name": "v2 without the ingress declaration is valid",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/payload/ingress",
+          "remove": true
+        }
+      ],
+      "error": null
+    },
+    {
+      "name": "v2 without any ingress is valid",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/payload/ingress",
+          "remove": true
+        },
+        {
+          "path": "/payload/ingressPath",
+          "remove": true
+        }
+      ],
+      "error": null
+    },
+    {
+      "name": "v2 without subject is valid",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/payload/operations/notes.list/subject",
+          "remove": true
+        },
+        {
+          "path": "/payload/commands/notes.list/subject",
+          "remove": true
+        }
+      ],
+      "error": null
+    },
+    {
+      "name": "v2 subject app on an authenticated operation is valid",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/payload/operations/notes.list/subject",
+          "value": "app"
+        },
+        {
+          "path": "/payload/commands/notes.list/subject",
+          "value": "app"
+        }
+      ],
+      "error": null
+    },
+    {
+      "name": "wrong format",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/format",
+          "value": "other.api"
+        }
+      ],
+      "error": "Unsupported API description format."
+    },
+    {
+      "name": "unknown version",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/version",
+          "value": 4
+        }
+      ],
+      "error": "Unsupported API description format."
+    },
+    {
+      "name": "sha256 is not lowercase hex",
+      "base": "v2",
+      "rehash": false,
+      "patch": [
+        {
+          "path": "/sha256",
+          "value": "ABC"
+        }
+      ],
+      "error": "Unsupported API description format."
+    },
+    {
+      "name": "unknown payload field",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/payload/extra",
+          "value": true
+        }
+      ],
+      "error": "API description schema validation failed."
+    },
+    {
+      "name": "v1 envelope carrying operations",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/version",
+          "value": 1
+        }
+      ],
+      "error": "API description schema validation failed."
+    },
+    {
+      "name": "other installed package id",
+      "base": "v2",
+      "id": "OtherApp",
+      "error": "API description does not match installed package identity/version."
+    },
+    {
+      "name": "other installed version",
+      "base": "v2",
+      "version": "1.0.0-0002",
+      "error": "API description does not match installed package identity/version."
+    },
+    {
+      "name": "transport path of another package",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/payload/transport/path",
+          "value": "/webman/3rdparty/OtherApp/cgi/api.cgi"
+        }
+      ],
+      "error": "API endpoint must be the fixed CGI of its own package."
+    },
+    {
+      "name": "reserved ingress path",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/payload/ingressPath",
+          "value": "/webman/"
+        },
+        {
+          "path": "/payload/ingress/path",
+          "value": "/webman/"
+        }
+      ],
+      "error": "Invalid App ingress path."
+    },
+    {
+      "name": "ingress path of another package",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/payload/ingressPath",
+          "value": "/synopkgland/OtherApp/"
+        },
+        {
+          "path": "/payload/ingress/path",
+          "value": "/synopkgland/OtherApp/"
+        }
+      ],
+      "error": "Invalid App ingress path."
+    },
+    {
+      "name": "ingress declaration differs from ingressPath",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/payload/ingress/path",
+          "value": "/example-app/"
+        }
+      ],
+      "error": "Invalid App ingress declaration."
+    },
+    {
+      "name": "ingress declaration without ingressPath",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/payload/ingressPath",
+          "remove": true
+        }
+      ],
+      "error": "Invalid App ingress declaration."
+    },
+    {
+      "name": "ingress serving something other than rpc",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/payload/ingress/serves",
+          "value": "http"
+        }
+      ],
+      "error": "API description schema validation failed."
+    },
+    {
+      "name": "unknown subject",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/payload/operations/notes.list/subject",
+          "value": "user"
+        },
+        {
+          "path": "/payload/commands/notes.list/subject",
+          "value": "user"
+        }
+      ],
+      "error": "API description schema validation failed."
+    },
+    {
+      "name": "subject caller on a public operation",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/payload/operations/notes.preview_delete/permission",
+          "value": "public"
+        },
+        {
+          "path": "/payload/commands/notes.preview_delete/permission",
+          "value": "public"
+        },
+        {
+          "path": "/payload/bindings/notes.preview_delete/permission",
+          "value": "public"
+        }
+      ],
+      "error": "Invalid operation registry."
+    },
+    {
+      "name": "draft without its preview operation",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/payload/operations/notes.delete/preview",
+          "value": "notes.list"
+        },
+        {
+          "path": "/payload/commands/notes.delete/preview",
+          "value": "notes.list"
+        }
+      ],
+      "error": "Invalid operation registry."
+    },
+    {
+      "name": "external schema reference in the registry",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/payload/operations/export.start/paramsSchema",
+          "value": {
+            "$ref": "https://example.com/schema.json"
+          }
+        },
+        {
+          "path": "/payload/commands/export.start/paramsSchema",
+          "value": {
+            "$ref": "https://example.com/schema.json"
+          }
+        }
+      ],
+      "error": "Invalid operation registry."
+    },
+    {
+      "name": "undefined shared definition",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/payload/$defs/note",
+          "remove": true
+        }
+      ],
+      "error": "Invalid operation registry."
+    },
+    {
+      "name": "command summary differs from its operation",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/payload/commands/notes.list/summary",
+          "value": "Something else entirely, said differently."
+        }
+      ],
+      "error": "Commands differ from the operation registry."
+    },
+    {
+      "name": "hidden operation listed as a command",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/payload/commands/export.status",
+          "value": {
+            "summary": "Read the state of an export job.",
+            "ai": "hidden",
+            "cli": [
+              "export",
+              "status"
+            ],
+            "effect": "read",
+            "permission": "administrators",
+            "paramsSchema": {
+              "type": "object",
+              "properties": {
+                "job": {
+                  "type": "string"
+                }
+              }
+            },
+            "resultSchema": {
+              "type": "object"
+            },
+            "flow": {
+              "type": "invoke",
+              "method": "export.status"
+            }
+          }
+        }
+      ],
+      "error": "Commands differ from the operation registry."
+    },
+    {
+      "name": "command missing",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/payload/commands/export.start",
+          "remove": true
+        }
+      ],
+      "error": "Commands differ from the operation registry."
+    },
+    {
+      "name": "binding effect differs from its operation",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/payload/bindings/notes.list/effect",
+          "value": "write"
+        }
+      ],
+      "error": "Operation binding mismatch."
+    },
+    {
+      "name": "binding without an operation",
+      "base": "v2",
+      "patch": [
+        {
+          "path": "/payload/bindings/other.method",
+          "value": {
+            "effect": "read",
+            "permission": "authenticated"
+          }
+        }
+      ],
+      "error": "Binding has no operation spec."
+    },
+    {
+      "name": "payload changed after hashing",
+      "base": "v2",
+      "rehash": false,
+      "patch": [
+        {
+          "path": "/payload/package/displayName",
+          "value": "Renamed App"
+        }
+      ],
+      "error": "API description hash mismatch."
+    },
+    {
+      "name": "v1 payload changed after hashing",
+      "base": "v1",
+      "rehash": false,
+      "patch": [
+        {
+          "path": "/payload/aliases/0",
+          "value": "renamed"
+        }
+      ],
+      "error": "API description hash mismatch."
+    },
+    {
+      "name": "v1 external schema reference",
+      "base": "v1",
+      "patch": [
+        {
+          "path": "/payload/commands/tasks.list/paramsSchema",
+          "value": {
+            "$ref": "other.json"
+          }
+        }
+      ],
+      "error": "Invalid or unsafe parameter/result schema."
+    },
+    {
+      "name": "v1 command calls a method without binding",
+      "base": "v1",
+      "patch": [
+        {
+          "path": "/payload/bindings/tasks.purge",
+          "remove": true
+        }
+      ],
+      "error": "Invalid command flow or method bindings."
+    },
+    {
+      "name": "v1 read command calls a destructive binding",
+      "base": "v1",
+      "patch": [
+        {
+          "path": "/payload/commands/tasks.list/flow/method",
+          "value": "tasks.purge"
+        }
+      ],
+      "error": "Invalid command flow or method bindings."
+    },
+    {
+      "name": "v1 duplicate CLI path",
+      "base": "v1",
+      "patch": [
+        {
+          "path": "/payload/commands/tasks.purge/cli",
+          "value": [
+            "tasks",
+            "list"
+          ]
+        }
+      ],
+      "error": "Duplicate CLI command path."
+    },
+    {
+      "name": "v1 app session without identity helpers",
+      "base": "v1",
+      "patch": [
+        {
+          "path": "/payload/transport/auth",
+          "value": "dsm-app-session"
+        }
+      ],
+      "error": "Standalone session helpers must be allowlisted."
+    },
+    {
+      "name": "v1 external entry on a non-administrator binding",
+      "base": "v1",
+      "patch": [
+        {
+          "path": "/payload/external",
+          "value": {
+            "proto": {
+              "method": "tasks.list"
+            }
+          }
+        }
+      ],
+      "error": "External entries require dedicated administrator bindings."
+    },
+    {
+      "name": "v1 external entry used as a command",
+      "base": "v1",
+      "patch": [
+        {
+          "path": "/payload/external",
+          "value": {
+            "proto": {
+              "method": "tasks.purge"
+            }
+          }
+        }
+      ],
+      "error": "External entries cannot be ordinary commands or flow helpers."
+    }
+  ]
+}

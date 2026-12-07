@@ -43,7 +43,17 @@ type Operation struct {
 	// DynamicProvider marks a carrier operation that App runtime namespaces
 	// bind tools to; generators note that its tool list is completed at runtime.
 	DynamicProvider bool `json:"dynamicProvider,omitempty"`
+	// Subject says whose data the operation acts on: SubjectCaller for the
+	// signed-in caller's own data, SubjectApp for the App as a whole. Empty
+	// means undeclared; consumers treat that as App scope.
+	Subject string `json:"subject,omitempty"`
 }
+
+// Operation subjects.
+const (
+	SubjectCaller = "caller"
+	SubjectApp    = "app"
+)
 
 type operationRegistry struct {
 	Format  string `json:"format"`

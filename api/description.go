@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
 	"sort"
 )
 
@@ -108,9 +109,9 @@ func withDescription(next http.Handler, auth Authenticator, strictEntry bool, lo
 			writeError(w, &Error{"auth_unavailable", "DSM authentication unavailable"})
 			return
 		}
-		var params map[string]json.RawMessage
-		if len(req.Params) == 0 || json.Unmarshal(req.Params, &params) != nil || params == nil || len(params) != 0 {
-			writeError(w, BadRequest("describe params must be {}"))
+		ifNoneMatch, ok := describeParams(req.Params)
+		if !ok {
+			writeError(w, BadRequest(`describe params must be {} or {"if_none_match":"<sha256>"}`))
 			return
 		}
 		raw, loadErr := load()
@@ -118,9 +119,45 @@ func withDescription(next http.Handler, auth Authenticator, strictEntry bool, lo
 			writeError(w, loadErr)
 			return
 		}
+		if ifNoneMatch != "" {
+			var pin struct {
+				SHA256 string `json:"sha256"`
+			}
+			if json.Unmarshal(raw, &pin) == nil && pin.SHA256 == ifNoneMatch {
+				WriteData(w, DescribeNotModified{NotModified: true, SHA256: pin.SHA256})
+				return
+			}
+		}
 
 		WriteData(w, json.RawMessage(raw))
 	}), next: next}
+}
+
+// DescribeNotModified answers a describe request whose if_none_match equals
+// the installed description's sha256: the caller's cached copy is current.
+type DescribeNotModified struct {
+	NotModified bool   `json:"not_modified"`
+	SHA256      string `json:"sha256"`
+}
+
+var describeDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// describeParams accepts {} (the full description) or {"if_none_match":
+// "<sha256>"} (the full description unless the sha256 matches). The digest
+// is the description's own top-level sha256, 64 lowercase hex digits.
+func describeParams(raw json.RawMessage) (string, bool) {
+	var params map[string]json.RawMessage
+	if len(raw) == 0 || json.Unmarshal(raw, &params) != nil || params == nil {
+		return "", false
+	}
+	if len(params) == 0 {
+		return "", true
+	}
+	var digest string
+	if len(params) != 1 || params["if_none_match"] == nil || json.Unmarshal(params["if_none_match"], &digest) != nil || !describeDigest.MatchString(digest) {
+		return "", false
+	}
+	return digest, true
 }
 
 // DescribeRoutes exports actual routes with their effective central policy.
