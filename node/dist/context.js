@@ -19,6 +19,7 @@ export class Call {
             requestId: c.request_id,
             deadline: (startedAt ?? Date.now()) + c.deadline_ms,
             deadlineMs: c.deadline_ms,
+            ...(c.on_behalf ? { onBehalf: Object.freeze({ via: c.on_behalf.via, actor: c.on_behalf.actor, ...(c.on_behalf.ref ? { ref: c.on_behalf.ref } : {}) }) } : {}),
             signal,
             get cancelled() {
                 return signal.aborted;

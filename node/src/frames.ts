@@ -32,6 +32,11 @@ export interface CallContext {
   locale: string;
   request_id: string;
   deadline_ms: number;
+  on_behalf?: {
+    via: string;
+    actor: string;
+    ref?: string;
+  };
 }
 export interface Cancel {
   t: "cancel";

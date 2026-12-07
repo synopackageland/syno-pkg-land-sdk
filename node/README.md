@@ -93,6 +93,7 @@ written. `run` uses it on stdin and stdout; tests use it on a
 | `requestId` | The request's ID, 32 hex digits, also in the runtime's log |
 | `deadline` | When the runtime ends the request, in `Date.now()` milliseconds |
 | `deadlineMs` | The time that was left when the runtime sent the call, in milliseconds |
+| `onBehalf` | An administrator's [`X-Synopkgland-On-Behalf`](../api/REQUESTS.md#on-behalf-attribution) attribution, frozen `{via, actor, ref?}`, for audit entries and display only; `undefined` for every other call |
 | `signal` | An `AbortSignal` aborted when the request is over; `signal.reason` is `'deadline'` or `'canceled'` |
 | `cancelled` | Whether `signal` is aborted |
 | `runtime(op, params?)` | Asks the runtime for a service on behalf of the caller; resolves to its result |

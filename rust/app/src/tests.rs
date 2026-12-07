@@ -400,3 +400,50 @@ fn app_status_answers_in_the_hinted_dsm_language() {
             "lang": "cht", "locale": "zh-TW"}})
     );
 }
+
+#[test]
+fn on_behalf_is_the_runtime_attribution_or_none() {
+    use std::sync::Mutex;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut app = App::new();
+    {
+        let seen = seen.clone();
+        app.method("a.audit", move |ctx, _| {
+            seen.lock().unwrap().push(ctx.on_behalf.clone());
+            Ok(())
+        });
+    }
+    let app = Arc::new(app);
+    for extra in [
+        r#","on_behalf":{"via":"controller","actor":"alice","ref":"op_123"}"#,
+        "",
+    ] {
+        let (rt, app_end) = UnixStream::pair().unwrap();
+        let w = app_end.try_clone().unwrap();
+        let app = app.clone();
+        thread::spawn(move || app.serve(app_end, w));
+        let mut rt = Runtime {
+            w: rt.try_clone().unwrap(),
+            r: BufReader::new(rt),
+        };
+        rt.send(json!({"t": "hello", "versions": [1]}));
+        rt.recv();
+        let line = format!(
+            r#"{{"t":"call","id":"1","method":"a.audit","params":null,"ctx":{{"user":"admin","admin":true,"locale":"en","request_id":"r1","deadline_ms":1000{extra}}}}}"#
+        );
+        rt.w.write_all(line.as_bytes()).unwrap();
+        rt.w.write_all(b"\n").unwrap();
+        assert_eq!(rt.recv()["ok"], true);
+    }
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![
+            Some(OnBehalf {
+                via: "controller".into(),
+                actor: "alice".into(),
+                r#ref: Some("op_123".into()),
+            }),
+            None,
+        ]
+    );
+}
