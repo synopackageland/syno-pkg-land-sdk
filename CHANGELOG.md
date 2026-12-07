@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.53.79 (2026-12-07)
+
+- Fix: the entry page (`bootEntryPage`) no longer sends a non-administrator of an App with `entry: app-privilege` to DSM when `app.status` answers `admin_required`. That entry gate never refuses with `admin_required`, so the code means `app.status` is reserved for administrators; the page mounts without the status fields (`ctx.user` unset), as a DSM window does. DSM opened the entry page again, so every such user looped between DSM and the page. Add `EntryPageOptions.entry`, which CLI 0.54.28 or later fills from the manifest; without it, and with `entry: admin-only`, `admin_required` stays a refusal. See [Sign-in hand-off](docs/entry-page.md#sign-in-hand-off).
+- Fix: when DSM sends the tab straight back to the entry page with the same sign-in, within `ENTRY_BOUNCE_WINDOW_MS` (60 s), the page shows why the App cannot open instead of leaving for DSM again. A one-shot mark in `sessionStorage` records the trip; a reload or a new sign-in goes to DSM once more.
+- Reuse the existing executor release and digests.
+
 ## 0.53.78 (2026-12-07)
 
 - Security: `api.ServeIngress` now listens on `/var/packages/<package>/var/ingress/ingress.sock` instead of `/tmp/synopkgland-ingress-<package>.sock`. While the daemon was not listening, for example at App start, during an upgrade or after a crash, another package or local account could bind the /tmp path first. The package account could not remove that socket from sticky /tmp, and DSM's nginx then sent users' requests there, with the `id` cookie and `X-SYNO-TOKEN`. `var/ingress` is owned by the package account with mode 0711, so nginx can still connect but no other account can create, replace or remove the socket. The socket keeps mode 0666, and nginx still answers 502 while the daemon is down. Build with CLI 0.54.27 or later, which writes the new path into the daemon environment and nginx; this SDK refuses the old /tmp path. See [`api.ServeIngress`](docs/http-boundaries.md).

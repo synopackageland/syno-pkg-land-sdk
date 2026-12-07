@@ -2,7 +2,7 @@
 // @vitest-environment-options {"url":"https://localhost/"}
 import {afterEach, beforeEach, expect, test, vi} from 'vitest'
 import type {Context} from '../context'
-import {bootEntryPage, createAppContext, entryLaunchParams, ENTRY_STATUS_RETRY_DELAYS_MS, PORTAL_FALLBACK_PROBE_MS} from '../entry'
+import {bootEntryPage, createAppContext, entryLaunchParams, ENTRY_BOUNCE_WINDOW_MS, ENTRY_STATUS_RETRY_DELAYS_MS, PORTAL_FALLBACK_PROBE_MS} from '../entry'
 import {readDsmLanguage} from './language'
 
 // The DSM display-language read has its own tests (language.test.ts); here
@@ -18,6 +18,7 @@ const options = () => ({packageId: 'ExampleApp', build: 'build-a', token: 'sign-
 
 beforeEach(() => {
  localStorage.clear()
+ sessionStorage.clear()
  document.head.innerHTML = ''
  document.body.innerHTML = '<div class="dsmapp-root"></div>'
  history.replaceState(null, '', entryURL)
@@ -62,6 +63,7 @@ test('older status without language mounts using browser language', async () => 
 test('missing identity and definite API error navigate to DSM preserving launch intent', async () => {
  for(const response of [json({user: '', admin: false}), new Response(JSON.stringify({success: false, error: {code: 'session_required'}}))]) {
   const opts = options()
+  sessionStorage.clear()
   expect(await bootEntryPage({...opts, fetch: vi.fn(async () => response)})).toBeUndefined()
   expect(opts.mount).not.toHaveBeenCalled()
   expect(opts.navigate).toHaveBeenCalledOnce()
@@ -390,6 +392,58 @@ test.each(['session_required', 'app_privilege_denied', 'admin_required'])('a %s 
  expect(opts.navigate).toHaveBeenCalledOnce()
 })
 
+test('an App that admits users mounts a non-admin whose app.status is reserved for administrators', async () => {
+ vi.mocked(readDsmLanguage).mockResolvedValueOnce('cht')
+ const opts = options()
+ const request = vi.fn<typeof globalThis.fetch>(async () => reply('admin_required'))
+ const ctx = await bootEntryPage({...opts, entry: 'app-privilege', fetch: request})
+ expect(statusCalls(request)).toBe(1)
+ expect(opts.navigate).not.toHaveBeenCalled()
+ expect(opts.mount).toHaveBeenCalledOnce()
+ expect(ctx?.user).toBeUndefined()
+ expect(ctx).toMatchObject({locale: 'zh-TW', lang: 'cht', launchParams: {route: '/add', intake: 'item'}})
+ ctx!.host.dispose()
+ // Nothing is cached: the next open reads app.status again.
+ const again = await bootEntryPage({...opts, entry: 'app-privilege', fetch: request})
+ expect(statusCalls(request)).toBe(2)
+ again!.host.dispose()
+})
+
+test.each([['admin-only'], [undefined]] as const)('entry %s keeps admin_required a refusal', async entry => {
+ const opts = options()
+ const request = vi.fn<typeof globalThis.fetch>(async () => reply('admin_required'))
+ expect(await bootEntryPage({...opts, ...(entry ? {entry} : {}), fetch: request})).toBeUndefined()
+ expect(opts.mount).not.toHaveBeenCalled()
+ expect(opts.navigate).toHaveBeenCalledOnce()
+})
+
+test('DSM sending the tab straight back with the same sign-in shows the refusal instead of looping', async () => {
+ const request = vi.fn<typeof globalThis.fetch>(async () => reply('admin_required'))
+ const first = options()
+ await bootEntryPage({...first, entry: 'admin-only', fetch: request})
+ expect(first.navigate).toHaveBeenCalledOnce()
+ // DSM opened the entry again at once with the same session.
+ const second = options()
+ expect(await bootEntryPage({...second, entry: 'admin-only', fetch: request})).toBeUndefined()
+ expect(second.navigate).not.toHaveBeenCalled()
+ expect(second.mount).not.toHaveBeenCalled()
+ expect(root().querySelector('[role="alert"]')?.getAttribute('data-synopkgland-entry')).toBe('admin_required')
+ expect(root().textContent).not.toBe('')
+ // One-shot: a reload goes to DSM again, and so does a new sign-in.
+ const reload = options()
+ await bootEntryPage({...reload, entry: 'admin-only', fetch: request})
+ expect(reload.navigate).toHaveBeenCalledOnce()
+ const signedIn = {...options(), token: 'another-sign-in'}
+ await bootEntryPage({...signedIn, entry: 'admin-only', fetch: request})
+ expect(signedIn.navigate).toHaveBeenCalledOnce()
+ // A bounce older than the window is not DSM sending it straight back.
+ vi.useFakeTimers({toFake: ['Date']})
+ vi.setSystemTime(Date.now() + ENTRY_BOUNCE_WINDOW_MS + 1)
+ const later = {...options(), token: 'another-sign-in'}
+ await bootEntryPage({...later, entry: 'admin-only', fetch: request})
+ expect(later.navigate).toHaveBeenCalledOnce()
+})
+
 test('an active portal alias takes the fallback to its branded sign-in, keeping link and the launch intent', async () => {
  const opts = options()
  const request = vi.fn<typeof globalThis.fetch>(async (url, init) => init?.method === 'GET'
@@ -487,6 +541,8 @@ test('a DSM-window launchParam still works on sign-in and when passed ungarbled 
 const UNSAFE_ROUTES = ['//evil.example/x', '/\\evil.example', 'https://evil.example/', 'javascript:alert(1)', '/%2Fevil.example', '/%5Cevil.example', '/%252F%252Fevil.example', '%2F%2Fevil.example']
 test.each([['the alias', 200], ['DSM App start', 404]])('a signed-out visitor sent to %s never carries an unsafe route or a credential', async (_name, aliasStatus) => {
  for(const bad of UNSAFE_ROUTES) {
+  // Each route opens in its own tab.
+  sessionStorage.clear()
   const page = new URL('https://localhost/webman/3rdparty/ExampleApp/app/entry.html')
   page.searchParams.set('link', bad)
   page.searchParams.set('route', bad)
