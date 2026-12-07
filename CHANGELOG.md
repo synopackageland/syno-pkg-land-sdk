@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.53.76 (2026-12-07)
+
+- Clean up `launchParam` from `location.search` via `history.replaceState` in `bootEntryPage` after resolving `ctx.launchParams` (including when `own.link` is already decoded from DSM's character-indexed `0=…&1=…` form), while keeping the URL hash and other query parameters. `portalSignIn` continues sending `launchParam` in `dsmLaunchParamText` format for non-`url` DSM windows. See [Sign-in hand-off](docs/entry-page.md#sign-in-hand-off).
+- Reuse the existing executor release and digests.
+
 ## 0.53.75 (2026-12-06)
 
 - The only runtime change is backward-compatible bounded LRU eviction in the verified DSM session cache. At capacity, one least-recently-used entry is evicted; existing callers retain the same verification keys, expiration and fresh authorization behavior. ([#283](https://github.com/synopackageland/syno-pkg-land-sdk/pull/283))
