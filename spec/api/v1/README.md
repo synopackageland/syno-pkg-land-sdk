@@ -28,13 +28,15 @@ Origin: https://nas.example:5001
 {"format":"synopkgland.api","version":1,"payload":{},"sha256":"64 lowercase hex digits"}
 ```
 
-payload 含 package{id,version,displayName}、aliases、provenance{developedBy,generator}、entry、transport、bindings、commands。package.id/version 逐字對應最終 INFO.package/version（包含 build），CLI 再與 DSM Package list 的 id/version 比對。build／inspect 驗證最終產物與紀錄，不接受只讀名稱前綴或 CGI 存在來推斷。
+payload 含 package{id,version,displayName}、aliases、provenance{developedBy,generator}、entry、transport、bindings、commands，以及選填的 ingressPath。package.id/version 逐字對應最終 INFO.package/version（包含 build），CLI 再與 DSM Package list 的 id/version 比對。build／inspect 驗證最終產物與紀錄，不接受只讀名稱前綴或 CGI 存在來推斷。
 
 sha256 是移除頂層 sha256 後，對其餘 `{format,version,payload}` 使用 RFC 8785 JCS canonical UTF-8 JSON 的 SHA-256。它是內容識別／cache pin，**不是作者簽章**。不要 hash 整份 INFO：INFO checksum 指向含描述的 payload，會產生循環。developedBy 的 synopkgland／third-party／unknown 是自述，不能以產生工具當成開發者認證。
 
 所有 JSON 必須是 UTF-8、無重複 key、有效 Unicode／有限數字，巢狀上限 32。描述最多 1024 個 commands／bindings，schema 不能引用外部 URL／檔案。paramsSchema／resultSchema 使用 JSON Schema 2020-12；$ref/$dynamicRef 只能引用本 schema 的 # 片段。驗 schema、hash、id/version、flow 與 endpoint 全部通過才能使用。
 
 transport.path 固定 `/webman/3rdparty/<package.id>/cgi/api.cgi`，auth 是 dsm-session 或 dsm-app-session。v1 採固定路徑以避免驗證前相信描述中的任意 CGI；不接受 host、port、完整 URL、query、fragment、percent escapes、反斜線或點段。所有傳送都綁在使用者已註冊的同一 NAS origin。
+
+ingressPath 選填，與 v2 相同：App 的 daemon ingress 同源絕對 base path，前後皆有斜線，預設為 `/synopkgland/<package.id>/`，最長 255 字元。CLI 僅在 `daemon.backend` 搭配 `daemon.ingress` 時寫入，並納入 sha256。宣告時，business 方法、batch、NDJSON 與 upload 送往 ingress；`synopkgland.describe`、`app.status` 及 SDK 的 identity／executor／delegate／portal 狀態與 App session 仍使用 transport.path。未宣告時一律使用 transport.path。ingressPath 不得含 host、port、query、fragment、percent escapes、反斜線或點段，且同樣只綁在已註冊的 NAS origin。瀏覽器 SDK 從 CLI 生成的 entry options 讀取同一路徑（`daemonIngress`），不從頁面 URL 推得。
 
 ## 任務指令，而非 API 方法選單
 

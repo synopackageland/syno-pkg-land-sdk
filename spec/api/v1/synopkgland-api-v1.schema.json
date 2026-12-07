@@ -77,6 +77,10 @@
             "app-privilege"
           ]
         },
+        "ingressPath": {
+          "type": "string",
+          "maxLength": 255
+        },
         "transport": {
           "type": "object",
           "additionalProperties": false,
