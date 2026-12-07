@@ -25,7 +25,7 @@
     "canonicalTaskDefinitionsUnchanged": true,
     "nasAcceptance": false,
     "rustCratePublished": false,
-    "validation": "Go build and vet; the new api on-behalf and idempotency tests, the bridge on-behalf ctx test; the Node, Python and Rust on-behalf context tests; Node build and typecheck; frame type regeneration from the bridge schema."
+    "validation": "Go build and vet; the new api on-behalf and idempotency tests, the bridge on-behalf ctx test; the Node, Python and Rust on-behalf context tests; Node build and typecheck; frame type regeneration from the bridge schema. Descriptor conformance cases (Go and CLI), describe if_none_match test, operation subject cases."
   },
   "ui": {
     "builtAgainst": "0.25.10",
@@ -39,6 +39,9 @@
   "changes": [
     "Add the optional X-Synopkgland-On-Behalf header ({via, actor, ref}): accepted only on requests authenticated as a DSM administrator, after every access decision, validated and bounded; exposed read-only as Caller.OnBehalf(), Outcome.OnBehalf and the bridge ctx.on_behalf (Node ctx.onBehalf, Python ctx.on_behalf, Rust ctx.on_behalf) for the App's audit. It never grants or changes a permission; other callers' headers are ignored, and an administrator's malformed header is bad_request.",
     "Add the optional Idempotency-Key header for write and destructive operations: Server.EnableIdempotency(api.NewIdempotencyStore(dir)) on a server from NewServerWithOperations stores each keyed call's reply with the caller, method and params digest for 24 hours (1024 keys, 64 KiB per reply), replays it with Idempotent-Replayed: true without running the handler, and refuses the same key with other params as idempotency_conflict. The bridge runtime enables it in <data>/idempotency when the App ships its operation registry. Read methods ignore the key.",
+    "Add api.ValidateDescriptor(raw, packageID, version) for synopkgland.api v1/v2 descriptions, with the CLI's validateDescriptor rules and shared conformance cases in api/testdata/descriptor-conformance.json.",
+    "synopkgland.describe accepts optional {\"if_none_match\":\"<sha256>\"} and answers {\"not_modified\":true,\"sha256\"} when it matches; {} and other params behave as before.",
+    "Add the optional operation field subject (caller or app) and the optional descriptor field ingress {path, serves: rpc}.",
     "Reuse executor 0.53.7 and its existing lifecycle and executor digests."
   ]
 }
