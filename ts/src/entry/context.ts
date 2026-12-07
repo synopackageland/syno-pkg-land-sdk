@@ -4,6 +4,7 @@ import {createDsmSession} from '../dsm/session.js'
 import {format, uiLocale, type Message} from '../i18n'
 import {createNativeHost, nativeLaunchParams, onNativeLaunch} from '../mobile/index'
 import {createPortalAccess} from '../portal/access'
+import {createIngressRoute} from '../ingress-route.js'
 import {createSignInCache} from './cache'
 import {dsmLinkOpener, withDsmLinks} from './dsm-links'
 import {openInPlace} from './navigate'
@@ -27,9 +28,12 @@ export interface AppContextOptions extends Partial<Omit<Context, 'call' | 'batch
  messages?: Readonly<Record<string, Readonly<Record<string, Message>>>>
  sessionRetryOperations?: Readonly<Record<string, SessionRetryOperation>>
  /** The manifest's daemon.ingress path, exactly `/synopkgland/<packageId>/`,
-  * which the CLI writes into the generated entry. When present, app.status
-  * goes to the App's daemon on the page's origin instead of a CGI process;
-  * every other call keeps the CGI. Never take it from the page URL. */
+  * which the CLI writes into the generated entry (the descriptor's
+  * payload.ingressPath). When present, ctx.call, ctx.batch and ctx.files go
+  * to the App's daemon on the page's origin, and the CGI is the fallback when
+  * the daemon cannot have answered. The descriptor and the SDK's identity,
+  * executor, delegate and portal state stay on the CGI, as in the CLI's ctl.
+  * Never take it from the page URL. */
  daemonIngress?: string
  /** Override navigation for an embedding host: the sign-in a page without a
   * session opens, and the page a sign-out opens. */
@@ -77,7 +81,8 @@ export function entryURLs(packageId: string, href: string, pathPages?: readonly 
  return {base, cgi: `${base}webman/3rdparty/${packageId}/cgi/api.cgi`, entry: `${base}webman/3rdparty/${packageId}/app/${ENTRY_PAGE}`, webApi: `${base}webapi/entry.cgi`, token: `${base}webman/login.cgi?enable_syno_token=yes`}
 }
 
-/** The same-origin status endpoint, or undefined without daemon.ingress.
+/** The same-origin daemon ingress (app.status, calls, batches and
+ * transfers), or undefined without daemon.ingress.
  * DSM's nginx serves the ingress at the origin root in its own server
  * blocks, so a portal alias prefix is not part of it. */
 export function statusEndpoint(packageId: string, href: string, daemonIngress: string | undefined): string | undefined {
@@ -86,27 +91,12 @@ export function statusEndpoint(packageId: string, href: string, daemonIngress: s
  return new URL(daemonIngress, new URL(href).origin).href
 }
 
-/** Statuses at which the daemon cannot have answered: nginx has no such
- * location (404) or could not reach the daemon (502–504). */
-const DAEMON_UNAVAILABLE = new Set([404, 502, 503, 504])
-
 /** A fetch for app.status: the daemon ingress first, then the CGI when the
  * daemon did not answer. app.status only reads, so a second send is safe.
  * A decoded reply from the daemon, a refusal or busy included, is final.
  * A missing location keeps the CGI for the rest of the page. */
 export function statusFetch(request: typeof globalThis.fetch, ingress: string, cgi: string): typeof globalThis.fetch {
- let missing = false
- return async (_input, init) => {
-  if(missing) return request(cgi, init)
-  let response: Response
-  try {response = await request(ingress, init)} catch(error) {
-   if(init?.signal?.aborted) throw error
-   return request(cgi, init)
-  }
-  if(init?.signal?.aborted || !DAEMON_UNAVAILABLE.has(response.status)) return response
-  if(response.status === 404) missing = true
-  return request(cgi, init)
- }
+ return createIngressRoute(request, ingress, cgi).status
 }
 
 /** One ctx builder for full-page entries and CLI windows with their existing host/lifecycle adapters. */
@@ -120,12 +110,17 @@ export function createAppContext(options: AppContextOptions): Context {
   fetch: (_url, init) => request(urls.token, init)})
  const sessionRetry = {session, operations: options.sessionRetryOperations ?? {}}
  const client = createClient({endpoint: urls.cgi, requestTimeout: options.requestTimeout, fetch: request, sessionRetry})
- // app.status, including the EntryGuard's background check, follows the
- // manifest's daemon ingress with the same cookie, token, timeout and signal.
+ // With the manifest's daemon ingress, calls, batches and transfers go to the
+ // daemon with the same cookie, SynoToken header, timeout, signal and session
+ // recovery; app.status, including the EntryGuard's background check, keeps
+ // its read-only fallback. The daemon runs the CGI's own checks (origin, App
+ // entry, DSM session, permissions) and answers in the same envelope.
  const ingress = statusEndpoint(options.packageId, at.href, options.daemonIngress)
- const status = ingress && createClient({endpoint: ingress, requestTimeout: options.requestTimeout, fetch: statusFetch(request, ingress, urls.cgi), sessionRetry})
- const call: Context['call'] = status ? <T,>(method: string, params?: Record<string, unknown>, callOptions?: CallOptions) =>
-  (method === 'app.status' ? status : client).call<T>(method, params, callOptions) : client.call
+ const route = ingress ? createIngressRoute(request, ingress, urls.cgi) : undefined
+ const viaIngress = (fetch: typeof globalThis.fetch) => createClient({endpoint: ingress!, requestTimeout: options.requestTimeout, fetch, sessionRetry})
+ const clients = route && {status: viaIngress(route.status), cgi: client, business: viaIngress(route.business)}
+ const call: Context['call'] = route && clients ? <T,>(method: string, params?: Record<string, unknown>, callOptions?: CallOptions) =>
+  clients[route.route(method)].call<T>(method, params, callOptions) : client.call
  const locale = options.locale || uiLocale(options.lang || globalThis.navigator?.language || 'en')
  const webApi: NonNullable<Context['webApi']> = options.webApi ?? (async (api, method, version, params) => {
   const body = new URLSearchParams({api, method, version: String(version)})
@@ -177,7 +172,8 @@ export function createAppContext(options: AppContextOptions): Context {
   locale, lang: options.lang, t: options.t ?? t, host, fullPage: options.fullPage ?? true,
   requestTimeout: options.requestTimeout, displayName: options.displayName, appIcon: options.appIcon ? new URL(options.appIcon, assetBase).href : undefined,
   user: options.user, appWindow: options.appWindow, executor: options.executor, authorization: options.authorization, delegate: options.delegate,
-  call, batch: client.batch, webApi, files: {endpoint: urls.cgi, token: session.token},
+  call, batch: (clients?.business ?? client).batch, webApi,
+  files: route ? {get endpoint() {return route.endpoint()}, token: session.token} : {endpoint: urls.cgi, token: session.token},
   reopen: options.reopen ?? (() => () => {}), launchParams, onLaunch,
   entryURL: shareableEntryURL(options, at, urls.entry),
   uiUpdate: options.uiUpdate ?? {async check(signal) {

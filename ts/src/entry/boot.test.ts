@@ -547,14 +547,16 @@ test('a declared daemon ingress reads app.status there, with the same token, and
  expect(url).toBe(ingressURL)
  expect(init).toMatchObject({method: 'POST', mode: 'same-origin', credentials: 'same-origin', redirect: 'error', headers: {'X-SYNO-TOKEN': 'sign-in'}})
  expect(JSON.parse(String(init?.body))).toEqual({method: 'app.status', params: {}})
- // The background check follows the same ingress; other calls keep the CGI.
+ // The background check and business calls follow the same ingress; the
+ // SDK's own identity state keeps the CGI.
  request.mockImplementation(async () => json({}))
  const abort = new AbortController()
  await ctx!.call('app.status', {}, {signal: abort.signal})
  await ctx!.call('items.list')
- expect(request.mock.calls.slice(1).map(call => call[0])).toEqual([ingressURL, cgiURL])
+ await ctx!.call('identity.status')
+ expect(request.mock.calls.slice(1).map(call => call[0])).toEqual([ingressURL, ingressURL, cgiURL])
  expect(request.mock.calls[1]![1]?.headers).toMatchObject({'X-SYNO-TOKEN': 'sign-in'})
- expect(ctx!.files?.endpoint).toBe(cgiURL)
+ expect(ctx!.files?.endpoint).toBe(ingressURL)
  ctx!.host.dispose()
 })
 

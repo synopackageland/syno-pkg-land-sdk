@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.53.77 (2026-12-07)
+
+- With a declared `daemonIngress`, browser `ctx.call`, `ctx.batch` and `ctx.files.endpoint` go to the App's daemon ingress, with the same cookie, `X-SYNO-TOKEN` header, deadline, session recovery and error envelope. The CGI is the fallback only when nginx has no location or no daemon to reach (HTTP 404, 502 or 503 without a JSON reply); a 504 or broken connection rejects instead of running a write twice. `synopkgland.describe` and the SDK's identity, executor, delegate and portal status stay on the CGI, as in CLI 0.54.16's `ctl`. The decision is in the plain `ts/src/ingress-route.js` for CLI-generated DSM windows to embed. See [Calls through the daemon ingress](docs/entry-page.md#calls-through-the-daemon-ingress).
+- Describe the optional `payload.ingressPath` in the v1 API descriptor schema, matching v2.
+- Reuse the existing executor release and digests.
+
 ## 0.53.76 (2026-12-07)
 
 - Clean up `launchParam` from `location.search` via `history.replaceState` in `bootEntryPage` after resolving `ctx.launchParams` (including when `own.link` is already decoded from DSM's character-indexed `0=…&1=…` form), while keeping the URL hash and other query parameters. `portalSignIn` continues sending `launchParam` in `dsmLaunchParamText` format for non-`url` DSM windows. See [Sign-in hand-off](docs/entry-page.md#sign-in-hand-off).

@@ -213,7 +213,8 @@ rule), and for `ctx.portal.openControlPanel()`. A native shell keeps its own
 host. `ctx.portal.mountPanel(element)` renders the plain portal panel for UIs
 without their own, as in a DSM window.
 
-## Status through the daemon ingress
+<a id="status-through-the-daemon-ingress"></a>
+## Calls through the daemon ingress
 
 An App whose manifest declares `daemon.ingress` gets
 `daemonIngress: '/synopkgland/<Package>/'` in its generated entry options.
@@ -233,14 +234,28 @@ off to DSM, and `busy` is retried at the ingress like a CGI `busy`.
 Only a daemon that did not answer sends that read to the CGI: a network
 failure, or HTTP 502, 503 or 504 from nginx. A 404 means DSM's nginx has no
 such path (an older package, or an address whose server block lacks it), and
-keeps every later status read of the page on the CGI. Every other call,
-files and HTTP transfers keep the CGI.
+keeps every later call of the page on the CGI.
+
+Business calls follow the same ingress: `ctx.call`, `ctx.batch` (one
+envelope) and `ctx.files.endpoint`, the address an App's own uploads and
+downloads use. They carry the same cookie and `X-SYNO-TOKEN` header (never a
+query token) and get the daemon's checks and error envelope, so a refusal such
+as a non-administrator call rejects with the same `{code, message}` as from
+the CGI. A call that may write is sent to the CGI only when the daemon cannot
+have seen it: HTTP 404, 502 or 503 from nginx (not a JSON reply). A 504 or a
+broken connection may follow a run, so it rejects instead of running twice.
+After a 502 or 503, `ctx.files.endpoint` names the CGI until the ingress
+answers again; read it at each transfer. `synopkgland.describe` and the SDK's
+`identity.*`, `executor.status`, `delegate.status` and `portal.status` stay on
+the CGI, the same split as the CLI's `ctl`. The decision lives in the SDK's
+plain `ingress-route.js`, which a CLI-generated DSM window can embed like
+`batch.js`.
 
 The path must be exactly `/synopkgland/<packageId>/` with the case-sensitive
 package ID; anything else, a full URL included, throws before any request.
 DSM serves it at the origin root, so a portal alias prefix is not added. The
 value comes only from the generated options, never from the page URL. Without
-`daemonIngress`, `app.status` uses the CGI as before.
+`daemonIngress`, every call, batch and transfer uses the CGI as before.
 
 ## A shared context
 
