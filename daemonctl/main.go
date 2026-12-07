@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/synopackageland/syno-pkg-land-sdk/internal/runtimebudget"
+	"github.com/synopackageland/syno-pkg-land-sdk/ipc"
 	"github.com/synopackageland/syno-pkg-land-sdk/supervision"
 	"io"
 	"net"
@@ -164,6 +165,23 @@ func load(dest, data string) (*controller, error) {
 		return nil, errors.New("foreign daemon temporary directory")
 	}
 	return c, nil
+}
+
+// ingressSocketEnv is api.IngressSocketEnv.
+const ingressSocketEnv = "SYNOPKGLAND_INGRESS_SOCKET"
+
+// prepareIngress gives a daemon that declares daemon.ingress its package-owned
+// socket directory, which nginx can traverse and no other account can write,
+// before the daemon (in any language) binds the socket.
+func (c *controller) prepareIngress() error {
+	socket, ok := c.Env[ingressSocketEnv]
+	if !ok {
+		return nil
+	}
+	if socket != ipc.IngressSocket(c.Package) {
+		return fmt.Errorf("daemon ingress socket must be %s", ipc.IngressSocket(c.Package))
+	}
+	return ipc.PrepareIngress(c.Package)
 }
 
 func owned(st os.FileInfo) bool {
@@ -633,6 +651,9 @@ func (c *controller) supervise() (result error) {
 		log.finish(runtimebudget.Inner(time.Until(log.stopBy)), result)
 	}()
 	if err := applyNoFile(c.NoFile); err != nil {
+		return err
+	}
+	if err := c.prepareIngress(); err != nil {
 		return err
 	}
 	signals := make(chan os.Signal, 1)
