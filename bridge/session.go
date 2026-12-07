@@ -79,6 +79,9 @@ type Context struct {
 	Locale     string `json:"locale"`
 	RequestID  string `json:"request_id"`
 	DeadlineMS int64  `json:"deadline_ms"`
+	// OnBehalf is an administrator's api.OnBehalfHeader attribution, for the
+	// App's audit and display only; omitted for everyone else.
+	OnBehalf *api.OnBehalf `json:"on_behalf,omitempty"`
 }
 
 // Call is one verified request on its way to the App. The App sees only

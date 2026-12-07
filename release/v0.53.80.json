@@ -1,0 +1,44 @@
+{
+  "version": "0.53.80",
+  "executorVersion": "0.53.7",
+  "executorRootSDK": "v0.53.5-0.20261108042008-8de6636006f9",
+  "packages": {
+    "@synopackageland/sdk": "0.53.80",
+    "@synopackageland/app": "0.53.80",
+    "syno-pkg-land-app": "0.53.80",
+    "synopkgland_app": "0.53.80"
+  },
+  "executorDigests": {
+    "x86_64": "9757a0e00a1f0b6f090e54f94986c154ef40002f4d32f301a9eb8e4dc03b8e74",
+    "aarch64": "706349a545935e0c51e170cde5c9dc68e706bf58fb726f2e35446a6864b76f89",
+    "armv7": "6a97d3992aafbe6be54a8c10d77dafb01ab6e0f7eb355afea7ccefb9667fc484",
+    "lifecycle": {
+      "x86_64": "9790e518b4c5793ad5c33605becd4384997a7be19b9f4daff12ea74f0a67af7b",
+      "aarch64": "054d5a9195fd15ccc646e4212d3fdc013e91f3d3db1067d0387c2c7f04032182",
+      "armv7": "66a8df4e689e3e4e98bc6c03975c6bac65e92fb0425e1e50c126187e727b11c1"
+    },
+    "goToolchain": "go1.26.10"
+  },
+  "verification": {
+    "executorSourceUnchanged": true,
+    "executorReleaseReused": true,
+    "canonicalTaskDefinitionsUnchanged": true,
+    "nasAcceptance": false,
+    "rustCratePublished": false,
+    "validation": "Go build and vet; the new api on-behalf and idempotency tests, the bridge on-behalf ctx test; the Node, Python and Rust on-behalf context tests; Node build and typecheck; frame type regeneration from the bridge schema."
+  },
+  "ui": {
+    "builtAgainst": "0.25.10",
+    "peer": ">=0.23.5 <0.26.0",
+    "source": "https://registry.npmjs.org/@synopackageland/ui/-/ui-0.25.10.tgz"
+  },
+  "node": {
+    "build": "22.22.0",
+    "minimum": "22"
+  },
+  "changes": [
+    "Add the optional X-Synopkgland-On-Behalf header ({via, actor, ref}): accepted only on requests authenticated as a DSM administrator, after every access decision, validated and bounded; exposed read-only as Caller.OnBehalf(), Outcome.OnBehalf and the bridge ctx.on_behalf (Node ctx.onBehalf, Python ctx.on_behalf, Rust ctx.on_behalf) for the App's audit. It never grants or changes a permission; other callers' headers are ignored, and an administrator's malformed header is bad_request.",
+    "Add the optional Idempotency-Key header for write and destructive operations: Server.EnableIdempotency(api.NewIdempotencyStore(dir)) on a server from NewServerWithOperations stores each keyed call's reply with the caller, method and params digest for 24 hours (1024 keys, 64 KiB per reply), replays it with Idempotent-Replayed: true without running the handler, and refuses the same key with other params as idempotency_conflict. The bridge runtime enables it in <data>/idempotency when the App ships its operation registry. Read methods ignore the key.",
+    "Reuse executor 0.53.7 and its existing lifecycle and executor digests."
+  ]
+}

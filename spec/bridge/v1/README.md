@@ -106,7 +106,12 @@ app → runtime   {"t":"result","id":"1","ok":true,"data":…}
   The runtime registers routes from the manifest, never from the App, so an
   App cannot add a route that `permissions.json` did not see.
 - `ctx` carries `user`, `admin`, `locale`, `request_id` and `deadline_ms`;
-  see the schema. They come from the runtime's verified caller.
+  see the schema. They come from the runtime's verified caller. Since SDK
+  0.53.80 it MAY also carry `on_behalf` (`via`, `actor`, optional `ref`),
+  only for an administrator whose request sent
+  [`X-Synopkgland-On-Behalf`](../../../api/REQUESTS.md#on-behalf-attribution).
+  It is audit and display data: an App MUST NOT base a permission decision
+  on it, and an App library MUST accept a `ctx` with or without it.
 - The App MAY send `svc` frames before `result`; the runtime answers each with
   a `svc_result` carrying the same `id`. An `op` the runtime does not offer is
   `unknown_service`.

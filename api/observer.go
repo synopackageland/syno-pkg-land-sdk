@@ -33,16 +33,21 @@ type Outcome struct {
 	Status int
 	// Duration runs from the request's IngressTime to the end of the response.
 	Duration time.Duration
+	// OnBehalf is the administrator's OnBehalfHeader attribution the SDK
+	// accepted for the request (for a batch, the one its calls carried); nil
+	// for other callers and requests without one.
+	OnBehalf *OnBehalf
 }
 
 type observation struct {
-	mu      sync.Mutex
-	method  string
-	batch   []string
-	inBatch bool
-	user    string
-	admin   bool
-	code    string
+	mu       sync.Mutex
+	method   string
+	batch    []string
+	inBatch  bool
+	user     string
+	admin    bool
+	code     string
+	onBehalf *OnBehalf
 }
 
 type observationKey struct{}
@@ -101,7 +106,7 @@ func (h *observerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	seen.mu.Lock()
-	o := Outcome{Method: seen.method, Batch: append([]string(nil), seen.batch...), User: seen.user, Admin: seen.admin, Code: seen.code, Status: response.status, Duration: time.Since(started)}
+	o := Outcome{Method: seen.method, Batch: append([]string(nil), seen.batch...), User: seen.user, Admin: seen.admin, Code: seen.code, Status: response.status, Duration: time.Since(started), OnBehalf: seen.onBehalf}
 	seen.mu.Unlock()
 	if o.Status == 0 {
 		o.Status = http.StatusOK
@@ -170,6 +175,15 @@ func noteCaller(r *http.Request, id Identity) {
 	if seen := observationOf(r); seen != nil {
 		seen.mu.Lock()
 		seen.user, seen.admin = id.User, id.Admin
+		seen.mu.Unlock()
+	}
+}
+
+func noteOnBehalf(r *http.Request, o *OnBehalf) {
+	if seen := observationOf(r); seen != nil && o != nil {
+		copied := *o
+		seen.mu.Lock()
+		seen.onBehalf = &copied
 		seen.mu.Unlock()
 	}
 }

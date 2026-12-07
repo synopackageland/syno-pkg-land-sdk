@@ -6,7 +6,7 @@ import threading
 import time
 import unittest
 
-from synopkgland_app import App, Error
+from synopkgland_app import App, Error, OnBehalf
 from synopkgland_app._limits import MAX_WEBAPI_REPLY
 
 
@@ -75,6 +75,21 @@ class AppTest(unittest.TestCase):
         rt = Runtime(app)
         self.addCleanup(rt.close)
         return rt
+
+    def test_on_behalf_is_the_runtime_attribution_or_none(self):
+        seen = []
+        app = App()
+        app.method("a.audit")(lambda ctx, p: seen.append(ctx.on_behalf))
+        for extra in [{"on_behalf": {"via": "controller", "actor": "alice", "ref": "op_123"}}, {"on_behalf": {"via": "controller", "actor": "alice"}}, {}]:
+            rt = self.runtime(app)
+            rt.send({"t": "hello", "versions": [1]})
+            rt.recv()
+            ctx = dict({"user": "admin", "admin": True, "locale": "en", "request_id": "r1", "deadline_ms": 1000}, **extra)
+            rt.send({"t": "call", "id": "1", "method": "a.audit", "params": None, "ctx": ctx})
+            self.assertTrue(rt.recv()["ok"])
+        self.assertEqual(seen, [OnBehalf("controller", "alice", "op_123"), OnBehalf("controller", "alice", ""), None])
+        with self.assertRaises(AttributeError):
+            seen[0].actor = "mallory"
 
     def test_batch_isolates_errors_and_binds_each_context(self):
         app = App()

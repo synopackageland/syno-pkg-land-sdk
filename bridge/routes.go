@@ -38,6 +38,9 @@ func Routes(s *Session) []api.Route {
 func (s *Session) newCall(caller api.Caller, r *http.Request) *Call {
 	id := requestID()
 	c := Context{User: caller.User(), Admin: caller.Admin(), Locale: locale(r), RequestID: id}
+	if o, ok := caller.OnBehalf(); ok {
+		c.OnBehalf = &o
+	}
 	return &Call{Context: c, Caller: caller, Request: r, spool: &spool{dir: s.Spool, id: id}}
 }
 

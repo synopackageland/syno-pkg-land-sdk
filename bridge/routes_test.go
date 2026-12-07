@@ -53,6 +53,31 @@ func TestRoutesHandTheVerifiedCallerToTheApp(t *testing.T) {
 	}
 }
 
+func TestRoutesHandAnAdministratorsOnBehalfToTheApp(t *testing.T) {
+	var got map[string]any
+	app := fakeApp{methods: []string{"hello.greet"}, handle: func(_ *fakeConn, call map[string]any) map[string]any {
+		got = call["ctx"].(map[string]any)
+		return map[string]any{"ok": true, "data": "hi"}
+	}}
+	routes := Routes(&Session{Dial: pipeDialer(app), Methods: []string{"hello.greet"}})
+	permissions := []byte(`{"schema":1,"default":"administrators","methods":{"hello.greet":"authenticated"}}`)
+	header := map[string]string{api.OnBehalfHeader: `{"via":"controller","actor":"alice","ref":"op_123"}`}
+	for _, id := range []api.Identity{{User: "admin", Admin: true}, {User: "bob"}} {
+		srv, err := api.NewServerWithPermissions(userAuth{id}, permissions, routes...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		serve(t, srv, `{"method":"hello.greet","params":{}}`, header)
+		o, present := got["on_behalf"].(map[string]any)
+		if id.Admin != present || id.Admin && (o["via"] != "controller" || o["actor"] != "alice" || o["ref"] != "op_123") {
+			t.Fatalf("%s: ctx %v", id.User, got)
+		}
+		if got["user"] != id.User {
+			t.Fatalf("ctx user %v", got["user"])
+		}
+	}
+}
+
 func TestRefusedRequestsNeverReachTheApp(t *testing.T) {
 	reached := false
 	app := fakeApp{methods: []string{"hello.greet"}, handle: func(*fakeConn, map[string]any) map[string]any {

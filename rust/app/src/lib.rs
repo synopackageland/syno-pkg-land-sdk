@@ -70,6 +70,16 @@ impl Params {
     }
 }
 
+/// Audit attribution of an administrator's call: via which system,
+/// confirmed by whom (`actor`), and that system's reference, if any.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct OnBehalf {
+    pub via: String,
+    pub actor: String,
+    #[serde(default)]
+    pub r#ref: Option<String>,
+}
+
 /// What the runtime verified about the call, and the way back to it.
 pub struct Context {
     pub user: String,
@@ -78,6 +88,10 @@ pub struct Context {
     pub request_id: String,
     /// Time left when the runtime sent the call.
     pub deadline_ms: u64,
+    /// An administrator's `X-Synopkgland-On-Behalf` attribution, for the
+    /// App's audit entries and display only, never for a permission
+    /// decision; `None` for every other caller.
+    pub on_behalf: Option<OnBehalf>,
     deadline: Instant,
     cancelled: Arc<AtomicBool>,
     channel: Arc<Channel>,
@@ -120,6 +134,8 @@ struct CallContext {
     locale: String,
     request_id: String,
     deadline_ms: u64,
+    #[serde(default)]
+    on_behalf: Option<OnBehalf>,
 }
 
 #[derive(serde::Deserialize)]
@@ -331,6 +347,7 @@ impl App {
                 locale: c.locale,
                 request_id: c.request_id,
                 deadline_ms: c.deadline_ms,
+                on_behalf: c.on_behalf,
                 deadline: received + Duration::from_millis(c.deadline_ms),
                 cancelled: cancelled.clone(),
                 channel: channel.clone(),

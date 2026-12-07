@@ -96,6 +96,7 @@ refuses the call when the App's `hello` lists other methods.
 | `<entry> --describe`, `app.describe()` | Prints one JSON line, `{"sdk":"rust/…","versions":[1],"methods":[…]}` with the methods sorted, and exits 0, without the root or `SYNOPKGLAND_BRIDGE` checks, so the package build can check the methods against `bridge.json` and `permissions.json` |
 | `app.serve(reader, writer)` | Answers one call on any byte stream; for tests |
 | `ctx.user`, `ctx.admin`, `ctx.locale`, `ctx.request_id` | The caller the runtime verified. `user` is empty for a public method; `locale` is the first `Accept-Language` tag or empty |
+| `ctx.on_behalf` | An administrator's [`X-Synopkgland-On-Behalf`](../../api/REQUESTS.md#on-behalf-attribution) attribution, `Option<OnBehalf { via, actor, r#ref }>`, for audit entries and display only; `None` for every other call |
 | `ctx.deadline_ms`, `ctx.deadline()` | Time left when the call was sent, and the `Instant` it runs out |
 | `ctx.cancelled()` | True once the runtime sent `cancel` (deadline or browser gone) or closed the channel. A long handler checks it and returns |
 | `ctx.runtime::<T>(op, &params)` | Asks the runtime for a service and decodes the result as `T`. A refusal is `Err` with the runtime's code; a result that is not a `T` is `internal` |
@@ -154,6 +155,7 @@ std::thread::spawn(move || app.serve(app_end, w));
 ```
 
 `ctx` must carry `user`, `admin`, `locale`, `request_id` and `deadline_ms`
+and may carry `on_behalf`
 (`spec/bridge/v1/frames.schema.json`). End to end, `bridge/runtime_test.go`
 and `bridge/golden_test.go` run the examples behind the real runtime.
 

@@ -103,17 +103,21 @@ func NewRuntime(cfg Config) (http.Handler, error) {
 	if auth, err = dsm.NewEntryGate(auth, m.Access, cfg.PackageID, cfg.DataDir); err != nil {
 		return nil, err
 	}
+	var srv *api.Server
 	if cfg.OperationsDigest != "" {
 		operations, err := readMetadata(filepath.Join(cfg.AppDir, "synopkgland-operations.json"), cfg.OperationsDigest)
 		if err != nil {
 			return nil, err
 		}
-		if err = api.ValidateOperationRegistry(operations, permissions, routes...); err != nil {
+		if srv, err = api.NewServerWithOperations(auth, operations, permissions, routes...); err != nil {
 			return nil, err
 		}
-	}
-	srv, err := api.NewServerWithPermissions(auth, permissions, routes...)
-	if err != nil {
+		// The operation effects tell writes from reads, so the runtime can
+		// honor Idempotency-Key on the App's writes.
+		if err = srv.EnableIdempotency(api.NewIdempotencyStore(filepath.Join(cfg.DataDir, IdempotencyDir))); err != nil {
+			return nil, err
+		}
+	} else if srv, err = api.NewServerWithPermissions(auth, permissions, routes...); err != nil {
 		return nil, err
 	}
 	if m.MaxRequestBytes > 0 {
@@ -275,6 +279,9 @@ func (cfg Config) executor() *delegate.Client {
 	}
 	return c
 }
+
+// IdempotencyDir holds Idempotency-Key replies in the package's data directory.
+const IdempotencyDir = "idempotency"
 
 // jobDir is the package's job store in the data directory.
 func (cfg Config) jobDir() string { return filepath.Join(cfg.DataDir, "background") }
