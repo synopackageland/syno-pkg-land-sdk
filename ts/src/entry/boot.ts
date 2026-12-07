@@ -166,6 +166,12 @@ export async function bootEntryPage(options: EntryPageOptions): Promise<Context 
  // across it (DSM replaces the hash). After the sign-in DSM opens the App on
  // the alias page as a DSM window, which reads DSM's launchParam only, so the
  // launch rides along as launchParam; ?link= stays for the entry page.
+ // Keep sending launchParam in dsmLaunchParamText form: DSM's SYNO.SDS.init
+ // decodes the query string into string values, which non-url DSM windows
+ // parse with SYNO.SDS.urlDecode, whereas a type:"url" launcher (ui.launch:
+ // new-page) returns early in SYNO.SDS.AppLaunch to WindowLauncher before
+ // parsing the string and SYNO.SDS.urlEncode calls Object.entries(str),
+ // forwarding 0=…&1=… character-by-character back to launch.html.
  async function portalSignIn(): Promise<string | undefined> {
   const landing = alias()
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -262,12 +268,23 @@ export async function bootEntryPage(options: EntryPageOptions): Promise<Context 
  let launchParams = options.launchParams
  // The short path the page was opened with before a DSM sign-in.
  if(!short && kept?.short && kept.short === shortPath) short = showShortPath(at, shortPath)
+ const restored = new URL(at.href)
+ let rewrite = false
  if(kept && (kept.link || kept.intake) && !own.link && !own.intake && !launchParams) {
-  const restored = new URL(at.href)
   if(kept.link) restored.searchParams.set('link', kept.link)
   if(kept.intake) restored.searchParams.set('intake', kept.intake)
-  try {history.replaceState(history.state, '', short ? `${shortPath}${restored.search}${restored.hash}` : restored.href)} catch {/* The App still gets launchParams */}
   launchParams = entryLaunchParams(restored.search)
+  rewrite = true
+ }
+ // DSM's url launcher forwards launchParam (often Object.entries-encoded as
+ // 0=…&1=…) to the entry page; drop it from the address bar once resolved.
+ if(restored.searchParams.has('launchParam')) {
+  if(!launchParams) launchParams = own
+  restored.searchParams.delete('launchParam')
+  rewrite = true
+ }
+ if(rewrite) {
+  try {history.replaceState(history.state, '', short ? `${shortPath}${restored.search}${restored.hash}` : restored.href)} catch {/* The App still gets launchParams */}
  }
  const ctx = createAppContext({...options, ...(launchParams ? {launchParams} : {}), pageURL: at.href, token, locale, lang: account.lang, user: {name: account.user, isAdmin: account.admin}})
  let active = true
