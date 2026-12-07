@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.53.78 (2026-12-07)
+
+- The identity gateway's `unix:/var/packages/<Package>/var/run/<name>.sock` upstream is now the default for new builds (CLI and templates generate it). A TCP loopback port is open to every local process: another package or local account can connect to it directly, skip the gateway and, in header mode, send its own identity headers to act as any App user. The unix socket sits in the package's mode-0700 `var/run`, so only the package account reaches it. See [Unix socket upstream](docs/path-ingress.md#unix-socket-upstream).
+- A header-mode gateway with an `http://127.0.0.1:<port>` upstream still starts, and logs a warning that names the unix form. OIDC, token and none modes are unchanged: their upstream checks its own credentials. Compose ingress upstreams are unchanged.
+- Reuse the existing executor release and digests.
+
 ## 0.53.77 (2026-12-07)
 
 - With a declared `daemonIngress`, browser `ctx.call`, `ctx.batch` and `ctx.files.endpoint` go to the App's daemon ingress, with the same cookie, `X-SYNO-TOKEN` header, deadline, session recovery and error envelope. The CGI is the fallback only when nginx has no location or no daemon to reach (HTTP 404, 502 or 503 without a JSON reply); a 504 or broken connection rejects instead of running a write twice. `synopkgland.describe` and the SDK's identity, executor, delegate and portal status stay on the CGI, as in CLI 0.54.16's `ctl`. The decision is in the plain `ts/src/ingress-route.js` for CLI-generated DSM windows to embed. See [Calls through the daemon ingress](docs/entry-page.md#calls-through-the-daemon-ingress).

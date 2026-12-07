@@ -277,6 +277,9 @@ func NewFront(cfg FrontConfig) (*Front, error) {
 		if !valid {
 			return nil, fmt.Errorf("upstream %q must be an http loopback, this package's unix socket, or exact package Compose ingress address", cfg.Upstream)
 		}
+		if cfg.Mode == ModeHeader && cfg.ComposeIngress == nil {
+			log.Print(tcpHeaderUpstreamWarning(cfg.Package))
+		}
 	}
 	if len(cfg.Key) < MinKeySize || !strings.HasPrefix(cfg.AuthorizeCGI, "/webman/3rdparty/") || cfg.Package == "" {
 		return nil, errors.New("gateway needs a key, the authorize CGI path and the package name")

@@ -34,6 +34,23 @@ refused when the configuration loads. The gateway dials through
 modes like `ipc.DialUnix` but takes the package from the configuration, because
 the CLI does not bind `ipc.packageID` into the gateway binary.
 
+### Why unix is the default
+
+New builds use the unix upstream; the CLI and templates generate it. A TCP
+loopback port is open to every process on the NAS. Another package or a local
+account can connect to `127.0.0.1:<port>` directly and skip the gateway. In
+header mode the App trusts identity headers such as `Remote-User`, so that
+process can send its own and act as any App user, an administrator included.
+The unix socket sits in the package's mode-0700 `var/run` with mode 0600, so
+only the package account (and root) can connect to it.
+
+An `http://127.0.0.1:<port>` upstream still loads, so existing configurations
+keep working. In header mode the gateway logs a startup warning that names the
+unix form. OIDC, token and none modes keep TCP without a warning: there the App
+checks its own token or login on every request, so a direct connection gains
+nothing the browser could not. A Compose ingress upstream is a container
+address and cannot be a unix socket.
+
 Admission, `upstream_auth_paths`, the `Host` header, `X-Synopkgland-*` handling
 and path scoping do not change; `/_spl/ping` and the readiness check never touch
 the upstream. The gateway sets no deadline on an upgraded connection: it ends only when

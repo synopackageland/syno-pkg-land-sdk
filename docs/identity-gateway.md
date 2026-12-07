@@ -1,4 +1,12 @@
 
+## Upstream: unix socket by default
+
+New builds point the gateway at `unix:/var/packages/<Package>/var/run/<name>.sock`,
+the App's private SDK IPC socket. A TCP loopback upstream is reachable by every
+local process, which can skip the gateway and, in header mode, send forged
+identity headers. Header mode over TCP still starts but logs a warning. See
+[Why unix is the default](path-ingress.md#why-unix-is-the-default).
+
 ## Provider-only OIDC
 
 `mode: oidc` with `upstream_access: public` delegates App routes to upstream

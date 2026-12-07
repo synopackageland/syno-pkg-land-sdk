@@ -31,3 +31,11 @@ func parseUnixUpstream(pkg, upstream string, compose bool) (string, error) {
 	}
 	return path, nil
 }
+
+// tcpHeaderUpstreamWarning explains why header mode should not use a TCP
+// loopback upstream: every local process can connect to that port directly and
+// send its own identity headers, bypassing the gateway. A unix upstream lives
+// in the package's own var/run directory, which other accounts cannot reach.
+func tcpHeaderUpstreamWarning(pkg string) string {
+	return fmt.Sprintf("idgateway: header mode with a TCP loopback upstream lets any local process send forged identity headers to the App; use upstream unix:/var/packages/%s/var/run/<name>.sock", pkg)
+}
