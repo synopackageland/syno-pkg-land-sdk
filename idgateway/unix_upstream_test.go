@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -156,4 +157,26 @@ func composeFor(on bool) *ComposeIngress {
 		return &ComposeIngress{Candidate: 1}
 	}
 	return nil
+}
+
+func TestHeaderModeWarnsAboutTCPLoopbackUpstream(t *testing.T) {
+	var logs strings.Builder
+	old := log.Writer()
+	log.SetOutput(&logs)
+	defer log.SetOutput(old)
+	const warning = "header mode with a TCP loopback upstream"
+	newFront(t, ModeHeader, newUpstream(t, nil), nil)
+	if !strings.Contains(logs.String(), warning) || !strings.Contains(logs.String(), "unix:/var/packages/App/var/run/<name>.sock") {
+		t.Fatalf("header mode over TCP did not warn: %q", logs.String())
+	}
+	logs.Reset()
+	edit := unixUpstream(t, http.NotFoundHandler())
+	newFront(t, ModeHeader, newUpstream(t, nil), func(cfg *FrontConfig) {
+		edit(cfg)
+		cfg.Passthrough = nil
+	})
+	newFront(t, ModeNone, newUpstream(t, nil), nil)
+	if strings.Contains(logs.String(), warning) {
+		t.Fatalf("warned without header mode over TCP: %q", logs.String())
+	}
 }
