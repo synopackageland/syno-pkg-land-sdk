@@ -25,7 +25,7 @@
     "canonicalTaskDefinitionsUnchanged": true,
     "nasAcceptance": false,
     "rustCratePublished": false,
-    "validation": "go vet and the idgateway unix upstream tests, including the new header-mode TCP loopback warning test."
+    "validation": "Go build and vet; the new ipc ingress listener tests, the changed api ingress tests and the daemonctl ingress test; reproduction of the /tmp socket takeover and check of the new directory on DSM 7.4.1 with a fixture package; go vet and the idgateway unix upstream tests, including the header-mode TCP loopback warning test."
   },
   "ui": {
     "builtAgainst": "0.25.10",
@@ -37,7 +37,10 @@
     "minimum": "22"
   },
   "changes": [
-    "Make the unix socket upstream the recommended default for the identity gateway and log a startup warning when header mode uses a TCP loopback upstream, which any local process can reach with forged identity headers.",
+    "Move the daemon ingress socket from /tmp/synopkgland-ingress-<package>.sock to /var/packages/<package>/var/ingress/ingress.sock, in a package-owned mode-0711 directory that only the package account can write, so no other account can bind it first and receive DSM users' cookies and X-SYNO-TOKEN through nginx.",
+    "Add ipc.IngressSocket, ipc.PrepareIngress and ipc.ListenIngress, sharing the package peer socket rules; the daemon supervisor prepares the directory for daemons of any language that declare daemon.ingress.",
+    "Add api.ServeIngressListener so App tests can run the real ingress handling on their own socket; ServeIngress refuses the old /tmp path.",
+    "Make the unix socket upstream the default for the identity gateway and log a startup warning when header mode uses a TCP loopback upstream, which any local process can reach with forged identity headers.",
     "Reuse executor 0.53.7 and its existing lifecycle and executor digests."
   ]
 }
