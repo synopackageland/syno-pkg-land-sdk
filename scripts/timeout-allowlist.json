@@ -48,6 +48,12 @@
     "reason": "Expiry of a launch route kept in sessionStorage across a DSM sign-in; an older hint is dropped, no request is failed or retried"
   },
   {
+    "file": "ts/src/entry/boot.ts",
+    "statement": "export const ENTRY_BOUNCE_WINDOW_MS = 60 * 1000",
+    "class": "B",
+    "reason": "Expiry of a one-shot sessionStorage mark that tells a straight bounce back from DSM apart from a later open; it picks between showing the refusal and going to DSM, no request is failed or retried"
+  },
+  {
     "file": "api/ingress.go",
     "statement": "srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second}",
     "class": "B",
