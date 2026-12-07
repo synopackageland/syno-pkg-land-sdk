@@ -181,3 +181,48 @@ func TestAcceptTimePrecedesTheRequestHeader(t *testing.T) {
 		t.Fatal("accept time outside ServeIngress")
 	}
 }
+
+// Apps test their handler behind the real ingress on a socket of their own.
+func TestServeIngressListenerForAppTests(t *testing.T) {
+	t.Setenv("GATEWAY_INTERFACE", "")
+	dir, err := os.MkdirTemp("/tmp", "il")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "s.sock")
+	listen := func() net.Listener {
+		ln, err := net.Listen("unix", socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ln
+	}
+	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, r.URL.Path+" "+r.RemoteAddr) })
+	for _, prefix := range []string{"", "/App/", "/synopkgland/App", "/synopkgland/App/x/"} {
+		t.Setenv(IngressPathEnv, prefix)
+		if err := ServeIngressListener(context.Background(), listen(), ok); err == nil {
+			t.Fatalf("accepted prefix %q", prefix)
+		}
+		os.Remove(socket)
+	}
+	t.Setenv(IngressPathEnv, "/synopkgland/App/")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	ln := listen()
+	go func() { done <- ServeIngressListener(ctx, ln, ok) }()
+	conn, err := net.Dial("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.WriteString(conn, "GET /synopkgland/App/rpc HTTP/1.1\r\nHost: nas.local\r\nX-Real-IP: 192.0.2.7\r\nConnection: close\r\n\r\n")
+	body, _ := io.ReadAll(conn)
+	conn.Close()
+	if !strings.HasSuffix(string(body), "/rpc 192.0.2.7:0") {
+		t.Fatalf("served %q", body)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}

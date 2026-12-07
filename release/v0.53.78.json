@@ -39,6 +39,7 @@
   "changes": [
     "Move the daemon ingress socket from /tmp/synopkgland-ingress-<package>.sock to /var/packages/<package>/var/ingress/ingress.sock, in a package-owned mode-0711 directory that only the package account can write, so no other account can bind it first and receive DSM users' cookies and X-SYNO-TOKEN through nginx.",
     "Add ipc.IngressSocket, ipc.PrepareIngress and ipc.ListenIngress, sharing the package peer socket rules; the daemon supervisor prepares the directory for daemons of any language that declare daemon.ingress.",
+    "Add api.ServeIngressListener so App tests can run the real ingress handling on their own socket; ServeIngress refuses the old /tmp path.",
     "Reuse executor 0.53.7 and its existing lifecycle and executor digests."
   ]
 }

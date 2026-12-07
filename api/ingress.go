@@ -26,6 +26,7 @@ const DefaultIngressStreamTimeout = runtimebudget.Operation
 
 var (
 	ingressSocket = regexp.MustCompile(`^/var/packages/([A-Za-z][A-Za-z0-9]{1,63})/var/ingress/ingress\.sock$`)
+	ingressPath   = regexp.MustCompile(`^/synopkgland/[A-Za-z][A-Za-z0-9]{1,63}/$`)
 )
 
 type ingressOptions struct {
@@ -55,18 +56,9 @@ func IngressTimeouts(request, stream time.Duration) IngressOption {
 // nginx runs as another account, so another local account that connects to it
 // directly can choose that address. It never replaces DSM session verification.
 func ServeIngress(ctx context.Context, h http.Handler, opts ...IngressOption) error {
-	if os.Getenv("GATEWAY_INTERFACE") != "" {
-		return errors.New("api: ServeIngress runs in a daemon, not under CGI")
-	}
-	if h == nil {
-		return errors.New("api: ServeIngress needs a handler")
-	}
-	o := ingressOptions{request: DefaultRequestTimeout, stream: DefaultIngressStreamTimeout}
-	for _, opt := range opts {
-		opt(&o)
-	}
-	if o.request <= 0 || o.stream <= 0 {
-		return errors.New("api: ingress timeouts must be positive")
+	o, err := ingressSetup(h, opts)
+	if err != nil {
+		return err
 	}
 	socket, prefix := os.Getenv(IngressSocketEnv), os.Getenv(IngressPathEnv)
 	match := ingressSocket.FindStringSubmatch(socket)
@@ -81,6 +73,46 @@ func ServeIngress(ctx context.Context, h http.Handler, opts ...IngressOption) er
 		return fmt.Errorf("api: daemon ingress: %w", err)
 	}
 	return serveIngress(ctx, ln, ingressHandler(h, prefix, o))
+}
+
+// ServeIngressListener is ServeIngress on a listener the caller opened, so an
+// App's tests can run its handler behind the real ingress handling (prefix,
+// X-Real-IP, deadlines, accept time) on a temporary socket, without DSM or
+// the package account. The prefix comes from SYNOPKGLAND_INGRESS_PATH and must
+// be /synopkgland/<package>/; SYNOPKGLAND_INGRESS_SOCKET is not read. It
+// closes ln when ctx is canceled. A daemon on DSM uses ServeIngress, whose
+// socket only the package account can create.
+func ServeIngressListener(ctx context.Context, ln net.Listener, h http.Handler, opts ...IngressOption) error {
+	o, err := ingressSetup(h, opts)
+	if err != nil {
+		return err
+	}
+	if ln == nil {
+		return errors.New("api: ServeIngressListener needs a listener")
+	}
+	prefix := os.Getenv(IngressPathEnv)
+	if !ingressPath.MatchString(prefix) {
+		ln.Close()
+		return fmt.Errorf("api: %s must be /synopkgland/<package>/", IngressPathEnv)
+	}
+	return serveIngress(ctx, ln, ingressHandler(h, prefix, o))
+}
+
+func ingressSetup(h http.Handler, opts []IngressOption) (ingressOptions, error) {
+	o := ingressOptions{request: DefaultRequestTimeout, stream: DefaultIngressStreamTimeout}
+	if os.Getenv("GATEWAY_INTERFACE") != "" {
+		return o, errors.New("api: ServeIngress runs in a daemon, not under CGI")
+	}
+	if h == nil {
+		return o, errors.New("api: ServeIngress needs a handler")
+	}
+	for _, opt := range opts {
+		opt(&o)
+	}
+	if o.request <= 0 || o.stream <= 0 {
+		return o, errors.New("api: ingress timeouts must be positive")
+	}
+	return o, nil
 }
 
 // serveIngress serves ln until ctx is canceled and closes it.

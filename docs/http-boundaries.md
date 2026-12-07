@@ -291,6 +291,11 @@ that declares `daemon.ingress`. Earlier SDK releases used
 while the daemon was not listening; nginx then sent DSM users' cookies and
 `X-SYNO-TOKEN` there.
 
+In tests, open a socket of your own and call
+`api.ServeIngressListener(ctx, ln, srv)` with `SYNOPKGLAND_INGRESS_PATH` set:
+it applies the same prefix, client address and deadline handling without DSM
+or the package account.
+
 The socket is mode 0666 because nginx runs as another account. A local
 process that connects to it directly cannot skip DSM session verification but
 can choose the client address that Application Privileges IP rules see.
