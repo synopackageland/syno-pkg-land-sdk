@@ -8,6 +8,10 @@ App's `backend/go.mod`.
 |---|---|
 | `@synopackageland/sdk` | Headless: `Context` and the other types, `createBackgroundSaveFacade`, `createNasProvider`, `scopedPicker`, `createPortalAccess`, copy catalogs (`uiLocale`, `saveCopy`, …). Never imports Vue. |
 | `@synopackageland/sdk/vue` | Everything above plus the components (`AppShell`, `PageActions`, `PageInfo`, `PageMeta`, `FilesPage`, `NasPicker`, `LoginPage`, `PortalSettings`, `BackgroundPanel`, `ExecutorSettings`, `ExecutorApproval`, `ExecutorNotice`, `UiUpdateNotice`, `DelegatePanel`, `BackgroundSavePanel`, `BackgroundSaveSettings`, `AuthorizationGate`, `AuthorizationSettings`, `EntryGuard`) and composables (`createSession`, `useExecutorSetup`, `ExecutorSetupKey`, `useAuthorization`). |
+| `@synopackageland/sdk/vue/file-station` | `FilesPage`, `FileBrowser`, `NasPicker`, also exported by `@synopackageland/sdk/vue`. A module of its own so an App can [load it on demand](#loading-components-on-demand). |
+| `@synopackageland/sdk/vue/shared-folder` | `SharedFolderSettings`, `SharedFolderPermissionDialog`, likewise. |
+| `@synopackageland/sdk/vue/background` | `BackgroundPanel`, `DelegatePanel`, `BackgroundSavePanel`, `BackgroundSaveSettings` (each opens the NAS picker), likewise. |
+| `@synopackageland/sdk/vue/executor` | `ExecutorSettings`, `ExecutorApproval`, likewise. |
 | `@synopackageland/sdk/vue/style.css` | The component stylesheet. Import it once next to `@synopackageland/ui`'s theme in the App entry. |
 | `@synopackageland/sdk/entry` | [Full-page entry boot](../docs/entry-page.md), shared App context and sign-in display caches |
 | `@synopackageland/sdk/mobile` | [Native mobile actions](../spec/native/v1/README.md#page-integration), launch events and host adapter, with browser fallbacks |
@@ -15,6 +19,47 @@ App's `backend/go.mod`.
 | `@synopackageland/sdk/native` | For a native product with its own pinned root tasks: `ROOT_RUNTIME` (`createRootAccess`) and `AUTHORIZATION_RUNTIME` (`createAuthorizationAccess`), plain ES5 source the product renders into its own DSM window; `AuthorizationGate` shows the result. Generated Apps use the executor instead. Never imports Vue. |
 | `@synopackageland/sdk/i18n/<capability>/<locale>.json` | Copy in `en`, `zh-TW`, `zh-CN`, `ja`, `ko`, `de`, `fr`, `es`, `it`. |
 | `@synopackageland/sdk/spec/protocol/v1/` | The executor protocol (`errors.json`, `schema/`, `vectors/`), a file copy of the repository's `spec/protocol/v1`. Read it from `node_modules/@synopackageland/sdk/spec/protocol/v1`. |
+
+## Loading components on demand
+
+Every component stays exported from `@synopackageland/sdk/vue`, and a bundler
+leaves out the ones an App does not use. A component the App does use, though,
+lands in its first chunk with everything it imports, even when only one route
+shows it: `import('@synopackageland/sdk/vue')` cannot split it off, because that
+module is already in the first chunk for `AppShell`. Import the component's own
+module instead:
+
+```ts
+import {defineAsyncComponent} from 'vue'
+import {AppShell, LoginPage} from '@synopackageland/sdk/vue'
+
+const FilesPage = defineAsyncComponent(() =>
+  import('@synopackageland/sdk/vue/file-station').then(m => m.FilesPage))
+const NasPicker = defineAsyncComponent(() =>
+  import('@synopackageland/sdk/vue/file-station').then(m => m.NasPicker))
+const SharedFolderSettings = defineAsyncComponent(() =>
+  import('@synopackageland/sdk/vue/shared-folder').then(m => m.SharedFolderSettings))
+const BackgroundPanel = defineAsyncComponent(() =>
+  import('@synopackageland/sdk/vue/background').then(m => m.BackgroundPanel))
+const ExecutorApproval = defineAsyncComponent(() =>
+  import('@synopackageland/sdk/vue/executor').then(m => m.ExecutorApproval))
+```
+
+A route can use the same `() => import(...)` as its component. The subpath
+exports are the same components as the Vue entry's (`===`), with the same props
+and types; a static `import {FilesPage} from '@synopackageland/sdk/vue/file-station'`
+also works. Do not import the same component statically anywhere else in the
+App, or the bundler keeps it in the first chunk. `@synopackageland/sdk/vue/style.css`
+still holds every component's styles. The App's build must allow additional
+chunks; see [Frontend bundles](../docs/frontend-bundles.md).
+
+An App that already has `AppShell` has `ExecutorSettings`: the shell's executor
+notice opens it. The UI kit ships as one module, so the kit components a
+lazy SDK component uses (for File Station: the data grid, tree view and file
+picker) stay in the App's first chunk; only the SDK's own code moves. Measure
+with `node scripts/vue-bundle-size.mjs` after `npm run build` in `ts/`; it
+builds small Apps against the packed SDK and prints the first-paint and
+on-demand sizes.
 
 ## Raw TCP protocols
 
