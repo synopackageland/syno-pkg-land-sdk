@@ -790,6 +790,71 @@ test('the short path wins over rewriteToAlias', async () => {
  ctx!.host.dispose()
 })
 
+const appFolder = 'https://localhost/webman/3rdparty/ExampleApp/app/'
+const shown = () => `${location.pathname}${location.search}${location.hash}`
+
+test('on the page served in place at its short path, the App\'s route writes and # links keep the short path', async () => {
+ sessionStorage.clear()
+ // nginx serves the entry page at /go with <base> on the App's folder; the
+ // generated entry module passes the entry page URL the redirect opened.
+ history.replaceState(null, '', '/go?link=%2Fdevices')
+ document.head.innerHTML = `<base href="${appFolder}">`
+ const writes: string[] = []
+ const ctx = await bootEntryPage({...options(), pageURL: `${shortEntry}?spl-short=go&link=%2Fdevices`, shortPath: '/go', fetch: statusOnly(), mount: () => {
+  // A hash router initializing during mount (Syngle's connectRouteHistory).
+  history.replaceState({r: 1}, '', '#/devices'); writes.push(shown())
+ }})
+ expect(writes).toEqual(['/go?link=%2Fdevices#/devices'])
+ expect(ctx?.launchParams).toMatchObject({link: '/devices'})
+ history.pushState(null, '', '#/overview?view=table')
+ expect(shown()).toBe('/go?link=%2Fdevices#/overview?view=table')
+ history.replaceState(null, '', '?view=map')
+ expect(shown()).toBe('/go?view=map')
+ history.replaceState(null, '', '')
+ expect(shown()).toBe('/go')
+ history.pushState(null, '', `${shortEntry}#/x`)
+ expect(shown()).toBe('/go#/x')
+ // Anything else is the App's own business.
+ history.replaceState(null, '', './other.html')
+ expect(location.href).toBe(`${appFolder}other.html`)
+ history.replaceState(null, '', '/go')
+ const link = Object.assign(document.createElement('a'), {href: '#/devices'})
+ document.body.append(link)
+ link.click()
+ expect(shown()).toBe('/go#/devices')
+ ctx!.host.dispose()
+ // Released with the App: the base applies again.
+ history.replaceState(null, '', '#/after')
+ expect(location.href).toBe(`${appFolder}#/after`)
+})
+
+test('after a DSM sign-in that reopens the entry page, the App\'s hash routes stay on the short path', async () => {
+ sessionStorage.clear()
+ history.replaceState(null, '', '/go#/overview')
+ document.head.innerHTML = `<base href="${appFolder}">`
+ const opts = {...options(), pageURL: `${shortEntry}?spl-short=go&#/overview`, shortPath: '/go', token: undefined}
+ await bootEntryPage({...opts, fetch: vi.fn(async () => new Response(JSON.stringify({success: false})))})
+ // An older url launcher reopens launch.html itself; the SDK puts back /go
+ // with a <base> on launch.html.
+ history.replaceState(null, '', `${shortEntry}#/overview`)
+ document.head.innerHTML = ''
+ const ctx = await bootEntryPage({...options(), pageURL: undefined, shortPath: '/go', fetch: statusOnly()})
+ // The route kept across the sign-in comes back as ?link=.
+ expect(shown()).toBe('/go?link=%2Foverview#/overview')
+ history.pushState(null, '', '#/devices')
+ expect(shown()).toBe('/go?link=%2Foverview#/devices')
+ ctx!.host.dispose()
+})
+
+test('a page not on its short path leaves history writes alone', async () => {
+ sessionStorage.clear()
+ history.replaceState(null, '', shortEntry)
+ const ctx = await bootEntryPage({...options(), pageURL: undefined, shortPath: '/go', fetch: statusOnly()})
+ history.pushState(null, '', '#/devices')
+ expect(location.href).toBe(`${shortEntry}#/devices`)
+ ctx!.host.dispose()
+})
+
 test('a prefix page uses its asset base for preloads and the DSM origin for API calls', async () => {
  sessionStorage.clear()
  const path = '/reader/book/chapter?link=%2Fadd#section'

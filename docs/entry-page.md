@@ -201,8 +201,17 @@ off to DSM's sign-in, the tab's launch hand-off keeps the short path, and the
 entry page DSM opens afterwards shows it again. A reload then opens the short
 path. Package, CGI, WebAPI and update URLs stay anchored to the entry page,
 and the App's relative URLs resolve through the `<base>`; code that reads
-`location.pathname` sees the short path. A link that is only a fragment
-resolves to the entry page itself. The short path wins over `rewriteToAlias`.
+`location.pathname` sees the short path. While the App is mounted on its
+short path (since 0.53.81), a URL it writes with `history.pushState` or
+`history.replaceState` keeps the page's own path: a fragment (`#/devices`)
+keeps the path and query, and a URL that the `<base>` would resolve to the
+App's folder or entry page (`?view=x`, `''`, `launch.html#/x`) gets the short
+path instead, so hash routers and router pushes stay on `/<path>` and a reload
+works. A same-page link whose `href` is a fragment, and that the App did not
+handle itself, sets `location.hash` instead of following the `<base>`. Code
+that assigns `location.href` or calls `location.assign` with a relative URL
+still resolves it against the `<base>`; set `location.hash` instead. The
+short path wins over `rewriteToAlias`.
 A page opened without the marker, or with another path's, keeps its URL.
 
 ### Prefix pages
