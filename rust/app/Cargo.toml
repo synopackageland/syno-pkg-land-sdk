@@ -1,6 +1,6 @@
 [package]
 name = "syno-pkg-land-app"
-version = "0.53.81"
+version = "0.53.82"
 description = "Rust App SDK for Synology DSM packages behind the synopkgland Go runtime"
 readme = "README.md"
 homepage = "https://synopkgland.com"

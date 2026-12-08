@@ -54,6 +54,11 @@ resolves against DSM's origin instead of the installed package directory.
 The module entry must export `mount` directly; `document.currentScript` is not
 available while a module evaluates.
 
+The SDK's heavier components have their own modules for the same purpose:
+`import('@synopackageland/sdk/vue/file-station')` (also `shared-folder`,
+`background` and `executor`). See
+[Loading components on demand](../ts/README.md#loading-components-on-demand).
+
 The CLI copies the whole UI output, including chunks, styles, fonts and images,
 into `ui/app/<tree-sha256>/`. The entry and stylesheet load from that directory;
 relative imports, CSS URLs and `import.meta.url` stay inside the same snapshot.
