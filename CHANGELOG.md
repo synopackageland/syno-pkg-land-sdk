@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.53.81 (2026-12-08)
+
+- Fix: on a short path (`shortPath`), the entry page no longer lets the App's own history writes leave it. The page has a `<base>` on the App's folder (the CLI's in-place page at `/<path>` since CLI 0.54.30, or the one the boot adds to `launch.html`), and the browser resolves a URL passed to `history.pushState`/`replaceState` against it, so a hash router writing `#/devices` moved the tab to `/webman/3rdparty/<package>/app/#/devices`, which DSM answers with 404 on reload; after a DSM sign-in it moved to `launch.html#/…`. While the App is mounted on its short path, `bootEntryPage` resolves a fragment against the page's own address and gives a URL that resolves to the App's folder or entry page (`?view=x`, `''`, `launch.html#/x`) the short path; other URLs are unchanged. A same-page `<a href="#…">` the App did not handle sets `location.hash` instead of following the `<base>`. `ctx.host.dispose` releases both. See [Short paths](docs/entry-page.md).
+- Reuse the existing executor release and digests.
+
 ## 0.53.80 (2026-12-07)
 
 - Add the optional `X-Synopkgland-On-Behalf` request header, `{"via","actor","ref"}`, for a system that calls an App with a DSM administrator's session after a person confirmed the action elsewhere. The server reads it only for a request it authenticated as an administrator, after every access decision, and only as audit data: `Caller.OnBehalf()` (also through `api.HTTPCaller`), `Outcome.OnBehalf` for `api.WithObserver`, `OnBehalf.String()` ("via controller, confirmed by alice, ref op_123") and `OnBehalf.Fields()` for the App's audit entry, and the optional bridge `ctx.on_behalf` (Node `ctx.onBehalf`, Python `ctx.on_behalf`, Rust `ctx.on_behalf`). It never grants or changes a permission, entry rule or the caller's identity. Any other caller's header is ignored and not parsed; an administrator's malformed or repeated header refuses the request with `bad_request`. Older App libraries ignore the new `ctx` member. See [On-behalf attribution](api/REQUESTS.md#on-behalf-attribution).

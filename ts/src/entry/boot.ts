@@ -115,6 +115,54 @@ function showShortPath(at: URL, path: string): boolean {
   return true
  } catch {return false}
 }
+/**
+ * A URL the page writes into history, resolved as an address of this page.
+ * The `<base>` that keeps assets on the App's folder would otherwise resolve
+ * a route such as `#/devices`, `?view=x` or `''` (pushState, replaceState) to
+ * that folder, which DSM does not serve: the tab leaves the short path and a
+ * reload is a 404. A fragment keeps this page's path and query; a URL that
+ * resolves to the App's folder or entry page keeps this page's path.
+ */
+export function pageAddress(url: string | URL | null | undefined, page: string, base: string, entry: string): string | URL | null | undefined {
+ if(url === null || url === undefined) return url
+ const text = String(url)
+ let target: URL
+ try {
+  if(text.startsWith('#')) return new URL(text, page).href
+  target = new URL(text, base)
+ } catch {return url}
+ const own = new URL(page), folder = new URL('./', base)
+ if(target.origin !== own.origin || (target.pathname !== folder.pathname && target.pathname !== new URL(entry).pathname)) return url
+ target.pathname = own.pathname
+ return target.href
+}
+/** While the App is mounted on its short path, keep every history write, and
+ * a same-page `#` link the App did not handle, on the page's own path instead
+ * of the base. Returns the release. */
+function keepPagePath(entry: URL): () => void {
+ const h = history
+ const own = {pushState: h.pushState, replaceState: h.replaceState}
+ const kept = {} as typeof own
+ for(const name of ['pushState', 'replaceState'] as const) {
+  const write = own[name]
+  kept[name] = h[name] = function(this: History, state: unknown, unused: string, url?: string | URL | null) {
+   return url === undefined ? write.call(this, state, unused) : write.call(this, state, unused, pageAddress(url, location.href, document.baseURI, entry.href))
+  }
+ }
+ const click = (event: MouseEvent) => {
+  if(event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  const link = (event.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null
+  const href = link?.getAttribute('href')
+  if(!link || !href?.startsWith('#') || link.hasAttribute('download') || (link.target && link.target !== '_self')) return
+  event.preventDefault()
+  location.hash = href
+ }
+ globalThis.addEventListener?.('click', click)
+ return () => {
+  globalThis.removeEventListener?.('click', click)
+  for(const name of ['pushState', 'replaceState'] as const) if(h[name] === kept[name]) h[name] = own[name]
+ }
+}
 /** Query names that hold a DSM session or a secret; never put in launchParam. */
 const CREDENTIAL_PARAM = /^(?:synotoken|_?sid|did|token|access_token|id_token|refresh_token|password|passwd|otp_code|secret)$/i
 const handoffKey = (packageId: string) => `synopkgland.${packageId}.launch`
@@ -358,8 +406,10 @@ export async function bootEntryPage(options: EntryPageOptions): Promise<Context 
  const ctx = createAppContext({...options, ...(launchParams ? {launchParams} : {}), pageURL: at.href, token, locale,
   ...(account ? {lang: account.lang, user: {name: account.user, isAdmin: account.admin}} : {lang: language || undefined})})
  let active = true
+ // The App's own history writes (hash routes, ?view=) stay on the short path.
+ const release = short ? keepPagePath(at) : undefined
  const disposeHost = ctx.host.dispose.bind(ctx.host)
- ctx.host.dispose = () => {active = false; disposeHost()}
+ ctx.host.dispose = () => {active = false; release?.(); disposeHost()}
  // A changed alias must not strand a reload on a 404. Probe before changing
  // history; package/WebAPI URLs above remain anchored to the original entry.
  async function landing() {
