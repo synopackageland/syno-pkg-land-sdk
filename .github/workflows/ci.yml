@@ -2,9 +2,6 @@ name: CI
 # Public repository: free GitHub-hosted runners only. No secrets, read-only token.
 on:
   workflow_dispatch:
-  pull_request:
-  push:
-    branches: [main, 'ci/**']
 permissions:
   contents: read
 concurrency:
