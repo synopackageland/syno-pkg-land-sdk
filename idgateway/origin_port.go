@@ -15,9 +15,10 @@ import (
 const OriginVersion = 1
 
 // OriginCookiesDSMPassthrough forwards DSM's own browser cookies (_SSID,
-// _CrPoSt, stay_login) in both directions. Only the gateway's cookies and the
-// DSM sign-in cookies id and did, which belong to the DSM origin on the same
-// host, are removed.
+// _CrPoSt, stay_login) in both directions, and the browser's X-SYNO-TOKEN
+// header to the upstream. Only the gateway's cookies and the DSM sign-in
+// cookies id and did, which belong to the DSM origin on the same host, are
+// removed.
 const OriginCookiesDSMPassthrough = "dsm-passthrough"
 
 // OriginConfig is a second browser origin of the package: an HTTPS port

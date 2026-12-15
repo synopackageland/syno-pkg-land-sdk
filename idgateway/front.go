@@ -836,6 +836,12 @@ func (f *Front) rewrite(pr *httputil.ProxyRequest) {
 	out := pr.Out.Header
 	stripped := map[string]bool{}
 	for _, name := range append(f.cfg.Headers.all(), nativeClientIPHeader, nativeSchemeHeader, "X-Syno-User", "X-Syno-Admin", "Remote-User", "Remote-Groups", "Remote-Email", "Remote-Name", "X-SYNO-TOKEN", "X-Real-Ip", "X-Forwarded-Port", "X-Forwarded-Prefix", "X-Original-Url", "X-Rewrite-Url") {
+		// A proxied DSM (dsm-passthrough) needs the SynoToken its own pages
+		// send: DSM Apps' CGIs refuse a session without it. On this origin
+		// the token can only come from the proxied DSM's pages.
+		if f.cfg.Cookies == OriginCookiesDSMPassthrough && name == "X-SYNO-TOKEN" {
+			continue
+		}
 		out.Del(name)
 		stripped[http.CanonicalHeaderKey(name)] = true
 	}

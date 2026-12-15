@@ -146,5 +146,8 @@ is itself a DSM web UI. Request cookies keep `_SSID`, `_CrPoSt`, `stay_login` an
 the upstream's other cookies; the gateway removes only its own cookies
 (`synopkgland_sso_*`, `spl_session_*`) and DSM's sign-in cookies `id` and `did`,
 which belong to the DSM origin on the same host. Response `Set-Cookie` headers are
-left to the upstream, except that it cannot set those reserved names. In the
-default mode the gateway strips DSM cookies as on every other route.
+left to the upstream, except that it cannot set those reserved names. The browser's
+`X-SYNO-TOKEN` header also reaches the upstream: the proxied DSM's pages send it,
+and a DSM App's CGI behind that DSM refuses a session without it
+(`credential_not_ready`). In the default mode the gateway strips DSM cookies and
+`X-SYNO-TOKEN` as on every other route.
