@@ -122,6 +122,32 @@ func TestDSMPassthroughCookies(t *testing.T) {
 	}
 }
 
+// A proxied DSM's pages send their SynoToken in X-SYNO-TOKEN; a DSM App's
+// CGI behind it refuses the session without it (credential_not_ready).
+func TestDSMPassthroughForwardsSynoToken(t *testing.T) {
+	for _, mode := range []string{OriginCookiesDSMPassthrough, ""} {
+		up := newUpstream(t, nil)
+		f, c := newFront(t, ModeNone, up, func(cfg *FrontConfig) {
+			cfg.Entry, cfg.Passthrough = "admin-only", nil
+			cfg.Membership = &changingMembership{groups: []string{"administrators"}}
+			cfg.Cookies = mode
+		})
+		b := newBrowser(t, f)
+		b.do("GET", dsmBounce(t, b.do("GET", "https://nas.example:5443/", navigate...), alice, c.t), navigate...)
+		w := b.do("POST", "https://nas.example:5443/webman/3rdparty/App/cgi/api.cgi", "X-SYNO-TOKEN", "relayed-token", "Origin", "https://nas.example:5443", "Sec-Fetch-Site", "same-origin")
+		if w.Code != 200 {
+			t.Fatalf("mode %q: %d %s", mode, w.Code, w.Body)
+		}
+		want := ""
+		if mode == OriginCookiesDSMPassthrough {
+			want = "relayed-token"
+		}
+		if got := up.last.Header.Get("X-SYNO-TOKEN"); got != want {
+			t.Errorf("mode %q: upstream X-SYNO-TOKEN %q, want %q", mode, got, want)
+		}
+	}
+}
+
 func TestDefaultCookieModeStillStripsDSMCookies(t *testing.T) {
 	up := newUpstream(t, nil)
 	f, c := newFront(t, ModeNone, up, func(cfg *FrontConfig) {

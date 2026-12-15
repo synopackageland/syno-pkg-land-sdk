@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.53.83 (2026-12-15)
+
+- Fix: a second origin with `cookies: dsm-passthrough` now forwards the browser's `X-SYNO-TOKEN` header to its upstream. The gateway removed it on every route, so a DSM web UI proxied through that origin (Syngle's DSM relay) signed in and showed its desktop, but every DSM App with an SDK backend opened in it answered `credential_not_ready` ("DSM's sign-in credential is not ready"): the App's CGI received the session cookie without the SynoToken DSM's page sent. The token on that origin comes only from the proxied DSM's own pages. The path gateway and an origin without `dsm-passthrough` still remove the header. See [Second origin port](docs/path-ingress.md#second-origin-port).
+- Reuse the existing executor release and digests.
+
 ## 0.53.82 (2026-12-08)
 
 - Add `@synopackageland/sdk/vue/file-station` (`FilesPage`, `FileBrowser`, `NasPicker`), `@synopackageland/sdk/vue/shared-folder` (`SharedFolderSettings`, `SharedFolderPermissionDialog`), `@synopackageland/sdk/vue/background` (`BackgroundPanel`, `DelegatePanel`, `BackgroundSavePanel`, `BackgroundSaveSettings`) and `@synopackageland/sdk/vue/executor` (`ExecutorSettings`, `ExecutorApproval`): each is its own module with types, so an App can load the component on demand with `defineAsyncComponent(() => import('@synopackageland/sdk/vue/file-station').then(m => m.FilesPage))`. `import('@synopackageland/sdk/vue')` could not split a component off, because that module is already in the App's first chunk for `AppShell`. `@synopackageland/sdk/vue` still exports every component, and a bundler still leaves out the ones an App does not use. In a test App with `AppShell`, `LoginPage`, `PortalSettings` and `ExecutorSettings` (`@synopackageland/ui` 0.25.10), loading `FilesPage` on demand instead of statically takes the first chunks from 1297 KiB (334 KiB gzip) to 1208 KiB (307 KiB gzip), all of the SDK's File Station code; the UI kit is one module, so its grid, tree view and file picker stay in the first chunk. See [Loading components on demand](ts/README.md#loading-components-on-demand).
