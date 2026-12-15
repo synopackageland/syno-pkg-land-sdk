@@ -25,7 +25,7 @@
     "canonicalTaskDefinitionsUnchanged": true,
     "nasAcceptance": false,
     "rustCratePublished": false,
-    "validation": "The Vue subpath tests (package exports, types and build entries for each subpath; the Vue entry re-exporting the same components; an App with AppShell from the Vue entry and File Station imported on demand gets FilesPage, FileBrowser and NasPicker only in the on-demand chunk), TypeScript typecheck and the ts build. Sizes measured with ts/scripts/vue-bundle-size.mjs against @synopackageland/ui 0.25.10."
+    "validation": "TestDSMPassthroughForwardsSynoToken (a dsm-passthrough origin forwards X-SYNO-TOKEN, the default mode strips it; fails without the fix), the idgateway origin and cookie tests, go vet ./idgateway, go build ./..., sdk-version, executor-manifest and doc-version checks. Reproduced in a browser through Syngle's DSM relay: Syno Reclaim's api.cgi answered credential_not_ready while the page sent X-SYNO-TOKEN."
   },
   "ui": {
     "builtAgainst": "0.25.10",
@@ -37,7 +37,7 @@
     "minimum": "22"
   },
   "changes": [
-    "Add @synopackageland/sdk/vue/file-station (FilesPage, FileBrowser, NasPicker), vue/shared-folder (SharedFolderSettings, SharedFolderPermissionDialog), vue/background (BackgroundPanel, DelegatePanel, BackgroundSavePanel, BackgroundSaveSettings) and vue/executor (ExecutorSettings, ExecutorApproval) as separate modules with types, so an App can import() them on demand. @synopackageland/sdk/vue keeps exporting the same components.",
+    "Fix: a second origin with cookies: dsm-passthrough forwards the browser's X-SYNO-TOKEN header to its upstream, so DSM Apps with an SDK backend opened in a proxied DSM (Syngle's DSM relay) no longer answer credential_not_ready. The path gateway and other origins still strip it.",
     "Reuse executor 0.53.7 and its existing lifecycle and executor digests."
   ]
 }
