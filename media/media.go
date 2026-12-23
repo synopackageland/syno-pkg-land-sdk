@@ -233,7 +233,7 @@ func (s *Service) restore(r *http.Request) (*http.Request, error) {
 	if err != nil || generation != seal.Binding.Generation {
 		return nil, denied()
 	}
-	err = s.transaction(func(records map[string]record) error {
+	err = s.view(func(records map[string]record) error {
 		rec, ok := records[digest(q.Get(GrantParameter))]
 		if !ok || rec.Binding != seal.Binding {
 			return denied()
@@ -385,7 +385,7 @@ func (s *Service) checked(ctx context.Context, c api.Caller, r *http.Request, id
 		return record{}, err
 	}
 	var rec record
-	err = s.transaction(func(records map[string]record) error {
+	err = s.view(func(records map[string]record) error {
 		var ok bool
 		rec, ok = records[digest(id)]
 		if !ok || rec.Binding != b {
@@ -405,7 +405,15 @@ func (s *Service) checked(ctx context.Context, c api.Caller, r *http.Request, id
 	}
 	return rec, nil
 }
-func (s *Service) extend(id string, rec record) (record, error) {
+
+// extend slides the grant's expiry. With force false (content requests) it
+// writes only when less than half of the TTL is left, so most range requests
+// do no disk write; rec then keeps its stored expiry. Revocation is still
+// seen: content re-reads the store in restore after opening the asset.
+func (s *Service) extend(id string, rec record, force bool) (record, error) {
+	if !force && rec.Expires.Sub(s.now()) > s.cfg.TTL/2 {
+		return rec, nil
+	}
 	rec.Expires = s.now().Add(s.cfg.TTL)
 	err := s.transaction(func(records map[string]record) error {
 		current, ok := records[digest(id)]
@@ -432,7 +440,7 @@ func (s *Service) renew(ctx context.Context, c api.Caller, w http.ResponseWriter
 	if err != nil {
 		return err
 	}
-	rec, err = s.extend(p.ID, rec)
+	rec, err = s.extend(p.ID, rec, true)
 	if err != nil {
 		return err
 	}
@@ -514,7 +522,7 @@ func (s *Service) content(ctx context.Context, c api.Caller, w http.ResponseWrit
 	if err != nil || (!strings.HasPrefix(typ, "audio/") && !strings.HasPrefix(typ, "video/")) || !validETag(asset.ETag) {
 		return errors.New("media opener requires audio/video content type and strong ETag")
 	}
-	if _, err = s.extend(id, rec); err != nil {
+	if _, err = s.extend(id, rec, false); err != nil {
 		return err
 	}
 	restored, err := s.restore(r)

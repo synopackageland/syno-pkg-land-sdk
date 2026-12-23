@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.53.84 (2026-12-23)
+
+- Fix: a `media` content request no longer writes the grant store. Every `.content` request ran four store transactions (two `restore`s, the grant check and the expiry extension), each writing, fsyncing and renaming `grants.json`; on a busy NAS volume that held each Range request 3.5 to 4.3 s before its first byte. The checks now read the store without writing (it is only ever replaced by an atomic rename), a transaction writes only when the records changed, and a content request slides the grant's expiry only when less than half of the TTL is left. Authentication, binding, generation, authorization, the seal cookie and the re-read after opening (a grant revoked meanwhile is still refused) are unchanged and each reads the current store. Issue, renew, revoke and a due extension still lock, replace atomically and fsync.
+- Reuse the existing executor release and digests.
+
 ## 0.53.83 (2026-12-15)
 
 - Fix: a second origin with `cookies: dsm-passthrough` now forwards the browser's `X-SYNO-TOKEN` header to its upstream. The gateway removed it on every route, so a DSM web UI proxied through that origin (Syngle's DSM relay) signed in and showed its desktop, but every DSM App with an SDK backend opened in it answered `credential_not_ready` ("DSM's sign-in credential is not ready"): the App's CGI received the session cookie without the SynoToken DSM's page sent. The token on that origin comes only from the proxied DSM's own pages. The path gateway and an origin without `dsm-passthrough` still remove the header. See [Second origin port](docs/path-ingress.md#second-origin-port).
