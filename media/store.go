@@ -1,6 +1,7 @@
 package media
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -38,8 +39,43 @@ func randomID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
+// load returns the current records with expired ones left out. The file is
+// only ever replaced by an atomic rename, so a reader sees one complete
+// version without taking the lock.
+func (s *Service) load() (map[string]record, error) {
+	records := map[string]record{}
+	f, err := os.Open(filepath.Join(s.dir, "grants.json"))
+	if err == nil {
+		raw, e := io.ReadAll(io.LimitReader(f, maxStoreBytes+1))
+		f.Close()
+		if e != nil || len(raw) > maxStoreBytes || json.Unmarshal(raw, &records) != nil || records == nil {
+			return nil, errors.New("invalid media store")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	for key, rec := range records {
+		if !s.now().Before(rec.Expires) {
+			delete(records, key)
+		}
+	}
+	return records, nil
+}
+
+// view reads the current store and never writes. Checks that only look use
+// it, so an ordinary content request costs no disk write or fsync.
+func (s *Service) view(fn func(map[string]record) error) error {
+	records, err := s.load()
+	if err != nil {
+		return err
+	}
+	return fn(records)
+}
+
 // transaction serializes CGI and daemon access. Revocation cannot be undone
 // by a renewal using a stale snapshot. No DSM credential enters this store.
+// It writes only when fn changed the records; expired records are dropped
+// whenever something is written.
 func (s *Service) transaction(fn func(map[string]record) error) error {
 	lock, err := os.OpenFile(filepath.Join(s.dir, "lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
@@ -50,27 +86,23 @@ func (s *Service) transaction(fn func(map[string]record) error) error {
 		return err
 	}
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
-	records := map[string]record{}
 	file := filepath.Join(s.dir, "grants.json")
-	f, err := os.Open(file)
-	if err == nil {
-		raw, e := io.ReadAll(io.LimitReader(f, maxStoreBytes+1))
-		f.Close()
-		if e != nil || len(raw) > maxStoreBytes || json.Unmarshal(raw, &records) != nil || records == nil {
-			return errors.New("invalid media store")
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	records, err := s.load()
+	if err != nil {
 		return err
 	}
-	for key, rec := range records {
-		if !s.now().Before(rec.Expires) {
-			delete(records, key)
-		}
+	// json.Marshal sorts map keys, so equal records give equal bytes.
+	before, err := json.Marshal(records)
+	if err != nil {
+		return err
 	}
 	result := fn(records)
 	raw, err := json.Marshal(records)
 	if err != nil {
 		return err
+	}
+	if bytes.Equal(raw, before) {
+		return result
 	}
 	if len(raw) > maxStoreBytes {
 		return errors.New("media store full")

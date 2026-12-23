@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -396,7 +397,7 @@ func TestLimitsAndSnapshotRenewal(t *testing.T) {
 	if err := f.s.Revoke(g.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.s.extend(g.ID, snapshot); err == nil {
+	if _, err := f.s.extend(g.ID, snapshot, true); err == nil {
 		t.Fatal("stale snapshot resurrected a revoked grant")
 	}
 	if err := f.s.transaction(func(records map[string]record) error {
@@ -422,5 +423,91 @@ func TestLimitsAndSnapshotRenewal(t *testing.T) {
 	cfg.TTL = MaxTTL + 1
 	if _, err := New(cfg); err == nil {
 		t.Fatal("TTL ceiling not applied")
+	}
+}
+
+func storeStat(t *testing.T, f *fixture) (uint64, time.Time) {
+	t.Helper()
+	st, err := os.Stat(filepath.Join(f.s.dir, "grants.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.Sys().(*syscall.Stat_t).Ino, st.ModTime()
+}
+
+func TestContentRequestDoesNotWriteStore(t *testing.T) {
+	f := setup(t)
+	g := f.issue()
+	ino, mtime := storeStat(t, f)
+	time.Sleep(20 * time.Millisecond) // a rewrite would show a later mtime
+	f.now = f.now.Add(DefaultTTL/2 - time.Second)
+	for _, ran := range []string{"", "bytes=2-5", "bytes=5-"} {
+		if w := f.request(g, "GET", "session-one", map[string]string{"Range": ran}); w.Code >= 400 {
+			t.Fatal(w.Code, w.Body)
+		}
+	}
+	if i, m := storeStat(t, f); i != ino || !m.Equal(mtime) {
+		t.Fatal("content request with more than half the TTL left wrote the store")
+	}
+	// Less than half left: the grant slides forward and is written once.
+	f.now = f.now.Add(2 * time.Second)
+	w := f.request(g, "GET", "session-one", nil)
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	f.cookies = w.Result().Cookies() // the browser keeps the refreshed seal
+	if i, _ := storeStat(t, f); i == ino {
+		t.Fatal("due extension not written")
+	}
+	f.now = f.now.Add(DefaultTTL * 3 / 4)
+	if w := f.request(g, "GET", "session-one", nil); w.Code != 200 {
+		t.Fatal("extension lost", w.Code, w.Body)
+	}
+	// A revoke-only transaction that finds nothing to change does not write.
+	ino, mtime = storeStat(t, f)
+	other, _ := randomID()
+	if err := f.s.Revoke(other); err != nil {
+		t.Fatal(err)
+	}
+	if i, m := storeStat(t, f); i != ino || !m.Equal(mtime) {
+		t.Fatal("no-op transaction wrote the store")
+	}
+}
+
+func TestRevokeDuringOpenRefused(t *testing.T) {
+	f := setup(t)
+	g := f.issue()
+	open := f.s.cfg.Open
+	f.s.cfg.Open = func(ctx context.Context, c api.Caller, asset string) (Asset, error) {
+		// Another process revokes while the asset is being opened.
+		other, err := New(f.s.cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := other.Revoke(g.ID); err != nil {
+			t.Fatal(err)
+		}
+		return open(ctx, c, asset)
+	}
+	if w := f.request(g, "GET", "session-one", nil); w.Code < 400 || w.Body.String() == "0123456789" {
+		t.Fatal("grant revoked during open was served", w.Code, w.Body)
+	}
+}
+
+func TestExpiredAndForeignGrantRefusedWithoutWrite(t *testing.T) {
+	f := setup(t)
+	g := f.issue()
+	foreign, _ := randomID()
+	h := g
+	h.URL = strings.Replace(g.URL, g.ID, foreign, 1)
+	if w := f.request(h, "GET", "session-one", nil); w.Code < 400 || f.opens != 0 {
+		t.Fatal("foreign grant accepted", w.Code)
+	}
+	if w := f.request(g, "GET", "session-two", nil); w.Code < 400 || f.opens != 0 {
+		t.Fatal("grant of another session accepted", w.Code)
+	}
+	f.now = f.now.Add(DefaultTTL)
+	if w := f.request(g, "GET", "session-one", nil); w.Code < 400 || f.opens != 0 {
+		t.Fatal("expired grant accepted", w.Code)
 	}
 }
