@@ -48,8 +48,8 @@ const (
 type WriteOptions struct {
 	Priority Priority
 	// Durability raises the commit's sync mode above the Store's default.
-	// The commit uses the stronger of the two. A transaction never mixes
-	// durabilities.
+	// The commit uses the stronger of the two. A group commits at the
+	// strongest durability of the writes it shares.
 	Durability Durability
 	// Bytes is the estimated cost for batching. An item larger than the
 	// byte budget runs alone. Zero declares no byte cost.
@@ -456,35 +456,30 @@ func (s *Store) nextBatch() []*job {
 		}
 		if !q.empty() {
 			p := q.next(s.opts.PreferInteractive)
-			items := q.items[p]
-			first := items[0]
-			batch, rest := []*job{first}, items[1:]
+			first := q.items[p][0]
+			batch := []*job{first}
+			q.items[p] = q.items[p][1:]
 			workLimit := s.opts.MaxBatchWork
 			if first.grouped() && (workLimit == 0 || (first.work > 0 && first.work < workLimit)) {
-				rest = []*job{}
-				bytesLeft := s.opts.MaxBatchBytes - first.bytes
-				workLeft := workLimit - first.work
-				for i, j := range items[1:] {
-					if !j.grouped() || j.groupTx != first.groupTx || len(batch) == s.opts.MaxBatchItems ||
-						(j.durability == first.durability && (j.bytes > bytesLeft ||
-							(workLimit > 0 && (j.work == 0 || j.work > workLeft)))) {
-						// Keep FIFO order behind work that runs alone and an item
-						// that does not fit.
-						rest = append(rest, items[1+i:]...)
-						break
-					}
-					if j.durability != first.durability {
-						rest = append(rest, j)
+				g := groupBudget{bytes: s.opts.MaxBatchBytes - first.bytes, work: workLimit - first.work, workLimit: workLimit, items: s.opts.MaxBatchItems, groupTx: first.groupTx}
+				// The chosen priority's queue first, then the waiting Urgent and
+				// Interactive work, which would otherwise wait for this whole
+				// commit and then one of its own: a write that queued while a
+				// commit ran shares the next one. Background work joins only a
+				// group dispatched for Background, so a request never waits for
+				// a daemon callback it did not queue behind.
+				batch, q.items[p] = g.take(batch, q.items[p])
+				for _, from := range [...]Priority{Urgent, Interactive} {
+					if from == p {
 						continue
 					}
-					batch = append(batch, j)
-					bytesLeft -= j.bytes
-					if workLimit > 0 {
-						workLeft -= j.work
+					waiting := len(q.items[from])
+					if batch, q.items[from] = g.take(batch, q.items[from]); len(q.items[from]) < waiting {
+						// Served now: this dispatch did not pass it over.
+						q.passed[from] = 0
 					}
 				}
 			}
-			q.items[p] = rest
 			for _, j := range batch {
 				j.started = true
 			}
@@ -501,6 +496,43 @@ func (s *Store) nextBatch() []*job {
 		<-changed
 		woke = true
 	}
+}
+
+// groupBudget is what is left of one group's limits while it forms.
+type groupBudget struct {
+	bytes, work, workLimit, items int
+	groupTx                       bool
+}
+
+// take moves the jobs of items that fit into batch, in order, and returns
+// both. It stops at the first job that runs alone or does not fit, so each
+// queue keeps its FIFO order. Jobs of any durability share a group, which
+// commits at the strongest of them (groupDurability): a weaker write loses
+// nothing by a sync, and a stronger one would sync in a commit of its own.
+func (g *groupBudget) take(batch, items []*job) ([]*job, []*job) {
+	n := 0
+	for _, j := range items {
+		if !j.grouped() || j.groupTx != g.groupTx || len(batch) >= g.items || j.bytes > g.bytes ||
+			(g.workLimit > 0 && (j.work == 0 || j.work > g.work)) {
+			break
+		}
+		batch = append(batch, j)
+		g.bytes -= j.bytes
+		if g.workLimit > 0 {
+			g.work -= j.work
+		}
+		n++
+	}
+	return batch, items[n:]
+}
+
+// groupDurability is the strongest durability among the group's jobs.
+func groupDurability(batch []*job) Durability {
+	d := Normal
+	for _, j := range batch {
+		d = max(d, j.durability)
+	}
+	return d
 }
 
 func (s *Store) run() {
@@ -624,7 +656,7 @@ func (s *Store) commit(batch []*job, results []result, timing *groupTiming) (err
 	if err := s.ensureWriter(sqlCtx); err != nil {
 		return err
 	}
-	if err := s.setSync(sqlCtx, first.durability); err != nil {
+	if err := s.setSync(sqlCtx, groupDurability(batch)); err != nil {
 		if first.bindCallerContext && sqlCtx.Err() != nil && s.writer != nil {
 			// The pragma may have applied before the driver saw cancellation.
 			s.resetWriter()
