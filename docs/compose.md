@@ -351,6 +351,54 @@ account. Custom `FrontConfig` consumers that inject roles must provide live
 `Membership` lookup; missing or failed lookup closes the upgrade. Membership
 changes that retain admission and the injected role do not revoke the stream.
 
+## LAN ports
+
+A bridge service may publish up to 8 declared ports on every NAS address,
+for example a WebRTC media server that browsers reach over UDP:
+
+```yaml
+install:
+  ports: true
+compose:
+  services:
+    livekit:
+      egress: internet
+      lan_ports:
+        rtc_udp: {port: 7882, protocol: udp, reason: "Browsers on the LAN send call audio to LiveKit"}
+```
+
+Each LAN port is an install port with `conflict: warn` and `container:
+<project>-<service>` in `install/ports.json`: the wizard warns but never
+blocks on a port in use, and preinst checks it with `servicetool --udp|--tcp`.
+Docker publishes it, so Container Manager alone registers it with DSM
+(`<project>-<service>-<n>_<protocol>` in `docker_<project>-<service>-<n>.sc`);
+`materializePorts` leaves ports with a `container` out of the package's `.sc`.
+A second registration of the same port made Container Manager's profile update
+fail on upgrade (error 1202, Package Center 277) on DSM 7.4.1 with Container
+Manager 24.0.2-1706. `CheckPort` does not report the package's own container
+profile as a conflict, so upgrades and `ChangePorts` do not warn about it.
+The planner requires the same default, protocol and container in `install_ports`, a key
+that is not a gateway port key, a reason of 1–160 printable characters, bridge
+networking and `egress: internet` (Docker publishes only through a network that
+is not `internal`). It replaces the service's upstream `ports:` with
+`"${SYNOPKGLAND_PORT_<KEY>}:${SYNOPKGLAND_PORT_<KEY>}/<protocol>"` and sets
+`SYNOPKGLAND_PORT_<KEY>` in its environment; `Prepare` writes the selected
+values into the project `.env`, so the container listens on the published port.
+An optional `target` keeps a fixed container port instead. The lock lists each
+port under its service's `lan_ports`. The NAS's LAN address is not provided:
+a bridge container sees only its bridge address. A LAN port bypasses DSM's
+reverse proxy and sign-in; the service authenticates its own clients. See
+`docs/compose-lan-ports.md` in the CLI package for the wizard, upgrades and the
+App's way to configure its advertised address.
+
+Docker on DSM rewrites the client address: the container sees LAN clients as
+the bridge gateway, so a service cannot filter or rate-limit by client address.
+
+`Plan.Notices` (not locked) names upstream keys the shipped document does not
+carry as written: `COMPOSE_PORTS_UNDECLARED` for `ports:` entries that neither
+the Web ingress port nor a LAN port covers, and `COMPOSE_KEY_REPLACED` for
+`container_name`, `user` and an isolated service's `dns`.
+
 ## Device acceptance remains required
 
 A Linux gate is not DSM proof. Confirm final SPK digest and DSM/Container Manager
@@ -359,7 +407,7 @@ declared availability readiness, LAN isolation/egress, protected grant lifecycle
 ACLs, two-user visibility and clean install/upgrade/reboot/stop/uninstall before
 calling the package supported on a NAS. No NAS is accessed by the build gate.
 
-The unified Compose contract uses matching published SDK, templates and CLI releases. DSM bridge ingress uses a dedicated internal network without published container ports.
+The unified Compose contract uses matching published SDK, templates and CLI releases. DSM bridge ingress uses a dedicated internal network without published container ports; only declared [LAN ports](#lan-ports) are published.
 
 Primary override files, and each included override set, must share a directory. Cross-directory override bases are rejected before loader I/O. Included implicit .env files are confined, inventoried and preserved; symlinks are rejected.
 

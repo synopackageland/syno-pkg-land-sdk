@@ -83,8 +83,28 @@ func checkPort(ctx context.Context, tool, pkg, key string, p Port, n int) error 
 	if stdout.truncated || len(match) != 5 || match[2] != strconv.Itoa(n) || match[3] != p.Protocol {
 		return failure("response", errors.New("unexpected service registry response"))
 	}
-	if match[1] == "false" || match[4] == portServiceID(pkg, key) {
+	if match[1] == "false" || match[4] == portServiceID(pkg, key) || ownContainerProfile(match[4], p) {
 		return nil
 	}
 	return ErrPort
+}
+
+// ownContainerProfile reports whether a registered service is Container
+// Manager's profile for the package's own container that publishes the port.
+// Container Manager names it "<project>-<service>-<n>_<protocol>" in
+// docker_<project>-<service>-<n>.sc, as an upgrade finds it from the version before.
+func ownContainerProfile(service string, p Port) bool {
+	if p.Container == "" {
+		return false
+	}
+	rest, ok := strings.CutPrefix(service, p.Container+"-")
+	if !ok {
+		return false
+	}
+	n, ok := strings.CutSuffix(rest, "_"+p.Protocol)
+	if !ok || n == "" {
+		return false
+	}
+	_, err := strconv.Atoi(n)
+	return err == nil
 }
