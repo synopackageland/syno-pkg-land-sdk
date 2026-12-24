@@ -20,7 +20,12 @@ type CheckpointStats struct {
 	Busy bool
 	// LogFrames and CheckpointedFrames are SQLite's counts for main after
 	// the checkpoint: frames in the WAL and frames copied to the database.
+	// While readers keep the writer from starting the WAL over, LogFrames
+	// keeps growing across checkpoints.
 	LogFrames, CheckpointedFrames int
+	// AddedFrames is how many frames the WAL gained since the previous
+	// checkpoint (PASSIVE only): what this checkpoint had to copy.
+	AddedFrames int
 	// Groups is the number of writer transactions since the previous
 	// checkpoint started.
 	Groups int
@@ -38,10 +43,14 @@ const (
 // transaction: the connection is query_only and only checkpoints.
 //
 // SQLite's frame count is not visible without checkpointing, so the interval
-// is counted in writer groups and adapts to the WAL size each checkpoint
-// reports: it doubles while a checkpoint finds less than half of
-// AutoCheckpointPages and halves when it finds more. It waits while
-// Urgent or Interactive work is queued, up to twice the interval.
+// is counted in writer groups and adapts to the frames the WAL gained since
+// the previous checkpoint: it doubles while a checkpoint finds less than half
+// of AutoCheckpointPages new frames and halves when it finds more. The WAL's
+// total is no measure: while readers keep the writer from starting the WAL
+// over, it grows across checkpoints that each copy a few frames, and judging
+// by it checkpointed after every group, each with its own syncs, copying a
+// page again for every group that changed it. It waits while Urgent or
+// Interactive work is queued, up to twice the interval.
 type checkpointer struct {
 	s      *Store
 	db     *sql.DB
@@ -101,6 +110,7 @@ func (c *checkpointer) close() {
 func (c *checkpointer) run(ctx context.Context) {
 	defer close(c.done)
 	every := int64(firstCheckpointGroups)
+	previous := 0 // LogFrames after the previous PASSIVE checkpoint
 	for {
 		select {
 		case <-ctx.Done():
@@ -113,34 +123,44 @@ func (c *checkpointer) run(ctx context.Context) {
 			continue
 		}
 		c.groups.Add(-n)
-		stats := c.checkpoint(ctx, "PASSIVE", n)
+		stats := c.checkpoint(ctx, "PASSIVE", n, previous)
 		if stats.Err != nil {
 			if ctx.Err() != nil {
 				return
 			}
 			continue
 		}
+		previous = stats.LogFrames
 		switch {
-		case stats.LogFrames < c.pages/2 && every < maxCheckpointGroups:
+		case stats.AddedFrames < c.pages/2 && every < maxCheckpointGroups:
 			every *= 2
-		case stats.LogFrames > c.pages && every > 1:
+		case stats.AddedFrames > c.pages && every > 1:
 			every /= 2
 		}
 		if !stats.Busy && stats.LogFrames == stats.CheckpointedFrames && c.walOverLimit() && c.s.queueEmpty() {
 			// Every frame is in the database: shrink a WAL file a burst left
 			// larger than the journal size limit while the writer is idle.
-			c.checkpoint(ctx, "TRUNCATE", 0)
+			c.checkpoint(ctx, "TRUNCATE", 0, 0)
+			previous = 0
 		}
 	}
 }
 
-func (c *checkpointer) checkpoint(ctx context.Context, mode string, groups int64) CheckpointStats {
+// checkpoint runs one checkpoint; previous is LogFrames after the previous
+// one. A WAL the writer started over since then holds only new frames.
+func (c *checkpointer) checkpoint(ctx context.Context, mode string, groups int64, previous int) CheckpointStats {
 	stats := CheckpointStats{Mode: mode, Started: time.Now(), Groups: int(groups)}
 	var busy int
 	err := c.db.QueryRowContext(ctx, "PRAGMA main.wal_checkpoint("+mode+")").
 		Scan(&busy, &stats.LogFrames, &stats.CheckpointedFrames)
 	stats.Duration = time.Since(stats.Started)
 	stats.Busy = busy != 0
+	if mode == "PASSIVE" {
+		stats.AddedFrames = stats.LogFrames
+		if stats.LogFrames >= previous {
+			stats.AddedFrames = stats.LogFrames - previous
+		}
+	}
 	if err != nil {
 		stats.Err = fmt.Errorf("checkpoint SQLite WAL (%s): %w", mode, err)
 	}

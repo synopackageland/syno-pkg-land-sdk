@@ -550,6 +550,14 @@ func (s *Store) runExclusive(j *job) (err error) {
 		return err
 	}
 	conn := s.writer
+	if s.opts.writerTempMemory() {
+		// Exclusive work may VACUUM or build an index: its temporary
+		// storage goes to files, not memory.
+		if err := s.fileTempStore(j.ctx, conn); err != nil {
+			s.resetWriter()
+			return err
+		}
+	}
 	defer func() {
 		// Leave the connection as the next group expects it: outside a
 		// transaction (an error here means none was open), with the Store's
@@ -566,6 +574,10 @@ func (s *Store) runExclusive(j *job) (err error) {
 		restoreErr := s.applyWriterPragmas(ctx, conn, nil)
 		if restoreErr == nil {
 			restoreErr = s.configureCheckpoints(ctx, conn)
+		}
+		if restoreErr == nil && s.opts.writerTempMemory() {
+			// applyWriterPragmas switched temporary storage back to memory.
+			restoreErr = s.appConfigureWriter(ctx, conn)
 		}
 		if restoreErr != nil {
 			s.resetWriter()

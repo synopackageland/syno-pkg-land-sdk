@@ -64,6 +64,16 @@ type Options struct {
 	DisableForeignKeys bool // Foreign keys are enabled by default.
 	TempStoreMemory    bool // SQLite temporary storage defaults to FILE.
 	AllowTrustedSchema bool // SQLite trusted_schema defaults to OFF.
+	// WriterTempStoreMemory keeps the writer's temporary storage in memory
+	// during write transactions: statement journals (each callback's
+	// savepoint copies every page it changes into one), TEMP tables and the
+	// writer's sorts. With FILE, a statement journal over 64 KiB spills to a
+	// temporary file that is written, truncated at each savepoint release
+	// and deleted at COMMIT. Readers keep their setting. Exclusive work runs
+	// with FILE (an in-place VACUUM or a migration's sort can be as large as
+	// the database); switching resets the connection's TEMP schema, so the
+	// Store runs ConfigureWriter again after each switch.
+	WriterTempStoreMemory bool
 	// JournalSizeLimit is the WAL size kept after a checkpoint, in bytes.
 	// Zero uses the sqlitefile default of 64 MiB.
 	JournalSizeLimit int64
@@ -301,11 +311,19 @@ func (o Options) fileURI(path, mode string, extra url.Values) string {
 }
 
 func (o Options) pragmas(cacheKiB int) []string {
+	return o.pragmasWith(cacheKiB, o.TempStoreMemory)
+}
+
+// writerTempMemory reports whether the writer's transactions keep temporary
+// storage in memory while Exclusive work uses FILE.
+func (o Options) writerTempMemory() bool { return o.WriterTempStoreMemory && !o.TempStoreMemory }
+
+func (o Options) pragmasWith(cacheKiB int, memoryTemp bool) []string {
 	foreignKeys, tempStore, trustedSchema := "ON", "FILE", "OFF"
 	if o.DisableForeignKeys {
 		foreignKeys = "OFF"
 	}
-	if o.TempStoreMemory {
+	if memoryTemp {
 		tempStore = "MEMORY"
 	}
 	if o.AllowTrustedSchema {
@@ -339,20 +357,38 @@ func (s *Store) ensureWriter(ctx context.Context) error {
 		discard(conn)
 		return err
 	}
-	if s.opts.ConfigureWriter != nil {
-		if err := s.opts.ConfigureWriter(ctx, conn); err != nil {
-			discard(conn)
-			return fmt.Errorf("configure SQLite writer: %w", err)
-		}
+	if err := s.appConfigureWriter(ctx, conn); err != nil {
+		discard(conn)
+		return err
 	}
 	s.writer = conn
 	return nil
 }
 
+func (s *Store) appConfigureWriter(ctx context.Context, conn *sql.Conn) error {
+	if s.opts.ConfigureWriter == nil {
+		return nil
+	}
+	if err := s.opts.ConfigureWriter(ctx, conn); err != nil {
+		return fmt.Errorf("configure SQLite writer: %w", err)
+	}
+	return nil
+}
+
+// fileTempStore gives the writer file temporary storage for Exclusive work.
+// SQLite drops the connection's TEMP schema when the setting changes, so
+// ConfigureWriter runs again.
+func (s *Store) fileTempStore(ctx context.Context, conn *sql.Conn) error {
+	if _, err := conn.ExecContext(ctx, "PRAGMA temp_store=FILE"); err != nil {
+		return fmt.Errorf("configure SQLite writer temporary storage: %w", err)
+	}
+	return s.appConfigureWriter(ctx, conn)
+}
+
 // applyWriterPragmas sets the Store's connection settings. Pass setup only
 // when opening a physical connection, before setting its default sync mode.
 func (s *Store) applyWriterPragmas(ctx context.Context, conn *sql.Conn, setup []string) error {
-	queries := append([]string{"PRAGMA query_only=OFF"}, s.opts.pragmas(s.opts.WriterCacheKiB)...)
+	queries := append([]string{"PRAGMA query_only=OFF"}, s.opts.pragmasWith(s.opts.WriterCacheKiB, s.opts.TempStoreMemory || s.opts.WriterTempStoreMemory)...)
 	queries = append(queries, setup...)
 	for _, query := range append(queries, syncPragma(s.opts.Durability)) {
 		if _, err := conn.ExecContext(ctx, query); err != nil {
