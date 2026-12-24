@@ -796,6 +796,31 @@ every container it replaces; give administrators the recovery above.
 upgrade and repair through its DSM session, without the native helper, and
 recovers an App already in the failed state.
 
+Giving a changed container a new name does not avoid this; both forms were
+tested with Package Center upgrades on the same NAS:
+
+- `container_name: <project>-<service>-<hash of the shipped service>`: Compose
+  still replaces the container by temporary name and rename, now into the new
+  name. The upgrade worker then stops with `project build fail: [1202]
+  container [<new name>]'s profile should exist!` and the package is broken
+  (150), at the first upgrade from a package without the suffix and at every
+  later upgrade that changes a service. A container list then registers the
+  new names and removes the old profiles, and a repair passes, until the next
+  such upgrade.
+- A service key with the hash and the plain name as network alias: Compose
+  creates the new containers without a rename, but leaves the old ones as
+  stopped orphans (the worker does not remove orphans). The worker stops with
+  the same 1202 for the new name. The orphan of a service with `lan_ports`
+  keeps `docker_<old name>.sc`, so registering the new container's same port
+  fails (`Port conflict with existing ports`, 1202 `failed to update profile`)
+  even on repair. Uninstall does not remove the orphans, and a later fresh
+  install of the App fails to start because of them.
+
+A LAN port changed on the NAS (`installsettings.ChangePorts`, applied at the
+next upgrade) changes the container's configuration but not the shipped file,
+so the container keeps its name, is replaced by rename, and loses its profile
+at the next container list in the same way.
+
 ### Administrator reconciliation before replacement
 
 The native helper reads stored profile IDs: a surviving profile can retain
