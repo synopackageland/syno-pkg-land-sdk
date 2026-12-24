@@ -367,16 +367,27 @@ compose:
         rtc_udp: {port: 7882, protocol: udp, reason: "Browsers on the LAN send call audio to LiveKit"}
 ```
 
-Each LAN port is an install port with `conflict: warn` and `container:
-<project>-<service>` in `install/ports.json`: the wizard warns but never
-blocks on a port in use, and preinst checks it with `servicetool --udp|--tcp`.
+Each LAN port is an install port with `container: <project>-<service>` and no
+conflict policy in `install/ports.json` (`LANPortConflictPolicy` 2): preinst
+checks it with `servicetool --udp|--tcp` and refuses a port that another
+service has registered with DSM, with a `PortConflictError` naming that
+service and its title. Container Manager could not publish such a port: it
+registers only the container's other ports, and every later upgrade then
+failed with 1202 (on DSM 7.4 with Synology Meet's 27000–30000 range). A
+package's preupgrade can run `install/control check` (`CheckPorts`) to stop
+the upgrade with that message while the installed version is intact. An
+upgrade keeps the retained port and so stops; a fresh installation over the
+kept data takes the wizard's port instead when the retained one is registered
+by another service, which is how the administrator moves it. The planner also
+accepts `conflict: warn`, which CLIs before policy 2 declare; such a port is
+kept as before.
 Docker publishes it, so Container Manager alone registers it with DSM
 (`<project>-<service>-<n>_<protocol>` in `docker_<project>-<service>-<n>.sc`);
 `materializePorts` leaves ports with a `container` out of the package's `.sc`.
 A second registration of the same port made Container Manager's profile update
 fail on upgrade (error 1202, Package Center 277) on DSM 7.4.1 with Container
 Manager 24.0.2-1706. `CheckPort` does not report the package's own container
-profile as a conflict, so upgrades and `ChangePorts` do not warn about it.
+profile, or one an earlier installation left behind, as a conflict.
 The planner requires the same default, protocol and container in `install_ports`, a key
 that is not a gateway port key, a reason of 1–160 printable characters, bridge
 networking and `egress: internet` (Docker publishes only through a network that

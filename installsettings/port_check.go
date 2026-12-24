@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -86,7 +89,76 @@ func checkPort(ctx context.Context, tool, pkg, key string, p Port, n int) error 
 	if match[1] == "false" || match[4] == portServiceID(pkg, key) || ownContainerProfile(match[4], p) {
 		return nil
 	}
-	return ErrPort
+	return &PortConflictError{Port: n, Protocol: p.Protocol, Key: key, Service: match[4], Title: serviceTitle(serviceDirs, match[4])}
+}
+
+// PortConflictError is a port that another service has registered with DSM.
+// It wraps ErrPort. Service is DSM's service ID, Title its display title when
+// a service definition names one.
+type PortConflictError struct {
+	Port     int
+	Protocol string
+	Key      string
+	Service  string
+	Title    string
+}
+
+func (e *PortConflictError) Error() string {
+	name := strconv.Quote(e.Service)
+	if e.Title != "" && e.Title != e.Service {
+		name = strconv.Quote(e.Title) + " (" + e.Service + ")"
+	}
+	return fmt.Sprintf("INSTALL_PORT_CONFLICT: port %d/%s (%s) is registered by the DSM service %s", e.Port, e.Protocol, e.Key, name)
+}
+
+func (e *PortConflictError) Unwrap() error { return ErrPort }
+
+// serviceDirs hold DSM's service definitions (<name>.sc files with
+// [service-id] sections), as servicetool reads them.
+var serviceDirs = []string{"/usr/local/etc/services.d", "/usr/syno/etc/services.d"}
+
+var serviceTitleLine = regexp.MustCompile(`^title="([^"\x00-\x1f]{1,128})"$`)
+
+// serviceTitle finds the title of a registered service for messages. It reads
+// at most 512 definition files of 64 KiB each; an unknown title is "".
+func serviceTitle(dirs []string, service string) string {
+	section := "[" + service + "]"
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for i, entry := range entries {
+			if i >= 512 || !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".sc") {
+				continue
+			}
+			raw, err := readBounded(filepath.Join(dir, entry.Name()), 64<<10)
+			if err != nil {
+				continue
+			}
+			in := false
+			for _, line := range strings.Split(string(raw), "\n") {
+				line = strings.TrimSpace(line)
+				if strings.HasPrefix(line, "[") {
+					in = line == section
+					continue
+				}
+				if m := serviceTitleLine.FindStringSubmatch(line); in && m != nil {
+					return m[1]
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func readBounded(path string, limit int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, limit))
 }
 
 // ownContainerProfile reports whether a registered service is Container

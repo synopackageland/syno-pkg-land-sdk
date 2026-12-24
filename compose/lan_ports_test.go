@@ -39,7 +39,8 @@ func lanRequest(t *testing.T) Request {
 		InstallPorts: map[string]installsettings.Port{
 			"gateway_http": {Default: 28000, Protocol: "tcp"},
 			"rtc_udp":      {Default: 7882, Protocol: "udp", Conflict: installsettings.ConflictWarn, Container: "voiceprobe-livekit"},
-			"rtc_tcp":      {Default: 7881, Protocol: "tcp", Conflict: installsettings.ConflictWarn, Container: "voiceprobe-livekit"},
+			// Policy 2 (no conflict policy: refuse) and the earlier "warn" both plan.
+			"rtc_tcp": {Default: 7881, Protocol: "tcp", Container: "voiceprobe-livekit"},
 		}}
 }
 
@@ -138,9 +139,6 @@ func TestLANPortsRejectInvalidDeclarations(t *testing.T) {
 		"unregistered":    func(r *Request) { delete(r.InstallPorts, "rtc_udp") },
 		"other default": func(r *Request) {
 			r.InstallPorts["rtc_udp"] = installsettings.Port{Default: 7883, Protocol: "udp", Conflict: "warn", Container: "voiceprobe-livekit"}
-		},
-		"refusing policy": func(r *Request) {
-			r.InstallPorts["rtc_udp"] = installsettings.Port{Default: 7882, Protocol: "udp", Container: "voiceprobe-livekit"}
 		},
 		"registered by port-config": func(r *Request) {
 			r.InstallPorts["rtc_udp"] = installsettings.Port{Default: 7882, Protocol: "udp", Conflict: "warn"}

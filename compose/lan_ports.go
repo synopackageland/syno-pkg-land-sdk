@@ -13,6 +13,12 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
+// LANPortConflictPolicy 2: a LAN port declares no conflict policy, so the
+// installer refuses a port that another service has registered with DSM
+// (Container Manager could not publish it, and the next upgrade would fail
+// with 1202). CLIs that predate it declare "warn", which keeps the port.
+const LANPortConflictPolicy = 2
+
 // MaxLANPorts bounds how many ports one package opens on the LAN.
 const MaxLANPorts = 8
 
@@ -108,7 +114,7 @@ func planLANPorts(r Request, name string, policy ServicePolicy, host bool, egres
 			return nil, bad("%s needs a reason of 1-160 printable characters that says who connects and why", key)
 		}
 		p, ok := r.InstallPorts[key]
-		if !ok || p.Default != l.Port || p.Protocol != l.Protocol || p.Conflict != installsettings.ConflictWarn || p.Container != LANPortContainer(r, name) {
+		if !ok || p.Default != l.Port || p.Protocol != l.Protocol || (p.Conflict != "" && p.Conflict != installsettings.ConflictWarn) || p.Container != LANPortContainer(r, name) {
 			return nil, bad("%s is not registered as an install port with the same default, protocol and container; use the matching CLI and SDK", key)
 		}
 		for other, o := range r.InstallPorts {

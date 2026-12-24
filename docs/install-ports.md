@@ -96,8 +96,13 @@ a missing selected runtime value. A failed conflict check aborts installation
 before those generated files are rewritten.
 
 Checks invoke `/usr/syno/bin/servicetool` directly, including with DSM's restricted
-package-account PATH. A confirmed conflict remains `INSTALL_PORT_INVALID`; the
-exact service ID registered for this package and this port key is allowed.
+package-account PATH. A confirmed conflict is a `PortConflictError`
+(`INSTALL_PORT_CONFLICT`, `errors.Is(err, ErrPort)`) naming the port, key, DSM
+service ID and, from DSM's service definitions, its title, followed by what to
+do; `install/control` also writes it to `SYNOPKG_TEMP_LOGFILE`, which Package
+Center shows. The exact service ID registered for this package and this port
+key is allowed. `install/control check` (`CheckPorts`) runs the same selection
+and checks without writing, for a preupgrade.
 A port declared with `"conflict": "warn"` keeps a confirmed conflict: `PreparePorts`
 writes `INSTALL_PORT_CONFLICT_WARNING` to stderr (DSM's installation log) and
 `ChangePorts` returns it. Format, range, reserved and duplicate values are always
