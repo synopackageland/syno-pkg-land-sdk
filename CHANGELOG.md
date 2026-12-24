@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.53.85 (2026-12-24)
+
+- Add `sqlitestore.Options.WriterTempStoreMemory`: the writer's group transactions keep SQLite's temporary storage (statement journals, TEMP tables, sorts) in memory; readers keep their setting. Each callback runs in its own savepoint, so SQLite copies every page a callback changes into the statement journal; with `temp_store=FILE` a journal over 64 KiB spilled to a temporary file that was written, truncated at each savepoint release and deleted at COMMIT. In one App's 30-NAS fixture that was 41 of 80 MB/min its worker wrote. `Exclusive` work keeps `temp_store=FILE` (an in-place `VACUUM` or a migration's `CREATE INDEX`); SQLite drops the TEMP schema when the setting changes, so the Store runs `ConfigureWriter` again after each switch, which must therefore be repeatable. See [Writer temporary storage](docs/sqlite-store.md#writer-temporary-storage).
+- Fix: the background checkpointer (`BackgroundCheckpoint`) paces itself by the frames the WAL gained since the previous checkpoint (`CheckpointStats.AddedFrames`, new), not by the WAL's total. While readers keep the writer from starting the WAL over, the total grows across checkpoints that each copy a few frames, so the interval fell to one group: a checkpoint with its syncs after every group, copying a page again for every group that changed it.
+- Reuse the existing executor release and digests.
+
 ## 0.53.84 (2026-12-23)
 
 - Fix: a `media` content request no longer writes the grant store. Every `.content` request ran four store transactions (two `restore`s, the grant check and the expiry extension), each writing, fsyncing and renaming `grants.json`; on a busy NAS volume that held each Range request 3.5 to 4.3 s before its first byte. The checks now read the store without writing (it is only ever replaced by an atomic rename), a transaction writes only when the records changed, and a content request slides the grant's expiry only when less than half of the TTL is left. Authentication, binding, generation, authorization, the seal cookie and the re-read after opening (a grant revoked meanwhile is still refused) are unchanged and each reads the current store. Issue, renew, revoke and a due extension still lock, replace atomically and fsync.
