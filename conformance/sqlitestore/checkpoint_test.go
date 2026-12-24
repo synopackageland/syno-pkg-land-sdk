@@ -142,3 +142,61 @@ func TestDefaultStoreCheckpointsOnCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A reader that always holds the newest snapshot keeps the writer from
+// starting the WAL over, so SQLite's frame count grows across checkpoints
+// that each copy only what the last groups added. The interval follows the
+// added frames: it keeps growing instead of falling to one group.
+func TestBackgroundCheckpointIntervalFollowsAddedFrames(t *testing.T) {
+	var seen checkpoints
+	s := openStore(t, sqlitestore.Options{BackgroundCheckpoint: true, AutoCheckpointPages: 64, ObserveCheckpoint: seen.observe})
+	ctx := t.Context()
+	if err := exec(ctx, s, "CREATE TABLE blobs (id INTEGER PRIMARY KEY, body BLOB)"); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := s.Reader.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	pin := func() {
+		_, _ = reader.ExecContext(ctx, "ROLLBACK")
+		var n int
+		if _, err := reader.ExecContext(ctx, "BEGIN"); err != nil {
+			t.Fatal(err)
+		}
+		if err := reader.QueryRowContext(ctx, "SELECT count(*) FROM blobs").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 600 {
+		pin()
+		if err := exec(ctx, s, "INSERT INTO blobs (body) VALUES (zeroblob(100))"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _ = reader.ExecContext(ctx, "ROLLBACK")
+	seen.mu.Lock()
+	defer seen.mu.Unlock()
+	var passive []sqlitestore.CheckpointStats
+	for _, v := range seen.stats {
+		if v.Mode == "PASSIVE" && v.Err == nil {
+			passive = append(passive, v)
+		}
+	}
+	if len(passive) < 3 {
+		t.Fatalf("checkpoints = %+v", passive)
+	}
+	last := passive[len(passive)-1]
+	if last.LogFrames <= 64 {
+		t.Fatalf("the WAL started over (%d frames): the reader did not pin it, the test proves nothing", last.LogFrames)
+	}
+	// About one frame per group: 600 groups take a handful of checkpoints,
+	// the later ones dozens of groups apart.
+	if len(passive) > 20 || last.Groups < 16 {
+		t.Fatalf("%d checkpoints for 600 one-frame groups, the last after %d groups", len(passive), last.Groups)
+	}
+	if last.AddedFrames < 1 || last.AddedFrames > last.LogFrames {
+		t.Fatalf("added frames = %d of %d", last.AddedFrames, last.LogFrames)
+	}
+}

@@ -58,7 +58,7 @@ exclusive maintenance lock.
 | Commit sync | `NORMAL` | `Durability: sqlitestore.Full` for commits that must survive power loss |
 | Busy timeout | 5,000 ms per connection | `BusyTimeoutMS`, or `-1` to disable SQLite lock waiting |
 | Foreign keys | On | `DisableForeignKeys` |
-| Temporary storage | File | `TempStoreMemory` |
+| Temporary storage | File | `TempStoreMemory` for every connection; `WriterTempStoreMemory` for the writer's transactions only (see [Writer temporary storage](#writer-temporary-storage)) |
 | Trusted schema | Off | `AllowTrustedSchema` |
 | Cache per connection | 2,048 KiB writer, 512 KiB interactive, 1,024 KiB background | `WriterCacheKiB`, `ReaderCacheKiB`, `BackgroundCacheKiB` |
 | Read connections | 2 interactive, background pool disabled | `Readers`, `BackgroundReaders` |
@@ -291,6 +291,28 @@ caller's context. Afterwards the Store rolls back any transaction `fn` left
 open and restores its managed pragmas. The connection retains any
 attachments set by `ConnectionInit`.
 
+## Writer temporary storage
+
+Each callback of a group runs in its own savepoint, so SQLite copies every
+existing page a callback changes into the connection's statement journal.
+With `temp_store=FILE`, a statement journal over 64 KiB spills to a
+temporary file: each page is written to it, the file is truncated at every
+savepoint release and deleted at COMMIT. None of that is data, but it is
+written through the page cache, and on a busy disk with little free memory
+much of it reaches the disk. The writer's TEMP tables (for example the
+tables TEMP triggers write into) and its sorts take the same path.
+
+`WriterTempStoreMemory: true` keeps the writer's temporary storage in memory
+during group transactions: at most the pages one callback changes, plus its
+TEMP tables. Readers keep their own setting. `Exclusive` work runs with
+`temp_store=FILE`, because an in-place `VACUUM` builds a copy of the whole
+database and a migration's `CREATE INDEX` sorts a whole table. SQLite drops
+the connection's TEMP schema whenever `temp_store` changes, so the Store runs
+`ConfigureWriter` again after switching to files for an `Exclusive` job and
+again after switching back; `ConfigureWriter` must be safe to repeat
+(`CREATE TEMP ... IF NOT EXISTS`). TEMP objects an `Exclusive` job creates
+itself are gone after it.
+
 `Store.VacuumInto(ctx, destination)` copies a committed snapshot of the
 main database using a dedicated `mode=ro` connection. It uses neither the
 writer queue nor the reader pools. The source connection omits
@@ -331,9 +353,13 @@ store, err := sqlitestore.Open(ctx, path, sqlitestore.Options{
   `synchronous=FULL`, so a checkpoint syncs the WAL before copying it and the
   database before the WAL can be reused.
 - SQLite does not report the WAL size without checkpointing, so the interval
-  is counted in writer groups. It starts at 8 groups and adapts: it doubles
-  while a checkpoint finds less than half of `AutoCheckpointPages` frames and
-  halves when it finds more. A checkpoint waits while Urgent or Interactive
+  is counted in writer groups. It starts at 8 groups and adapts to the frames
+  the WAL gained since the previous checkpoint (`CheckpointStats.AddedFrames`):
+  it doubles while a checkpoint finds less than half of
+  `AutoCheckpointPages` new frames and halves when it finds more. The WAL's
+  total (`LogFrames`) is no measure: while readers keep the writer from
+  starting the WAL over, it grows across checkpoints that each copy only a few
+  frames. A checkpoint waits while Urgent or Interactive
   work is queued, up to twice the interval, so it overlaps request commits
   less.
 - When a PASSIVE checkpoint copied every frame, the WAL file is larger than
