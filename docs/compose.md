@@ -796,6 +796,31 @@ every container it replaces; give administrators the recovery above.
 upgrade and repair through its DSM session, without the native helper, and
 recovers an App already in the failed state.
 
+What an App can do is tell the administrator at the moment it matters.
+`compose/control replaced`, run by the package account in postinst after the
+worker's Up, hashes each service of the shipped `docker-compose.yml` with the
+project `.env` values substituted (images, configuration, the LAN ports chosen
+on the NAS), compares the result with `compose-services.json` in the package's
+var folder and stores the new one. It prints each service present before and
+now whose definition changed, `*` when no earlier record exists (the first
+upgrade from a package built without it), and nothing otherwise. A CLI-built
+postinst then writes a message to `SYNOPKG_TEMP_LOGFILE` on an upgrade.
+Package Center shows that text in a dialog when a Manual Install or an update
+from a package source finishes (observed on DSM 7.4.1), rendered as HTML. It
+is not shown to anyone after an automatic update.
+
+The message asks for exactly what was observed to restore the profile from
+"just upgraded": opening Container Manager > Container lists the containers
+once, which drops the replaced container's profile; closing Container Manager
+and opening Container again lists them a second time, which regenerates it.
+Stop and start then work. Opening it only once leaves the App worse off than
+not opening it at all.
+
+A container list by anyone between the worker's Up and the upgrade's own start
+(another administrator with Container Manager open) makes that start fail
+already; the package is then "failed to start", and the same two visits
+followed by Start in Package Center recover it.
+
 Giving a changed container a new name does not avoid this; both forms were
 tested with Package Center upgrades on the same NAS:
 
