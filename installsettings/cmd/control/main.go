@@ -34,13 +34,20 @@ func main() {
 		switch os.Args[1] {
 		case "prepare":
 			err = installsettings.PreparePorts(*root, *pkg, "")
+		case "check":
+			err = installsettings.CheckPorts(*root, *pkg, "")
 		case "remember":
 			err = installsettings.RememberPorts(*root, *pkg, "")
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
+			// Package Center shows this file to the administrator.
+			appendTempLog(err.Error())
 			os.Exit(1)
 		}
+	}
+	if os.Args[1] == "check" {
+		return
 	}
 	if settingsError != nil && os.Args[1] != "purge" {
 		return
@@ -95,15 +102,21 @@ func folderAction(action, root, pkg, key string) {
 		}
 		json.NewEncoder(os.Stdout).Encode(map[string]any{"error": map[string]string{"code": code, "message": message}})
 	}
+	appendTempLog(message)
+	var selection *sharedfolder.SelectionError
+	if action != "folder-prepare" && (errors.Is(err, sharedfolder.ErrPermissionPending) || errors.As(err, &selection)) {
+		os.Exit(2)
+	}
+	os.Exit(1)
+}
+
+// appendTempLog adds a line to the file Package Center shows when a lifecycle
+// script fails.
+func appendTempLog(message string) {
 	if logfile := os.Getenv("SYNOPKG_TEMP_LOGFILE"); logfile != "" {
 		if f, e := os.OpenFile(logfile, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0600); e == nil {
 			fmt.Fprintln(f, message)
 			f.Close()
 		}
 	}
-	var selection *sharedfolder.SelectionError
-	if action != "folder-prepare" && (errors.Is(err, sharedfolder.ErrPermissionPending) || errors.As(err, &selection)) {
-		os.Exit(2)
-	}
-	os.Exit(1)
 }

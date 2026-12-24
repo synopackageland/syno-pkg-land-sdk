@@ -17,8 +17,10 @@ import (
 type Port struct {
 	Default  int    `json:"default"`
 	Protocol string `json:"protocol"`
-	// Conflict is "" (a confirmed service conflict refuses the port) or
-	// ConflictWarn (it is reported and the port is kept).
+	// Conflict is "" (a port another service has registered is refused with a
+	// PortConflictError naming that service) or ConflictWarn (it is reported
+	// and the port is kept). Compose LAN ports use "" since
+	// compose.LANPortConflictPolicy 2.
 	Conflict string `json:"conflict,omitempty"`
 	// Container names the Compose container ("<project>-<service>") that
 	// Docker publishes this port for. Container Manager registers such a port
@@ -187,13 +189,51 @@ func preparePortsWarn(payload, pkg, pkgvar string, check portCheck, warn func(st
 	if err != nil {
 		return err
 	}
+	keys, values, err := selectPorts(cfg, pkg, pkgvar, check, warn)
+	if err != nil {
+		return err
+	}
+	return materializePorts(root, cfg, pkg, keys, values)
+}
+
+// CheckPorts runs the installer's port selection and checks without writing
+// anything, for a package's preupgrade: a retained port that another service
+// has registered stops the upgrade while the installed version is still intact.
+func CheckPorts(payload, pkg, pkgvar string) error {
+	return checkPorts(payload, pkg, pkgvar, CheckPort)
+}
+
+func checkPorts(payload, pkg, pkgvar string, check portCheck) error {
+	if os.Getuid() == 0 || os.Getuid() != os.Geteuid() {
+		return ErrPort
+	}
+	root, err := openRoot(payload)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	cfg, err := portConfig(root, pkg)
+	if err != nil {
+		return err
+	}
+	_, _, err = selectPorts(cfg, pkg, pkgvar, check, func(string) {})
+	return err
+}
+
+// selectPorts chooses each declared port: a retained selection, else the
+// wizard value (not during an upgrade), else the default; then checks it.
+// On a fresh installation over retained package data, a retained port that
+// another service has since registered gives way to the wizard value, so
+// reinstalling is how an administrator moves it.
+func selectPorts(cfg PortConfig, pkg, pkgvar string, check portCheck, warn func(string)) ([]string, map[string]int, error) {
 	previous, err := portState(pkg, pkgvar)
 	if err != nil && !os.IsNotExist(err) {
-		return err
+		return nil, nil, err
 	}
 	if previous != nil {
 		defer previous.Close()
 	}
+	upgrade := os.Getenv("SYNOPKG_PKG_STATUS") == "UPGRADE"
 	values := map[string]int{}
 	used := map[string]bool{}
 	keys := make([]string, 0, len(cfg.Ports))
@@ -205,40 +245,79 @@ func preparePortsWarn(payload, pkg, pkgvar string, check portCheck, warn func(st
 		p := cfg.Ports[key]
 		// Retained selections, including pending changes, take precedence over
 		// wizard defaults when installing over retained package data.
-		raw := ""
+		raw, retained := "", false
 		if previous != nil {
 			b, e := readPrivate(previous, key+".value")
 			if e != nil && !os.IsNotExist(e) {
-				return e
+				return nil, nil, e
 			}
-			raw = string(b)
+			raw, retained = string(b), len(b) > 0
 		}
-		if raw == "" && os.Getenv("SYNOPKG_PKG_STATUS") != "UPGRADE" {
-			raw = os.Getenv("pkgwizard_port_" + key)
+		wizard := ""
+		if !upgrade {
+			wizard = os.Getenv("pkgwizard_port_" + key)
+		}
+		if raw == "" {
+			raw = wizard
 		}
 		if raw == "" {
 			raw = strconv.Itoa(p.Default)
 		}
 		n, e := portValue(raw)
 		if e != nil {
-			return e
+			return nil, nil, e
+		}
+		result := check(context.Background(), pkg, key, p, n)
+		var conflict *PortConflictError
+		if retained && wizard != "" && wizard != raw && errors.As(result, &conflict) && p.Conflict != ConflictWarn {
+			if n, e = portValue(wizard); e != nil {
+				return nil, nil, e
+			}
+			raw, retained = wizard, false
+			result = check(context.Background(), pkg, key, p, n)
 		}
 		id := p.Protocol + ":" + raw
 		if used[id] {
-			return ErrPort
+			return nil, nil, ErrPort
 		}
 		used[id] = true
-		warning, e := conflictWarning(key, p, n, check(context.Background(), pkg, key, p, n))
+		warning, e := conflictWarning(key, p, n, result)
 		if e != nil {
-			return e
+			return nil, nil, conflictRemedy(e, pkg, key, p, upgrade, retained)
 		}
 		if warning != "" {
 			warn(warning)
 		}
 		values[key] = n
 	}
-	return materializePorts(root, cfg, pkg, keys, values)
+	return keys, values, nil
 }
+
+// conflictRemedy says what to do about a port another service holds.
+func conflictRemedy(err error, pkg, key string, p Port, upgrade, retained bool) error {
+	var conflict *PortConflictError
+	if !errors.As(err, &conflict) {
+		return err
+	}
+	why := ""
+	if p.Container != "" {
+		why = " Container Manager cannot publish a port that another service holds; installing anyway would fail at the next upgrade with error 1202."
+	}
+	how := " Choose another port for " + key + " in the install wizard."
+	if upgrade || retained {
+		how = " This is the port kept from the installed version. To choose another, uninstall " + pkg + " in Package Center and keep its data, then install this version again and choose another port for " + key + " in the install wizard; or free the port in the other service."
+	}
+	return &PortConflictRemedy{Conflict: conflict, Text: conflict.Error() + "." + why + how}
+}
+
+// PortConflictRemedy is a PortConflictError with what the administrator can do.
+type PortConflictRemedy struct {
+	Conflict *PortConflictError
+	Text     string
+}
+
+func (e *PortConflictRemedy) Error() string { return e.Text }
+func (e *PortConflictRemedy) Unwrap() error { return e.Conflict }
 
 // materializePorts renders the generated files, selected values, DSM service
 // definition and environment from the package's own port templates.

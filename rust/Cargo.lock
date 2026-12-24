@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "syno-pkg-land-app"
-version = "0.53.88"
+version = "0.53.89"
 dependencies = [
  "libc",
  "serde",
