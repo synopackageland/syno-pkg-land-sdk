@@ -714,10 +714,13 @@ acquisition failed before the SDK start hook ran. The matching worker log said
 reported `failed to read profile`. Package Center's startup-worker error and a
 Control API wrapper alone do not distinguish this from other worker failures.
 
-Container Manager can remove a project's private profile files during a normal
-STOP and recreate them in its START worker. SDK preflight therefore must not
-require those profiles to exist, wait for them or classify their absence after
-STOP as corruption. Preflight retains Container Manager availability, share
+The cause of that chain is described in "Profiles of containers replaced
+during an upgrade" below: the profile was missing before the stop, not removed
+by it. On DSM 7.4.1 with Container Manager 24.0.2-1706 a normal STOP and START
+rewrote each profile file in place and never removed one (about twenty cycles,
+file names and times watched). SDK preflight still must not require those
+profiles to exist, wait for them or classify their absence as corruption: it
+runs as the package account before the worker and cannot repair them. Preflight retains Container Manager availability, share
 authorization and package-owned runtime-setting checks, then lets DSM acquire its
 startup resources. INSTALL and UPGRADE keep their existing worker sequence.
 
@@ -731,14 +734,99 @@ readiness remain active; a genuine worker acquisition failure still comes from
 DSM with its own result. No SDK preflight can repair or guarantee DSM's private
 registration state.
 
+### Profiles of containers replaced during an upgrade
+
+Observed on DSM 7.4.1-90080 Update 2 with Container Manager 24.0.2-1706
+(2026-12-25), with a three-service package (one service from `image_archive`,
+one with `lan_ports`), watching only profile file names and times, Docker's
+events and Container Manager's logs:
+
+1. During an upgrade DSM releases docker-project with a STOP (Docker `kill`,
+   `stop`, `die`; no container is removed), then acquires it with Compose up.
+   For each service whose image or configuration changed, Compose
+   [recreates the container](https://github.com/docker/compose/blob/v2.20.3/pkg/compose/convergence.go#L429-L472):
+   `create <old id>_<project>-<service>-1`, `destroy` of the old container,
+   `rename` to `<project>-<service>-1`. Unchanged services keep their
+   containers.
+2. The upgrade, the following stops and starts succeed; the profile file of
+   the replaced container stays present and is rewritten at each of them.
+3. The first `SYNO.Docker.Container list` afterwards (opening Container
+   Manager > Container is enough) logs `container.cpp:620 Remove dummy
+   container profile <project>-<service>-1` for exactly each replaced
+   container, deletes its profile and leaves that container out of its reply.
+   Profiles of containers that were not replaced are kept. Inferred, not read:
+   the kept profile still names the destroyed container.
+4. The next package stop fails in the worker with `project stop fail:
+   container [<project>-<service>-1]'s profile should exist!`; DSM reports the
+   stop as done but the containers keep running. The next start runs the
+   containers, then fails the same way and rolls back; the package is
+   `start_failed` (272) with its containers running.
+5. A later `SYNO.Docker.Container list` logs `container.cpp:545 success regen
+   profile for container [...]`, for running and for stopped containers, and
+   lists the container again. Stop and start work from then on, and the next
+   list removes nothing.
+
+This was reproduced on every one of three upgrades that replaced a container.
+Five consecutive upgrades without a container list in between show nothing,
+which is why earlier upgrade tests passed. Container Manager on the
+originally reported NAS (DSM 7.3.2, 24.0.2-1606) showed the same symptoms;
+its logs were not compared.
+
+Recovery from step 4, touching no file and no other project: refresh
+Container Manager > Container until each container of the App is listed again
+(its profile file is back), then start the App in Package Center. A start,
+stop, start, stop and a further upgrade passed afterwards; App data and a
+named volume were kept.
+
+Prevention: when the App's stopped containers are removed with their
+profiles (`SYNO.Docker.Container delete`, `force=false`,
+`preserve_profile=false`) before the upgrade, the worker creates every
+container (`create`, no `rename`); a container list afterwards removes
+nothing, and stop and start keep working. Volumes, bind data, networks, images
+and the project registration stay.
+
+An App cannot do this itself. Its hooks run as the package account without
+Docker or DSM administrator access, DSM runs no package step between the old
+version's release and the worker's Compose run, and the docker-project
+resource has no option that removes the containers on upgrade
+(`force_recreate: true` would replace every container by rename on every
+upgrade). An upgrade in Package Center alone therefore keeps this exposure for
+every container it replaces; give administrators the recovery above.
+`synopkgland install` (CLI) removes the stopped containers before every
+upgrade and repair through its DSM session, without the native helper, and
+recovers an App already in the failed state.
+
+Giving a changed container a new name does not avoid this; both forms were
+tested with Package Center upgrades on the same NAS:
+
+- `container_name: <project>-<service>-<hash of the shipped service>`: Compose
+  still replaces the container by temporary name and rename, now into the new
+  name. The upgrade worker then stops with `project build fail: [1202]
+  container [<new name>]'s profile should exist!` and the package is broken
+  (150), at the first upgrade from a package without the suffix and at every
+  later upgrade that changes a service. A container list then registers the
+  new names and removes the old profiles, and a repair passes, until the next
+  such upgrade.
+- A service key with the hash and the plain name as network alias: Compose
+  creates the new containers without a rename, but leaves the old ones as
+  stopped orphans (the worker does not remove orphans). The worker stops with
+  the same 1202 for the new name. The orphan of a service with `lan_ports`
+  keeps `docker_<old name>.sc`, so registering the new container's same port
+  fails (`Port conflict with existing ports`, 1202 `failed to update profile`)
+  even on repair. Uninstall does not remove the orphans, and a later fresh
+  install of the App fails to start because of them.
+
+A LAN port changed on the NAS (`installsettings.ChangePorts`, applied at the
+next upgrade) changes the container's configuration but not the shipped file,
+so the container keeps its name, is replaced by rename, and loses its profile
+at the next container list in the same way.
+
 ### Administrator reconciliation before replacement
 
-[Compose recreates an existing service](https://github.com/docker/compose/blob/v2.20.3/pkg/compose/convergence.go#L429-L472) by creating a temporary container,
-removing the old container and renaming the replacement. CM's profile keys use
-names, and its event watcher can race with replacement-profile registration.
-A surviving profile can also retain the old Docker ID: presence alone does not
-establish readiness. The failure can include `profile should exist`/1202 or a
-stale ID/1301; Package Center's 272 wrapper alone is not sufficient evidence.
+The native helper reads stored profile IDs: a surviving profile can retain
+the old Docker ID, so presence alone does not establish readiness. The
+failure can include `profile should exist`/1202 or a stale ID/1301; Package
+Center's 272 wrapper alone is not sufficient evidence.
 
 The SDK exports `ReconcileWorkerContainers` for an **administrator's CLI
 adapter**, under its package lifecycle lock. It is not invoked by an App hook.
@@ -777,8 +865,8 @@ also removed an owned orphan profile after its container was gone. Such cleanup
 needs retained, verified ownership inventory; a name or prefix alone is not
 authority. The SDK refuses to guess ownership of historical orphan profiles.
 
-**CLI integration remains required:** wire the administrator adapter before
-upgrade/uninstall and into evidence-based worker-error repair. Keep package
+The CLI's DSM-session path (above) needs neither this adapter nor root; the
+adapter remains for profile-ID checks and uninstall cleanup. Keep package
 scripts nonroot and preflight free of profile waits; a generated root hook
 would not be a safe substitute. Already-built SPKs and Package Center-only
 upgrades do not gain prevention from an SDK library update alone.
