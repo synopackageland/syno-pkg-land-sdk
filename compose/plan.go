@@ -112,6 +112,8 @@ type ServicePolicy struct {
 	// Tmpfs opts targets into a bounded memory tmpfs; others are refused.
 	Tmpfs   []TmpfsMount `json:"tmpfs,omitempty"`
 	Console *Console     `json:"console,omitempty"`
+	// LANPorts publishes a few declared ports on the NAS's LAN addresses.
+	LANPorts map[string]LANPort `json:"lan_ports,omitempty"`
 }
 type Input struct {
 	Path    string `json:"path"`
@@ -144,6 +146,7 @@ type Inventory struct {
 	Mounts         []types.ServiceVolumeConfig `json:"mounts"`
 	Console        *Console                    `json:"console,omitempty"`
 	Sudo           *Sudo                       `json:"sudo,omitempty"`
+	LANPorts       []LANPortInventory          `json:"lan_ports,omitempty"`
 }
 type AppDataVolume struct {
 	Key  string `json:"key"`
@@ -175,6 +178,8 @@ type Plan struct {
 	Services      []Inventory           `json:"services"`
 	Blockers      []string              `json:"acceptance_blockers"`
 	MountsBlocked bool                  `json:"mounts_blocked"`
+	// Notices name upstream keys the shipped document replaces; not locked.
+	Notices []Notice `json:"notices,omitempty"`
 }
 
 var packageName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{1,63}$`)
@@ -390,6 +395,8 @@ func Build(ctx context.Context, r Request) (*Plan, error) {
 	}
 	p.Ingress = directIngress
 	used := map[string]bool{}
+	lanKeys := map[string]bool{}
+	lanPorts := map[string][]LANPortInventory{}
 	for _, name := range project.ServiceNames() {
 		s := project.Services[name]
 		policy := r.Services[name]
@@ -407,6 +414,7 @@ func Build(ctx context.Context, r Request) (*Plan, error) {
 		if egress != "isolated" && egress != "internet" {
 			return nil, problem("COMPOSE_EGRESS_ALLOWLIST_UNSUPPORTED", "service %s must use isolated or internet", name)
 		}
+		upstream := s
 		s.Profiles = nil
 		s.ContainerName = ""
 		s.Ports = nil
@@ -500,6 +508,14 @@ func Build(ctx context.Context, r Request) (*Plan, error) {
 			s.CapAdd = policy.RunAs.Capabilities
 			setEnv(&s, runtimeOwnerEnv, "${SYNOPKGLAND_UID}")
 		}
+		lan, err := planLANPorts(r, name, policy, s.NetworkMode == "host", egress, lanKeys)
+		if err != nil {
+			return nil, err
+		}
+		if len(lan) > 0 {
+			lanPorts[name] = lan
+		}
+		p.Notices = append(p.Notices, droppedKeyNotices(r, upstream, lan, rootContainer, egress == "isolated")...)
 		for i, v := range s.Volumes {
 			id := name + ":" + v.Target
 			if d, ok := mappings[id]; ok {
@@ -655,7 +671,7 @@ func Build(ctx context.Context, r Request) (*Plan, error) {
 		if rootContainer {
 			reason = policy.RunAs.Reason
 		}
-		p.Services = append(p.Services, Inventory{StorageInit: storageInit, Scratch: policy.Scratch, Tmpfs: tmpfs, SDKManaged: managedIngress, Ports: s.Ports, CapDrop: s.CapDrop, CapAdd: s.CapAdd, RootReason: reason, HostElevation: false, Retention: "retain", Service: name, User: s.User, ContainerRoot: rootContainer, HostUIDMapping: "unknown", Egress: egress, Console: console, Sudo: sudo, Network: func() string {
+		p.Services = append(p.Services, Inventory{StorageInit: storageInit, Scratch: policy.Scratch, Tmpfs: tmpfs, SDKManaged: managedIngress, Ports: s.Ports, CapDrop: s.CapDrop, CapAdd: s.CapAdd, RootReason: reason, HostElevation: false, Retention: "retain", Service: name, User: s.User, ContainerRoot: rootContainer, HostUIDMapping: "unknown", Egress: egress, Console: console, Sudo: sudo, LANPorts: lan, Network: func() string {
 			if s.NetworkMode == "host" {
 				return "host"
 			}
@@ -697,6 +713,10 @@ func Build(ctx context.Context, r Request) (*Plan, error) {
 		return nil, err
 	}
 	raw, err = workerYAML(raw)
+	if err != nil {
+		return nil, err
+	}
+	raw, err = addLANPorts(raw, lanPorts)
 	if err != nil {
 		return nil, err
 	}
