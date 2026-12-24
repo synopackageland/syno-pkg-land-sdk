@@ -384,6 +384,11 @@ reverse proxy and sign-in; the service authenticates its own clients. See
 `docs/compose-lan-ports.md` in the CLI package for the wizard, upgrades and the
 App's way to configure its advertised address.
 
+Publishing brings back Container Manager's own `docker_<container>.sc`
+profiles for these ports, with the upgrade error 1202 and uninstall residue
+described in [Official port-profile cleanup boundary](#official-port-profile-cleanup-boundary).
+LAN ports have no NAS acceptance yet.
+
 `Plan.Notices` (not locked) names upstream keys the shipped document does not
 carry as written: `COMPOSE_PORTS_UNDECLARED` for `ports:` entries that neither
 the Web ingress port nor a LAN port covers, and `COMPOSE_KEY_REPLACED` for
