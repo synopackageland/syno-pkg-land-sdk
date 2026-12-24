@@ -40,7 +40,9 @@ func pragma(t *testing.T, ctx context.Context, q sqlitestore.Tx, name string) in
 	return v
 }
 
-func TestPerWriteDurabilityNeverSharesATransaction(t *testing.T) {
+// Writes of both durabilities that wait together share one commit at the
+// stronger one: no write commits weaker than it asked.
+func TestMixedDurabilitiesShareAFullCommit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var mu sync.Mutex
 		var stats []sqlitestore.WriteStats
@@ -57,8 +59,8 @@ func TestPerWriteDurabilityNeverSharesATransaction(t *testing.T) {
 			go func() {
 				results <- s.WriteWith(ctx, sqlitestore.WriteOptions{Durability: durability},
 					func(ctx context.Context, tx sqlitestore.Tx) error {
-						if got := pragma(t, ctx, tx, "synchronous"); got != int(durability)+1 {
-							return fmt.Errorf("durability %d commits with synchronous=%d", durability, got)
+						if got := pragma(t, ctx, tx, "synchronous"); got != int(sqlitestore.Full)+1 {
+							return fmt.Errorf("durability %d commits with synchronous=%d, want FULL", durability, got)
 						}
 						_, err := tx.ExecContext(ctx, "INSERT INTO records VALUES (?)", i)
 						return err
@@ -77,15 +79,17 @@ func TestPerWriteDurabilityNeverSharesATransaction(t *testing.T) {
 		}
 		count(t, s.Reader, 6)
 		mu.Lock()
-		groups := map[sqlitestore.Durability]int{}
-		for _, v := range stats[1:] {
-			groups[v.Durability] = max(groups[v.Durability], v.GroupSize)
+		shared := 0
+		for _, v := range stats {
+			if v.GroupSize == 6 {
+				shared++
+			}
 		}
 		mu.Unlock()
-		if groups[sqlitestore.Normal] != 3 || groups[sqlitestore.Full] != 3 {
-			t.Fatalf("groups by durability = %v, want three of each", groups)
+		if shared != 6 {
+			t.Fatalf("%d writes in a group of six, want all six in one commit", shared)
 		}
-		// The Store default applies again after a stronger write.
+		// The Store default applies again after a stronger group.
 		if err := s.Write(ctx, func(ctx context.Context, tx sqlitestore.Tx) error {
 			if got := pragma(t, ctx, tx, "synchronous"); got != 1 {
 				return fmt.Errorf("default write runs with synchronous=%d", got)
@@ -93,6 +97,108 @@ func TestPerWriteDurabilityNeverSharesATransaction(t *testing.T) {
 			return nil
 		}); err != nil {
 			t.Fatal(err)
+		}
+	})
+}
+
+// Urgent and Interactive writes that queue while a commit runs share the
+// next commit, whatever priority it was dispatched for; Background writes
+// join only a group dispatched for Background.
+func TestWaitingRequestsShareTheNextCommit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		groups := map[sqlitestore.Priority][]int{}
+		s := openStore(t, sqlitestore.Options{Observe: func(v sqlitestore.WriteStats) {
+			mu.Lock()
+			groups[v.Priority] = append(groups[v.Priority], v.GroupSize)
+			mu.Unlock()
+		}})
+		ctx := t.Context()
+		release, first := hold(t, s)
+		mu.Lock()
+		clear(groups) // the Store's own setup
+		mu.Unlock()
+		var order []sqlitestore.Priority
+		results := make(chan error, 7)
+		submit := func(p sqlitestore.Priority, d sqlitestore.Durability) {
+			go func() {
+				results <- s.WriteWith(ctx, sqlitestore.WriteOptions{Priority: p, Durability: d},
+					func(context.Context, sqlitestore.Tx) error {
+						mu.Lock()
+						order = append(order, p)
+						mu.Unlock()
+						return nil
+					})
+			}()
+			synctest.Wait()
+		}
+		for range 3 {
+			submit(sqlitestore.Background, sqlitestore.Normal)
+		}
+		submit(sqlitestore.Urgent, sqlitestore.Normal)
+		for range 3 {
+			submit(sqlitestore.Interactive, sqlitestore.Full)
+		}
+		release()
+		if err := <-first; err != nil {
+			t.Fatal(err)
+		}
+		for range 7 {
+			if err := <-results; err != nil {
+				t.Fatal(err)
+			}
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		// The Urgent group took the three Interactive writes; the Background
+		// writes committed after it, in a group of their own.
+		want := []sqlitestore.Priority{sqlitestore.Urgent, sqlitestore.Interactive, sqlitestore.Interactive, sqlitestore.Interactive,
+			sqlitestore.Background, sqlitestore.Background, sqlitestore.Background}
+		slices.Sort(groups[sqlitestore.Interactive]) // the held write's group of one first
+		if !slices.Equal(order, want) || !slices.Equal(groups[sqlitestore.Urgent], []int{4}) ||
+			!slices.Equal(groups[sqlitestore.Interactive], []int{1, 4, 4, 4}) || !slices.Equal(groups[sqlitestore.Background], []int{3, 3, 3}) {
+			t.Fatalf("order %v, group sizes %v; want one group of Urgent and Interactive, then Background", order, groups)
+		}
+	})
+}
+
+// A Background group takes the requests that wait with it.
+func TestBackgroundGroupTakesWaitingRequests(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		var sizes []int
+		s := openStore(t, sqlitestore.Options{Observe: func(v sqlitestore.WriteStats) {
+			mu.Lock()
+			sizes = append(sizes, v.GroupSize)
+			mu.Unlock()
+		}})
+		ctx := t.Context()
+		// The held write is Interactive, so Background runs next.
+		release, first := hold(t, s)
+		mu.Lock()
+		sizes = nil // the Store's own setup
+		mu.Unlock()
+		results := make(chan error, 2)
+		for _, p := range []sqlitestore.Priority{sqlitestore.Background, sqlitestore.Interactive} {
+			go func() {
+				results <- s.WriteWith(ctx, sqlitestore.WriteOptions{Priority: p}, func(context.Context, sqlitestore.Tx) error { return nil })
+			}()
+			synctest.Wait()
+		}
+		release()
+		if err := <-first; err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := <-results; err != nil {
+				t.Fatal(err)
+			}
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		slices.Sort(sizes) // the held write's group of one first
+		if !slices.Equal(sizes, []int{1, 2, 2}) {
+			t.Fatalf("group sizes %v, want the Background write and the request in one group", sizes)
 		}
 	})
 }

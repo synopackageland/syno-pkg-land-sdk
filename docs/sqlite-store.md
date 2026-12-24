@@ -87,7 +87,17 @@ An idle writer starts without waiting on a clock. When it wakes, it first
 yields so callers already on their way can queue, and keeps yielding while
 they arrive, so a burst of simultaneous writes usually shares one commit. A
 lone caller costs one yield. A caller the Go scheduler has not run yet joins
-the next transaction. `WriteWeighted` uses an App-supplied byte
+the next transaction.
+
+A group takes, within its limits and in queue order, the work of the
+priority it was dispatched for, then the waiting Urgent and Interactive
+work: a write that queued while a commit ran shares the next commit instead
+of waiting for one of its own. Background work joins only a group
+dispatched for Background, so a request never waits for daemon work it did
+not queue behind. Writes of different durability share a group, which
+commits at the strongest of them: a `Normal` write loses nothing by a sync,
+and a `Full` write would otherwise sync in a commit of its own.
+`WriteWeighted` uses an App-supplied byte
 estimate. An oversized callback runs alone, so split large imports into
 bounded pieces. `Write` declares no byte cost.
 
@@ -161,7 +171,7 @@ err := store.WriteWith(ctx, sqlitestore.WriteOptions{
 | `Priority: Interactive` (default) | Work a caller waits for |
 | `Priority: Urgent` | Normally runs first at the next transaction boundary. Keep it for small writes that keep the App alive, such as a lease renewal |
 | `Priority: Background` | Bulk and periodic work. While Interactive and Background work both wait, the writer alternates between them when Urgent and aged work are absent |
-| `Durability` | The commit uses the stronger of this and the Store's `Durability`. A transaction never mixes durabilities; the writer switches `synchronous` between transactions on its one connection |
+| `Durability` | The commit uses the stronger of this and the Store's `Durability`. A group commits at the strongest durability of its writes; the writer switches `synchronous` between transactions on its one connection |
 | `Bytes` | The estimated cost, as in `WriteWeighted` |
 | `Work` | A nonnegative declared count for `MaxBatchWork` |
 | `Interruptible` | The write runs in its own transaction and its SQL follows the caller's context, so cancellation interrupts a running statement. It rolls back only this write |
