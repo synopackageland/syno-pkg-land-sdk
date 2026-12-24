@@ -367,10 +367,17 @@ compose:
         rtc_udp: {port: 7882, protocol: udp, reason: "Browsers on the LAN send call audio to LiveKit"}
 ```
 
-Each LAN port is an install port with `conflict: warn`: the CLI registers it in
-`install/ports.json` and `install/<package>.sc`, the wizard warns but never
+Each LAN port is an install port with `conflict: warn` and `container:
+<project>-<service>` in `install/ports.json`: the wizard warns but never
 blocks on a port in use, and preinst checks it with `servicetool --udp|--tcp`.
-The planner requires the same default and protocol in `install_ports`, a key
+Docker publishes it, so Container Manager alone registers it with DSM
+(`<project>-<service>-<n>_<protocol>` in `docker_<project>-<service>-<n>.sc`);
+`materializePorts` leaves ports with a `container` out of the package's `.sc`.
+A second registration of the same port made Container Manager's profile update
+fail on upgrade (error 1202, Package Center 277) on DSM 7.4.1 with Container
+Manager 24.0.2-1706. `CheckPort` does not report the package's own container
+profile as a conflict, so upgrades and `ChangePorts` do not warn about it.
+The planner requires the same default, protocol and container in `install_ports`, a key
 that is not a gateway port key, a reason of 1–160 printable characters, bridge
 networking and `egress: internet` (Docker publishes only through a network that
 is not `internal`). It replaces the service's upstream `ports:` with
@@ -384,10 +391,8 @@ reverse proxy and sign-in; the service authenticates its own clients. See
 `docs/compose-lan-ports.md` in the CLI package for the wizard, upgrades and the
 App's way to configure its advertised address.
 
-Publishing brings back Container Manager's own `docker_<container>.sc`
-profiles for these ports, with the upgrade error 1202 and uninstall residue
-described in [Official port-profile cleanup boundary](#official-port-profile-cleanup-boundary).
-LAN ports have no NAS acceptance yet.
+Docker on DSM rewrites the client address: the container sees LAN clients as
+the bridge gateway, so a service cannot filter or rate-limit by client address.
 
 `Plan.Notices` (not locked) names upstream keys the shipped document does not
 carry as written: `COMPOSE_PORTS_UNDECLARED` for `ports:` entries that neither

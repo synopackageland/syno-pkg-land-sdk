@@ -20,6 +20,12 @@ type Port struct {
 	// Conflict is "" (a confirmed service conflict refuses the port) or
 	// ConflictWarn (it is reported and the port is kept).
 	Conflict string `json:"conflict,omitempty"`
+	// Container names the Compose container ("<project>-<service>") that
+	// Docker publishes this port for. Container Manager registers such a port
+	// itself in docker_<container>-<n>.sc; the package's .sc leaves it out, because
+	// a second registration of the same port makes Container Manager's profile
+	// update fail (error 1202) on upgrade. Its own profile is not a conflict.
+	Container string `json:"container,omitempty"`
 }
 
 // ConflictWarn keeps a port that DSM's service registry reports in use and
@@ -33,6 +39,9 @@ type PortConfig struct {
 	Ports   map[string]Port   `json:"ports"`
 	Files   map[string]string `json:"files"`
 }
+
+// containerPattern is a Compose container name prefix: "<project>-<service>".
+var containerPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,127}$`)
 
 var ErrPort = errors.New("INSTALL_PORT_INVALID: choose an available non-reserved port between 1024 and 65535")
 
@@ -78,7 +87,7 @@ func portConfig(root *os.Root, pkg string) (PortConfig, error) {
 		return cfg, ErrPort
 	}
 	for key, p := range cfg.Ports {
-		if !keyPattern.MatchString(key) || !ValidPort(p.Default) || (p.Protocol != "tcp" && p.Protocol != "udp") || (p.Conflict != "" && p.Conflict != ConflictWarn) {
+		if !keyPattern.MatchString(key) || !ValidPort(p.Default) || (p.Protocol != "tcp" && p.Protocol != "udp") || (p.Conflict != "" && p.Conflict != ConflictWarn) || (p.Container != "" && !containerPattern.MatchString(p.Container)) {
 			return cfg, ErrPort
 		}
 	}
@@ -257,7 +266,9 @@ func materializePorts(root *os.Root, cfg PortConfig, pkg string, keys []string, 
 	for _, key := range keys {
 		n := values[key]
 		p := cfg.Ports[key]
-		fmt.Fprintf(&service, "[%s]\ntitle=\"%s\"\ndesc=\"%s\"\nport_forward=\"no\"\ndst.ports=\"%d/%s\"\n\n", portServiceID(pkg, key), pkg, pkg, n, p.Protocol)
+		if p.Container == "" {
+			fmt.Fprintf(&service, "[%s]\ntitle=\"%s\"\ndesc=\"%s\"\nport_forward=\"no\"\ndst.ports=\"%d/%s\"\n\n", portServiceID(pkg, key), pkg, pkg, n, p.Protocol)
+		}
 		fmt.Fprintf(&environment, "SYNOPKGLAND_PORT_%s=%d\n", strings.ToUpper(key), n)
 		if err = writePrivate(root, "install/port-values/"+key+".value", []byte(strconv.Itoa(n))); err != nil {
 			return err

@@ -52,6 +52,12 @@ var lanPortKey = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 // Gateway port keys belong to the identity gateway's own install ports.
 var gatewayPortKeys = []string{"gateway_http", "gateway_https", "gateway_origin", "oidc_issuer"}
 
+// LANPortContainer is the Compose container name prefix Container Manager
+// registers a service's published ports under (docker_<prefix>-<n>.sc).
+func LANPortContainer(r Request, service string) string {
+	return r.ResourcePrefix + strings.ToLower(r.Package) + "-" + service
+}
+
 // LANPortEnv is the variable that carries a LAN port's chosen value.
 func LANPortEnv(key string) string { return "SYNOPKGLAND_PORT_" + strings.ToUpper(key) }
 
@@ -102,8 +108,8 @@ func planLANPorts(r Request, name string, policy ServicePolicy, host bool, egres
 			return nil, bad("%s needs a reason of 1-160 printable characters that says who connects and why", key)
 		}
 		p, ok := r.InstallPorts[key]
-		if !ok || p.Default != l.Port || p.Protocol != l.Protocol || p.Conflict != installsettings.ConflictWarn {
-			return nil, bad("%s is not registered as an install port with the same default and protocol; use the matching CLI and SDK", key)
+		if !ok || p.Default != l.Port || p.Protocol != l.Protocol || p.Conflict != installsettings.ConflictWarn || p.Container != LANPortContainer(r, name) {
+			return nil, bad("%s is not registered as an install port with the same default, protocol and container; use the matching CLI and SDK", key)
 		}
 		for other, o := range r.InstallPorts {
 			if other != key && o.Protocol == l.Protocol && o.Default == l.Port {
