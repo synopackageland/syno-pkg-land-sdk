@@ -55,6 +55,29 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "replaced" {
+		// postinst: name the services whose container this worker Up replaced.
+		// One name per line; "*" when no earlier record exists.
+		fs := flag.NewFlagSet("replaced", flag.ExitOnError)
+		pkgvar := fs.String("pkgvar", os.Getenv("SYNOPKG_PKGVAR"), "DSM-owned package var")
+		fs.Parse(os.Args[2:])
+		executable, err := os.Executable()
+		if err == nil {
+			var names []string
+			var known bool
+			if names, known, err = compose.ReplacedServices(filepath.Dir(executable), *pkgvar); err == nil {
+				if !known {
+					names = []string{"*"}
+				}
+				for _, name := range names {
+					fmt.Println(name)
+				}
+				return
+			}
+		}
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "sources" {
 		fs := flag.NewFlagSet("sources", flag.ExitOnError)
 		root := fs.String("root", "", "source directory")

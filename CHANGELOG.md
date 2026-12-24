@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.53.90 (2026-12-25)
+
+- `compose`: `compose/control replaced` names the services whose container an upgrade's worker replaced. It compares each shipped service with the project `.env` values substituted against a record in the package's var folder (`compose-services.json`). A CLI-built package uses it to tell the administrator, after a Package Center upgrade, how to keep Container Manager's profiles.
+- Docs: why an upgrade that replaces a container can lose its Container Manager profile, how to recover, and what prevents it.
+- Reuse the existing executor release and digests.
+
 ## 0.53.89 (2026-12-25)
 
 - `installsettings`: a port that another service has registered with DSM is refused with a `PortConflictError` (`INSTALL_PORT_CONFLICT`, still `errors.Is(err, ErrPort)`) that names the port, the key, DSM's service ID and its title from DSM's service definitions, and says what to do. `install/control` writes port errors to `SYNOPKG_TEMP_LOGFILE` too, so Package Center shows them instead of a bare failure. New `CheckPorts` (`install/control check`) runs the installer's selection and checks without writing anything, for a preupgrade.
