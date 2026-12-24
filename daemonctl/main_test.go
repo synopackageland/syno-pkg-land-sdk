@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"syscall"
@@ -88,14 +89,19 @@ func runControl(control, action, dest, data string) (int, string) {
 	cmd.Env = append(os.Environ(), "UNLISTED_SECRET=must-not-leak", "LD_PRELOAD=must-not-leak")
 	dropFixtureUser(cmd)
 	raw, err := cmd.CombinedOutput()
+	out := loaderNotice.ReplaceAllString(string(raw), "")
 	if err == nil {
-		return 0, string(raw)
+		return 0, out
 	}
 	if e, ok := err.(*exec.ExitError); ok {
-		return e.ExitCode(), string(raw)
+		return e.ExitCode(), out
 	}
 	return -1, err.Error()
 }
+
+// glibc's loader reports the bad LD_PRELOAD of runControl itself on stderr when
+// the control binary is dynamically linked; that is not the control's output.
+var loaderNotice = regexp.MustCompile(`(?m)^ERROR: ld\.so: object 'must-not-leak' from LD_PRELOAD .*\n`)
 
 // Readiness only proves the child stayed alive for a second, not that it reached
 // main: on a loaded host a stop can kill it before it writes its line. Spawn
