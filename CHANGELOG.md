@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.53.86 (2026-12-24)
 
 - `sqlitestore`: a write that queues while a commit runs shares the next commit. A group took only the work of the one priority it was dispatched for and of one durability, so on a disk where a sync takes half a second a request waited for the commit in progress, then for an Urgent group of one (a lease renewal) and for each Background group in front of it, each with its own sync; one App logged groups of one with 31 writes waiting. A group now takes, within its item, byte and work limits and in each queue's order, the work of its own priority, then the waiting Urgent and Interactive work. Background work still joins only a group dispatched for Background, so a request never waits for a daemon callback it did not queue behind. Writes of different durability share a group, which commits at the strongest of them (`synchronous=FULL` when any write asked for `Full`): a `Normal` write loses nothing by a sync, and a `Full` one would sync in a commit of its own. `WriteStats.Durability` stays the write's own. See [Write safely](docs/sqlite-store.md#write-safely).
+- Reuse the existing executor release and digests.
 
 ## 0.53.85 (2026-12-24)
 
