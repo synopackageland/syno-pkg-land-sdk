@@ -112,6 +112,8 @@ type ServicePolicy struct {
 	// Tmpfs opts targets into a bounded memory tmpfs; others are refused.
 	Tmpfs   []TmpfsMount `json:"tmpfs,omitempty"`
 	Console *Console     `json:"console,omitempty"`
+	// ImageArchive replaces the service's image with one the package ships.
+	ImageArchive *ImageArchive `json:"image_archive,omitempty"`
 	// LANPorts publishes a few declared ports on the NAS's LAN addresses.
 	LANPorts map[string]LANPort `json:"lan_ports,omitempty"`
 }
@@ -125,6 +127,11 @@ type Image struct {
 	Source    string `json:"source"`
 	Reference string `json:"reference"`
 	Pinned    bool   `json:"pinned"`
+	// Archive marks an image the package ships (image_archive): Reference is
+	// its package-unique tag and ConfigDigest its image ID; no registry has it.
+	Archive       bool   `json:"archive,omitempty"`
+	ConfigDigest  string `json:"config_digest,omitempty"`
+	UnpackedBytes int64  `json:"unpacked_bytes,omitempty"`
 }
 type Inventory struct {
 	StorageInit    *StorageInitialization      `json:"storage_init,omitempty"`
@@ -577,25 +584,41 @@ func Build(ctx context.Context, r Request) (*Plan, error) {
 			return nil, err
 		}
 		original := s.Image
-		proof, hasProof := r.ImageProofs[original]
-		if r.ResolveImages && !hasProof {
-			var e error
-			proof, e = (RegistryResolver{Mirrors: r.RegistryMirrors}).Resolve(ctx, original, r.Architecture)
+		archived := policy.ImageArchive != nil
+		var meta ImageMetadata
+		hasMeta := false
+		if archived {
+			// The package ships this image; no registry is contacted for it.
+			tag, m, e := planImageArchive(r, p.ProjectName, name, policy.ImageArchive)
 			if e != nil {
 				return nil, e
 			}
-			hasProof = true
+			s.Image, s.PullPolicy = tag, types.PullPolicyNever
+			meta, hasMeta = m, len(policy.ImageArchive.Config) > 0
+		} else {
+			proof, hasProof := r.ImageProofs[original]
+			if r.ResolveImages && !hasProof {
+				var e error
+				proof, e = (RegistryResolver{Mirrors: r.RegistryMirrors}).Resolve(ctx, original, r.Architecture)
+				if e != nil {
+					return nil, e
+				}
+				hasProof = true
+			}
+			if hasProof {
+				m, e := proof.Verify(original, r.Architecture)
+				if e != nil {
+					return nil, e
+				}
+				if p.ImageProofs == nil {
+					p.ImageProofs = map[string]ImageProof{}
+				}
+				p.ImageProofs[original] = proof
+				s.Image = proof.Reference
+				meta, hasMeta = m, true
+			}
 		}
-		if hasProof {
-			meta, e := proof.Verify(original, r.Architecture)
-			if e != nil {
-				return nil, e
-			}
-			if p.ImageProofs == nil {
-				p.ImageProofs = map[string]ImageProof{}
-			}
-			p.ImageProofs[original] = proof
-			s.Image = proof.Reference
+		if hasMeta {
 			if len(meta.Volumes) > 256 {
 				return nil, problem("COMPOSE_IMAGE_LOCK_INVALID", "image declares too many VOLUME targets")
 			}
@@ -625,8 +648,8 @@ func Build(ctx context.Context, r Request) (*Plan, error) {
 				}
 			}
 		}
-		if pinned, ok := r.ImageDigests[original]; ok {
-			if hasProof && pinned != proof.Reference {
+		if pinned, ok := r.ImageDigests[original]; ok && !archived {
+			if proof, hasProof := p.ImageProofs[original]; hasProof && pinned != proof.Reference {
 				return nil, problem("COMPOSE_IMAGE_LOCK_INVALID", "pin differs from verified metadata for %s", name)
 			}
 			originalName, originalErr := reference.ParseNormalizedNamed(original)
@@ -665,7 +688,11 @@ func Build(ctx context.Context, r Request) (*Plan, error) {
 		if err := applyStorageInit(r.Package, &s, storageInit, rootContainer); err != nil {
 			return nil, err
 		}
-		p.Images = append(p.Images, Image{Service: name, Source: original, Reference: s.Image, Pinned: digestImage.MatchString(s.Image)})
+		img := Image{Service: name, Source: original, Reference: s.Image, Pinned: digestImage.MatchString(s.Image)}
+		if archived {
+			img.Pinned, img.Archive, img.ConfigDigest, img.UnpackedBytes = policy.ImageArchive.ConfigDigest != "", true, policy.ImageArchive.ConfigDigest, policy.ImageArchive.UnpackedBytes
+		}
+		p.Images = append(p.Images, img)
 		project.Services[name] = s
 		reason := ""
 		if rootContainer {

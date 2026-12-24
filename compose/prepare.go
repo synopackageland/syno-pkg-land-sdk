@@ -258,3 +258,7 @@ func prepareScratch(project string, scratch []string) error {
 	}
 	return nil
 }
+
+// PackageStateDirectory is the physical pkgvar of pkg, also while DSM has
+// removed /var/packages/<pkg> during an upgrade.
+func PackageStateDirectory(pkg, explicit string) string { return packageStateDirectory(pkg, explicit) }

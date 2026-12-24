@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.53.88 (2026-12-25)
+
+- `compose`: a service can run an image the package ships (`ServicePolicy.ImageArchive`, `image_archive` in the request: the image's config and digest, which the CLI reads from a `docker save` archive). The planner tags it `synopkgland.local/<project>/<service>:<config digest>`, sets `pull_policy: never`, creates no registry proof and treats the config's `VOLUME`s as for registry images; the lock marks it `archive` with its digest and unpacked size. Registry diagnosis and the image record skip shipped images. `compose/control preflight` at preinst stops with `COMPOSE_IMAGE_SPACE` when the volume of Container Manager's image store lacks about twice the unpacked shipped images, and at an upgrade logs `COMPOSE_IMAGE_SUPERSEDED` with the tag of each previous shipped image Container Manager keeps. DSM's docker-project worker loads the archive (`preload-image`). See [Shipped images](docs/compose.md#shipped-images).
+- Reuse the existing executor release and digests.
+
 ## 0.53.87 (2026-12-25)
 
 - `compose`: a bridge service may publish up to 8 declared LAN ports, TCP or UDP (`ServicePolicy.LANPorts`, `lan_ports` in the request). Each must match an install port of the same default and protocol with `conflict: warn` and `container: <project>-<service>`, so the wizard and preinst's `servicetool` check cover it, and the service needs `egress: internet`. Container Manager alone registers a published port with DSM: `installsettings` leaves ports with a `container` out of the package's `.sc` (a second registration made Container Manager's profile update fail with 1202, Package Center 277, on the first upgrade on DSM 7.4.1 / Container Manager 24.0.2-1706), and `CheckPort` does not report the package's own container profile (`<container>-<n>_<protocol>`) as a conflict. The shipped document publishes `${SYNOPKGLAND_PORT_<KEY>}` on the same container port (or a fixed `target`) and sets `SYNOPKGLAND_PORT_<KEY>` in the service's environment; `Prepare` already writes the selected values into the project `.env`. The lock records them under each service's `lan_ports`. See [LAN ports](docs/compose.md#lan-ports).

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -52,5 +53,24 @@ func TestRememberedIgnoresForeignOrMissingRecords(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, FileName), []byte(`{"schema":1,"package":"Fixture","images":["example/app`+digest+`"]}`), 0644)
 	if len(Remembered(dir, "Fixture")) != 0 {
 		t.Fatal("non-private record trusted")
+	}
+}
+
+func TestRememberSkipsShippedImages(t *testing.T) {
+	raw, _ := json.Marshal(map[string]any{"schema": 1, "package": "Fixture", "images": []map[string]any{
+		{"service": "app", "reference": "synopkgland.local/fixture/app:" + strings.Repeat("a", 64), "pinned": true, "archive": true, "unpacked_bytes": 5},
+		{"service": "db", "reference": "example/db" + digest, "pinned": true},
+	}})
+	path := filepath.Join(t.TempDir(), "compose.lock.json")
+	os.WriteFile(path, raw, 0600)
+	dir := t.TempDir()
+	if err := Remember(path, dir, "Fixture"); err != nil {
+		t.Fatal(err)
+	}
+	if got := Remembered(dir, "Fixture"); !got["example/db"+digest] || len(got) != 1 {
+		t.Fatalf("remembered: %v", got)
+	}
+	if shipped := ShippedImages(dir, "Fixture"); len(shipped) != 1 || shipped[0].Service != "app" || shipped[0].UnpackedBytes != 5 {
+		t.Fatalf("shipped: %+v", shipped)
 	}
 }

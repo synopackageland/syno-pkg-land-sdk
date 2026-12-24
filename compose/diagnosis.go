@@ -318,6 +318,10 @@ func lockedRegistryHosts(project string) ([]lockedHost, error) {
 	hosts := map[string]bool{}
 	ran := composeimages.Remembered(filepath.Join(packageStateDirectory(lock.Package, ""), "daemon"), lock.Package)
 	for _, image := range lock.Images {
+		if image.Archive {
+			// The package ships this image; no registry serves it.
+			continue
+		}
 		named, err := reference.ParseNormalizedNamed(image.Reference)
 		if err != nil || !image.Pinned {
 			return nil, errors.New("unlocked image")

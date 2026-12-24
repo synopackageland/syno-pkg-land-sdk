@@ -399,6 +399,21 @@ carry as written: `COMPOSE_PORTS_UNDECLARED` for `ports:` entries that neither
 the Web ingress port nor a LAN port covers, and `COMPOSE_KEY_REPLACED` for
 `container_name`, `user` and an isolated service's `dns`.
 
+## Shipped images
+
+A service may run an image the package ships instead of one from a registry
+(`image_archive`). The CLI reads the `docker save` archive, passes the image's
+config and digest to the planner and writes one archive into the payload, which
+DSM's docker-project worker loads (`preload-image`) at install, upgrade and
+repair. The planner runs the service from
+`synopkgland.local/<project>/<service>:<config digest>` with
+`pull_policy: never` and marks the image `archive` in the lock; registry
+diagnosis skips it. Preinst stops with `COMPOSE_IMAGE_SPACE` when Container
+Manager's image volume lacks about twice the unpacked images, and an upgrade
+logs `COMPOSE_IMAGE_SUPERSEDED` naming each previous image Container Manager
+keeps; the package never removes images. See `docs/compose-image-archive.md`
+in the CLI package.
+
 ## Device acceptance remains required
 
 A Linux gate is not DSM proof. Confirm final SPK digest and DSM/Container Manager
