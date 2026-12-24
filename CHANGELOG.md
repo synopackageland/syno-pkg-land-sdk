@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.53.89 (2026-12-25)
 
 - `installsettings`: a port that another service has registered with DSM is refused with a `PortConflictError` (`INSTALL_PORT_CONFLICT`, still `errors.Is(err, ErrPort)`) that names the port, the key, DSM's service ID and its title from DSM's service definitions, and says what to do. `install/control` writes port errors to `SYNOPKG_TEMP_LOGFILE` too, so Package Center shows them instead of a bare failure. New `CheckPorts` (`install/control check`) runs the installer's selection and checks without writing anything, for a preupgrade.
 - `compose`: LAN ports may declare no conflict policy (`LANPortConflictPolicy` 2), so a LAN port another service has registered is refused at install. Before, it only warned; Container Manager then registered only the container's other ports, and every later upgrade failed with 1202 (seen on DSM 7.4 with Synology Meet's 27000–30000 range). The planner still accepts `conflict: warn` from earlier CLIs, which keeps the port as before. The package's own container profile, also one an earlier installation left, is still not a conflict.
 - `installsettings`: on a fresh installation over kept package data, a retained port that another service has since registered gives way to the wizard's value, so uninstalling with the data kept and installing again moves it. An upgrade keeps the retained port and stops with the conflict.
+- Reuse the existing executor release and digests.
 
 ## 0.53.88 (2026-12-25)
 
