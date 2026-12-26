@@ -9,6 +9,7 @@ import {createApp,defineComponent,h,nextTick,ref,vShow,withDirectives,type Compo
 import {AppActionBar,SectionTabs,SettingsPage} from '@synopackageland/ui'
 import AppShell from './AppShell.vue'
 import type {AppShellPageEntry} from './app-pages'
+import {watchContent} from './slot-content'
 
 // jsdom has neither; SectionTabs measures its indicator with them.
 globalThis.CSS??={escape:(value:string)=>value} as never
@@ -109,27 +110,30 @@ test('the end space follows the bar as it comes and goes',async()=>{
 })
 
 // jsdom has no layout: read what AppShell's scoped style assigns to the App's
-// wrappers on a fill page (as app-page-fill.test.ts does).
-test("the App's wrappers pass the height to the SettingsPage without CSS of their own",async()=>{
+// wrappers on a fill page, on content that watchContent marks as AppShell runs
+// it (here as with a UI kit that marks nothing itself), and with the marks a UI
+// kit from 0.25.30 writes (data-ui-holds-fill on each ancestor of a shown fill).
+test.each([['the shell marks the wrappers',false],['the UI kit marks the wrappers',true]])("the App's wrappers pass the height to the SettingsPage without CSS of their own: %s",async(_,uiMarks)=>{
  const id='data-v-auto'
  const source=readFileSync('src/shell/AppShell.vue','utf8')
  const compiled=parse(source).descriptor.styles.filter(style=>style.scoped).map(style=>compileStyle({source:style.content,filename:'AppShell.vue',id,scoped:true}).code).join('\n')
- // jsdom's cascade gets `:nth-child(… of S)` wrong (it drops the grow of the
- // child after the first one that draws), so that rule is checked here by its
- // text and by test/browser/shell-fill-rules.mjs in Chromium.
- const later=`.app-page-fill .app-page-content[${id}] > :not(:empty, [hidden]):where(:nth-child(n + 2 of :not(:empty, [hidden]))) { flex: none;`
- expect(compiled.replace(/>\s+/g,'> ')).toContain(later)
- const css=compiled.split('\n').filter(line=>!line.includes(':nth-child(n + 2 of ')).join('\n')
- expect(css).not.toBe(compiled)
- // No later-sibling rule without a narrowed subject, and no `.app-page-content:has(...)`.
+ // No rule that looks at siblings or positions among any elements, and no
+ // :has() but one that names classes (a tab panel holding a SettingsPage):
+ // Chrome's cost for those grows with every row of a long list
+ // (test/browser/shell-fill-cost.mjs).
  const rules=compiled.replace(/\/\*[\s\S]*?\*\//g,'')
- expect(rules).not.toMatch(/:not\(:empty, \[hidden\]\) ~ \*/)
- expect(rules).not.toMatch(/\.app-page-content(\[[^\]]+\])?:has\(/)
- const sheet=document.createElement('style');sheet.textContent=css;document.head.append(sheet)
+ expect(rules).not.toMatch(/ ~ |:nth-(last-)?child\([^)]* of /)
+ expect(rules.match(/:has\([^)]*\)/g)).toEqual([':has(> .ui-settings-page)'])
+ const sheet=document.createElement('style');sheet.textContent=compiled;document.head.append(sheet)
  const page=document.createElement('div');page.className='app-page app-page-fill';page.setAttribute(id,'')
- page.innerHTML=`<div class="app-page-content" ${id}><p class="note">Note</p><div class="app"><div class="callout">Error</div><div data-page="settings"><div class="ui-section-tabs-fill" data-ui-section-tabs-fill><nav></nav><div class="ui-tab-panel"><div data-ui-settings-page></div></div></div></div><div data-page="other" hidden><div data-ui-settings-page></div></div></div><div class="ui-section-tabs-fill" data-ui-section-tabs-fill><nav></nav><div class="ui-tab-panel about"><p>About</p></div></div></div>`
+ page.innerHTML=`<div class="app-page-content" ${id}><p class="note">Note</p><div class="app"><div class="callout">Error</div><div data-page="settings"><div class="ui-section-tabs-fill" data-ui-section-tabs-fill><nav></nav><div class="ui-tab-panel"><div class="ui-settings-page" data-ui-settings-page></div></div></div></div><div data-page="other" hidden><div class="ui-settings-page" data-ui-settings-page></div></div></div><div class="ui-section-tabs-fill" data-ui-section-tabs-fill><nav></nav><div class="ui-tab-panel about"><p>About</p></div></div></div>`
  document.body.append(page)
+ if(uiMarks) for(const fill of Array.from(page.querySelectorAll('[data-ui-section-tabs-fill]:not([hidden] *), [data-ui-settings-page]:not([hidden] *)'))) for(let at=fill.parentElement;at;at=at.parentElement) at.setAttribute('data-ui-holds-fill','')
+ const stop=watchContent(page.firstElementChild!,state=>page.classList.toggle('app-page-holds-fill',state.fill))
+ await Promise.resolve()
  try{
+  expect(page.classList.contains('app-page-holds-fill')).toBe(true)
+  expect(page.querySelectorAll('[data-app-holds-fill]').length).toBe(uiMarks?0:4)
   const style=(selector:string)=>getComputedStyle(page.querySelector(selector)!)
   for(const selector of ['.app','[data-page=settings]']){
    expect(style(selector).display).toBe('flex')
@@ -143,5 +147,6 @@ test("the App's wrappers pass the height to the SettingsPage without CSS of thei
   // A tab that is not a SettingsPage scrolls under its strip; a SettingsPage scrolls its own body.
   expect(style('.ui-tab-panel.about').overflowY).toBe('auto')
   expect(style('[data-page=settings] .ui-tab-panel').overflowY).not.toBe('auto')
- }finally{page.remove()}
+ }finally{stop();page.remove()}
+ expect(page.querySelectorAll('[data-app-holds-fill], [data-app-page-lead]').length).toBe(0)
 })
