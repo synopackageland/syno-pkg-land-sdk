@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.53.91 (2026-12-26)
+
+- Fix: a fill page (one that shows a `SettingsPage`, `SectionTabs fill`, or sets `fill`) was slow with a long list. AppShell's rules asked with `:has()`, sibling and `:nth-child(of)` selectors, which Chrome tested on every element of the page: with 2000 rows, adding, removing or changing one row cost about 4 seconds of style recalculation. The rules now read marks on the elements (the UI kit's `data-ui-holds-fill`, or the shell's own where an older UI kit writes none), and a change costs under a millisecond or two however long the list is. The layout is the same; an App that split its lists or wrote CSS around this can keep or drop that. One difference: when a page sets `fill` and its only `SettingsPage` or `SectionTabs fill` is hidden, the first shown child now takes the height.
+- Reuse the existing executor release and digests.
+
 ## 0.53.90 (2026-12-25)
 
 - `compose`: `compose/control replaced` names the services whose container an upgrade's worker replaced. It compares each shipped service with the project `.env` values substituted against a record in the package's var folder (`compose-services.json`). A CLI-built package uses it to tell the administrator, after a Package Center upgrade, how to keep Container Manager's profiles.

@@ -15,7 +15,7 @@ import {appRefusal} from '../authorization/refusal'
 import {shellCopy} from './i18n'
 import {collapsePortalHeader, fitPortalHeader, readPortalChrome, watchPortalName, type PortalChrome} from './portal-chrome'
 import {uiLocale} from '../i18n'
-import {fillState, hasContent, rendersContent, rendersOwnContent} from './slot-content'
+import {hasContent, rendersContent, rendersOwnContent, watchContent} from './slot-content'
 import type {ShellPage} from './pages'
 import {phoneTabItems, resolvePages, sidebarGroups, type AppShellDenied, type AppShellPageEntry, type AppShellPageSurface} from './app-pages'
 import ExecutorNotice from '../delegate/ExecutorNotice.vue'
@@ -112,14 +112,9 @@ const detected = ref({fill: false, footer: false, bar: false})
 watchEffect(onCleanup => {
   const element = content.value
   if(!element) return
-  const read = () => {
-    const next = fillState(element)
+  onCleanup(watchContent(element, next => {
     if(next.fill !== detected.value.fill || next.footer !== detected.value.footer || next.bar !== detected.value.bar) detected.value = next
-  }
-  read()
-  const observer = new MutationObserver(read)
-  observer.observe(element, {childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'hidden', 'class']})
-  onCleanup(() => observer.disconnect())
+  }))
 }, {flush: 'post'})
 const fill = computed(() => !!props.loading || page.value?.fill === true || (page.value?.fill !== false && detected.value.fill))
 // No end space under a settings footer, nor under a fill page's own docked bar
@@ -404,7 +399,7 @@ watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
         </AppToolbar>
       </div>
     </template>
-    <PageContent ref="scroller" :class="['app-page', {'app-page-fill': fill, 'app-page-untitled': headerMode === 'hidden', 'app-page-flush': flush}]" :width="pageWidth" :surface="pageSurface" :hide-on-scroll="page?.hideOnScroll">
+    <PageContent ref="scroller" :class="['app-page', {'app-page-fill': fill, 'app-page-holds-fill': detected.fill, 'app-page-untitled': headerMode === 'hidden', 'app-page-flush': flush}]" :width="pageWidth" :surface="pageSurface" :hide-on-scroll="page?.hideOnScroll">
       <PageHeader v-if="headerMode === 'shown'" :title="title">
         <template #meta><span ref="page-meta" class="app-page-lead" /><span ref="page-info" class="app-page-info" /><slot name="meta" :page="modelValue" :phone="phone" /></template>
         <template #actions><div ref="page-actions" class="app-page-actions" /><slot v-if="!loading" name="actions" :page="modelValue" :phone="phone" /></template>
@@ -464,14 +459,15 @@ watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
 .app-page-fill .app-notices { flex: 0 0 auto; }
 .app-page-fill .app-page-content { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; }
 /* The first child that draws something takes the height; other nodes in the
-   slot (an empty or hidden anchor, a toast host) keep their own size. The
-   third rule picks each child after the first one that draws something; an
-   empty or hidden one already has flex: none from the first rule. Not
-   `:not(:empty, [hidden]) ~ *`: a sibling rule with nothing to narrow its
-   subject makes Chrome restyle every later child's subtree on any insert. */
+   slot (an empty or hidden anchor, a toast host) keep their own size. That
+   child is the first one, or, after an empty or hidden node, the one
+   watchContent marks data-app-page-lead. No sibling or :nth-child(of)
+   selector: Chrome tests a rule whose subject is any element on every
+   element of the page, and such a test makes an insert at the top of any
+   list restyle the whole list. */
 .app-page-fill .app-page-content > :deep(*) { flex: none; min-width: 0; }
-.app-page-fill .app-page-content > :deep(:not(:empty, [hidden])) { flex: 1 1 0%; min-height: 0; }
-.app-page-fill .app-page-content > :deep(:not(:empty, [hidden]):where(:nth-child(n + 2 of :not(:empty, [hidden])))) { flex: none; }
+.app-page-fill .app-page-content > :deep(:not(:empty, [hidden])) { flex: none; min-height: 0; }
+.app-page-fill .app-page-content > :deep(:not(:empty, [hidden]):where(:first-child, [data-app-page-lead])) { flex: 1 1 0%; }
 /* Notices share the header's padding and scroll with the page; PageContent
    spaces them from the header and the content. */
 .app-notices { display: flex; flex-direction: column; gap: var(--ui-space-2, 8px); }
@@ -501,16 +497,19 @@ watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
 /* A fill page gives its height to a SettingsPage or a SectionTabs fill through
    the App's own wrappers: each element between the page and that component is
    a flex column taking the room its siblings leave, so the App needs no CSS to
-   pass the height down. A hidden wrapper (v-show, hidden) stays hidden. */
-.app-page-fill .app-page-content :deep(:not([hidden], [data-ui-section-tabs-fill], [data-ui-settings-page]):has([data-ui-section-tabs-fill], [data-ui-settings-page])) { display: flex; flex: 1 1 0%; flex-direction: column; min-width: 0; min-height: 0; }
-/* Its other top-level nodes keep their own size instead of sharing the height:
-   a child before or after the one that is or holds the component. Asked of the
-   child, not as `.app-page-content:has(...) > ...`, which restyles the whole
-   page whenever anything under it is inserted. Same elements, same
-   specificity. */
-.app-page-fill .app-page-content > :deep(:not([data-ui-section-tabs-fill], [data-ui-settings-page]):not(:has([data-ui-section-tabs-fill], [data-ui-settings-page])):is(:has(~ :is([data-ui-section-tabs-fill], [data-ui-settings-page]), ~ * :is([data-ui-section-tabs-fill], [data-ui-settings-page])), :is([data-ui-section-tabs-fill], [data-ui-settings-page], :has([data-ui-section-tabs-fill], [data-ui-settings-page])) ~ *)) { flex: none; }
-/* A tab that is not a SettingsPage scrolls under the strip. */
-.app-page-fill .app-page-content :deep(.ui-section-tabs-fill > .ui-tab-panel:not(:has(> [data-ui-settings-page]))) { overflow-y: auto; overscroll-behavior: contain; }
+   pass the height down. A hidden wrapper (v-show, hidden) stays hidden. The
+   wrappers are the ones the component marks data-ui-holds-fill (UI 0.25.30
+   and later) or, where it does not, watchContent marks data-app-holds-fill;
+   the page has app-page-holds-fill while it shows one. The other top-level
+   nodes keep their own size instead of sharing the height. No :has(): with
+   the subject any element, Chrome tests it on every element of the page and
+   walks the rows after each one, so a long list costs seconds a change. */
+.app-page-fill .app-page-content :deep([data-ui-holds-fill]:not([hidden], [data-ui-section-tabs-fill], [data-ui-settings-page])), .app-page-fill .app-page-content :deep([data-app-holds-fill]:not([hidden], [data-ui-section-tabs-fill], [data-ui-settings-page])) { display: flex; flex: 1 1 0%; flex-direction: column; min-width: 0; min-height: 0; }
+.app-page-fill.app-page-holds-fill .app-page-content > :deep(:not([data-ui-section-tabs-fill], [data-ui-settings-page]):not([data-ui-holds-fill], [data-app-holds-fill])) { flex: none; }
+/* A tab that is not a SettingsPage scrolls under the strip. The :has() names
+   SettingsPage's class: an attribute there makes Chrome restyle the panel on
+   every row added anywhere under it, at a cost that grows with the rows. */
+.app-page-fill .app-page-content :deep(.ui-section-tabs-fill > .ui-tab-panel:not(:has(> .ui-settings-page))) { overflow-y: auto; overscroll-behavior: contain; }
 </style>
 
 <style>
