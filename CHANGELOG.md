@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.53.94 (2026-12-28)
+
+- An idle App no longer wakes the NAS several times a second. Each wake-up could read program pages back from disk on a NAS with little memory.
+  - The root executor waits for a change of its lifecycle mailbox (inotify) instead of reading it every 500 ms; on a small NAS its reads went from 1498 to 26 a minute. Stop, start and purge are acted on as fast as before.
+  - The compose supervisor probes a healthy App about every 5 s instead of every second. From the first failed probe it is back to every second. An App that ends is still noticed at once; one that hangs is reported within 5.5 s plus the probe budget (was 1 s).
+  - The background runner and the delegate worker wait for a change of the spool, the next schedule, or 30 s. A new job starts at once. `Store.TickDue` and `Store.NewWake` serve a worker with a loop of its own.
+  - Where a directory cannot be watched, each of them polls every 500 ms as before.
+- Ship executor 0.53.8. Rebuild Apps to get it. An App whose policy is unchanged keeps its approval: the installed executor takes the new one over under the approved policy.
+
 ## 0.53.93 (2026-12-28)
 
 - Fix: on a first install, an administrator could not approve a package in the first five minutes after it started. The window said the App was starting and showed the password field for a moment every few seconds, losing what was typed. Now a package that was never approved asks for approval at once: the client answers `EXECUTOR_UNAVAILABLE` without the start grace when root's state and socket directories for the package are both absent. On a NAS where another package is approved already, the package account cannot read that; the administrator's window still asks at once from DSM's own task list, and other users may see "starting" for up to five minutes.
