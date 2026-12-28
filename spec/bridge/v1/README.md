@@ -169,8 +169,10 @@ app → runtime   {"t":"result","id":"1","ok":true,"data":…}
   which `AuthorizationGate` words as such.
 - `errors.json` also carries the text of the executor
   client's `APP_STOPPED` and `APP_STARTING` (kind `service`, retryable): the
-  `root.*` services answer them for a stopped package, and in the 10 seconds
-  after a start once the executor still does not listen.
+  `root.*` services answer them for a stopped package, and within the start
+  grace (5 minutes, `../../protocol/v1`) after a start once the executor
+  still does not listen; a package that was never approved gets no grace and
+  answers `EXECUTOR_UNAVAILABLE` at once.
 
 ## Services
 
@@ -251,8 +253,9 @@ administrator approves the executor.
   `status` result (`../../protocol/v1`), with `executor_digest` and
   `policy_digest`, unchanged. While the executor does not listen, the
   lifecycle mailbox decides: a stopped package refuses with `APP_STOPPED`, and
-  one whose start was requested less than 10 seconds ago with `APP_STARTING`
-  (as the `root.*` services do); otherwise (its pins await
+  one whose start was requested within the start grace (5 minutes) with
+  `APP_STARTING` (as the `root.*` services do), unless it was never approved
+  (`../../protocol/v1`); otherwise (it was never approved, its pins await
   approval, or a start found no executor) it answers
   `{"ready": false, "state": "paused", "reason": "executor_not_listening",
   "next"}`, `next` saying which the mailbox shows. Any other refusal arrives

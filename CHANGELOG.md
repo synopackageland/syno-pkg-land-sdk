@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.53.93 (2026-12-28)
+
+- Fix: on a first install, an administrator could not approve a package in the first five minutes after it started. The window said the App was starting and showed the password field for a moment every few seconds, losing what was typed. Now a package that was never approved asks for approval at once: the client answers `EXECUTOR_UNAVAILABLE` without the start grace when root's state and socket directories for the package are both absent. On a NAS where another package is approved already, the package account cannot read that; the administrator's window still asks at once from DSM's own task list, and other users may see "starting" for up to five minutes.
+- Fix: an approval form that is open stays in the page, with what was typed, whatever a background status read answers (ExecutorApproval, ExecutorSettings, ExecutorNotice, BackgroundSaveSettings). It closes when the approval is there, or after a submit or a cancel.
+- Fix: an approval made before the file scope could be read ended ready with a wrong "Approval could not be completed".
+- A package that is approved is not asked again by this release. The specs name the start grace as it is: five minutes.
+- Reuse the existing executor release and digests.
+
 ## 0.53.92 (2026-12-28)
 
 - Fix: in a Vue development build, `AppShell` printed `[Vue warn] Set operation on key "value" failed: target is readonly.` on every patch. Its template ref keys had the names of the variables that hold them, so the built template wrote to a read-only ref. Production builds were not affected, and nothing changes in behaviour. `@synopackageland/ui` 0.25.72 has the same fix.

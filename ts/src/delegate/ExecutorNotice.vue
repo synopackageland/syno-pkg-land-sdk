@@ -17,6 +17,7 @@ import type {CapabilityState,CapabilityStatus} from './executor-setup'
 import {ExecutorSetupKey,confirmFailure,lifecycleStatus} from './use-executor-setup'
 import {appLifecycle,lifecycleCopy,lifecycleRetryDelay,type AppLifecycle} from './lifecycle'
 import {delegateCopy} from './copy'
+import {useHeldForm} from './use-held-form'
 // purpose is the App's own sentence for what it needs system privileges for.
 const props=defineProps<{locale?:string;purpose?:string;ctx:Partial<Pick<Context,'executor'|'user'|'call'|'reopen'|'webApi'>>}>()
 const copy=computed(()=>delegateCopy(props.locale))
@@ -25,6 +26,10 @@ if(setup)provide(ExecutorSetupKey,setup)
 const state=ref<CapabilityState|'checking'|'unknown'>('checking'),lifecycle=ref<AppLifecycle>(),open=ref(false)
 const admin=computed(()=>props.ctx.user?.isAdmin===true)
 const shown=computed(()=>!lifecycle.value&&(state.value==='needs-admin-approval'||state.value==='blocked'))
+// The open approval dialog stays mounted, with what was typed, through a later
+// check that says starting, stopped or unreadable; it closes when the
+// executor reads ready or the administrator closes it.
+const {form:dialog}=useHeldForm<'dialog'>(()=>admin.value&&open.value&&shown.value?'dialog':undefined,()=>state.value==='ready'||!open.value)
 // ExecutorSettings reads the delegate's file scope through call.
 const settingsCtx=computed<Pick<Context,'call'|'webApi'>|undefined>(()=>setup?.call?{webApi:props.ctx.webApi,call:(method,params)=>setup.call!(method,params)}:props.ctx.call?props.ctx as Pick<Context,'call'|'webApi'>:undefined)
 let disposed=false,stopReopen:(()=>void)|undefined,retry:ReturnType<typeof setTimeout>|undefined,attempt=0
@@ -55,14 +60,12 @@ onBeforeUnmount(()=>{disposed=true;clearTimeout(retry);stopReopen?.()})
 </script>
 
 <template>
-  <div v-if="lifecycle" class="executor-notice">
-    <Callout tone="info" role="status">{{ lifecycleCopy(lifecycle,locale) }}</Callout>
-  </div>
-  <div v-else-if="shown" class="executor-notice">
-    <Callout tone="warning">
+  <div v-if="lifecycle||shown||dialog" class="executor-notice">
+    <Callout v-if="lifecycle" tone="info" role="status">{{ lifecycleCopy(lifecycle,locale) }}</Callout>
+    <Callout v-else-if="shown" tone="warning">
       <span class="executor-notice-body">{{ admin?copy.noticeAdmin:copy.noticeUser }}<Button v-if="admin" variant="secondary" size="sm" @click="open=true">{{ copy.noticeApprove }}</Button></span>
     </Callout>
-    <Dialog v-if="admin" :open="open&&shown" :title="copy.setupTitle" @update:open="value=>open=value">
+    <Dialog v-if="admin&&(shown||dialog)" :open="open&&(shown||!!dialog)" :title="copy.setupTitle" @update:open="value=>open=value">
       <ExecutorSettings :admin="true" :locale="locale" :ctx="settingsCtx" :purpose="purpose" title="" @confirmed="check" />
     </Dialog>
   </div>

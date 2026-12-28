@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed} from 'vue'
+import {computed,watch} from 'vue'
 import {Badge,Button,Callout,Form,FormItem,Input,PathDisplay,Select,SettingsRow,SettingsSection} from '@synopackageland/ui'
 import type {Context} from '../context'
 import type {CapabilityStatus} from './executor-setup'
@@ -7,6 +7,7 @@ import {useScopeApproval} from './use-scope-approval'
 import {delegateCopy} from './copy'
 import {appLifecycle,lifecycleCopy} from './lifecycle'
 import {useLifecycleRetry} from './use-lifecycle-retry'
+import {useHeldForm} from './use-held-form'
 import ExecutorConsent from './ExecutorConsent.vue'
 // initial: the status ExecutorApproval has just read; the panel shows it without reading it again.
 // purpose: the App's own sentence for what it needs system privileges for.
@@ -25,7 +26,11 @@ useLifecycleRetry(()=>lifecycle.value,refresh)
 // Something to approve: the panel explains it and asks for the password in
 // place of a status that would only repeat it.
 const consent=computed(()=>!lifecycle.value&&(status.value?.state==='needs-admin-approval'||needsScope.value))
-const form=computed(()=>consent.value||!!status.value?.retry)
+// The form, once shown, stays mounted with what was typed: a later read that
+// says starting, stopped or unreadable only changes the text around it. A
+// ready status closes it; the answer to a submit decides again.
+const {form,decide}=useHeldForm<'consent'|'retry'>(()=>consent.value?'consent':!lifecycle.value&&status.value?.retry?'retry':undefined,()=>status.value?.state==='ready'&&!needsScope.value)
+watch(confirming,(now,was)=>{if(was&&!now)decide()})
 // The page header's refresh reloads every panel on the page.
 defineExpose({refresh})
 </script>
@@ -43,16 +48,16 @@ defineExpose({refresh})
    </div>
    <Callout v-if="state==='blocked'&&!consent" tone="warning"><span class="executor-alert"><span>{{ files?copy.blocked:copy.executorBlocked }}</span><Button v-if="!failure&&!error" variant="secondary" size="sm" :disabled="busy" @click="refresh">{{ copy.retry }}</Button></span></Callout>
    <Callout v-if="scope?.mismatch" tone="warning">{{ copy.scopeMismatch }}</Callout>
-   <component :is="consent?ExecutorConsent:'div'" v-if="form" v-bind="consent?{admin:true,locale,files,purpose,layout,webapiProfiles,status}:{}">
-    <Form direction="vertical" class="executor-form" @submit.prevent="submit">
-     <FormItem v-if="dynamic" :label="copy.scopeLabel" :description="copy.preselectionHelp"><Select id="delegate-scope" v-model="chosen" :options="options" :disabled="busy||error" /></FormItem>
-     <FormItem :label="copy.password" :description="confirming?copy.confirmingHelp:copy.passwordNote" :help="passwordError" :validate-status="passwordError?'error':undefined" validate-message-display-mode="text">
-      <Input id="delegate-password" v-model="password" type="password" autocomplete="current-password" :invalid="!!passwordError" :disabled="confirming" />
-      <template #after="{classes}"><Button :class="classes.afterItem" type="submit" variant="primary" :loading="confirming" :disabled="busy||error||!canConfirm">{{ dynamic?copy.confirmShare:copy.authorize }}</Button></template>
-     </FormItem>
-    </Form>
-   </component>
   </template>
+  <component :is="form==='consent'?ExecutorConsent:'div'" v-if="form" v-bind="form==='consent'?{admin:true,locale,files,purpose,layout,webapiProfiles,status}:{}">
+   <Form direction="vertical" class="executor-form" @submit.prevent="submit">
+    <FormItem v-if="dynamic" :label="copy.scopeLabel" :description="copy.preselectionHelp"><Select id="delegate-scope" v-model="chosen" :options="options" :disabled="busy||error" /></FormItem>
+    <FormItem :label="copy.password" :description="confirming?copy.confirmingHelp:copy.passwordNote" :help="passwordError" :validate-status="passwordError?'error':undefined" validate-message-display-mode="text">
+     <Input id="delegate-password" v-model="password" type="password" autocomplete="current-password" :invalid="!!passwordError" :disabled="confirming" />
+     <template #after="{classes}"><Button :class="classes.afterItem" type="submit" variant="primary" :loading="confirming" :disabled="busy||error||!canConfirm">{{ dynamic?copy.confirmShare:copy.authorize }}</Button></template>
+    </FormItem>
+   </Form>
+  </component>
  </SettingsSection>
 </template>
 <style scoped>

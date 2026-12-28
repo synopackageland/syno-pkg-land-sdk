@@ -2,6 +2,7 @@ package delegate
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -38,6 +39,38 @@ func approvalPending(c ExecutorClient) bool {
 		New string `json:"new_policy_digest"`
 	}
 	return json.Unmarshal(protectedApproval(c), &diff) == nil && diff.Old != diff.New
+}
+
+// approvalStateBase holds each approved package's protected state: the
+// executor's root boot and control tasks create <base>/<package> (root:root
+// 0700) before the executor first runs, and the uninstall purge removes it.
+// The executor has kept it at this path since its first release.
+const approvalStateBase = "/usr/local/etc/synopkgland"
+
+// neverApproved reports that no approval exists for an executor to come up
+// from, so a missing socket right after a start is the approval state, not a
+// start. Both root-made directories must be confirmed absent (ENOENT): the
+// package's protected state directory, and the socket's directory, which
+// only a running executor creates. The state directory is outside /run, so a
+// reboot keeps it, and an upgrade keeps it too; only the uninstall purge,
+// which also deletes the approval's tasks, removes it. Any other answer
+// (EACCES from a root-only parent, a directory that exists, a Client without
+// the path) is not proof, and keeps the start grace. The App can neither
+// create nor remove anything under these root-owned parents. This is a
+// readiness hint for refusing sooner, never a grant: either way the client
+// refuses before sending a byte, and the executor's own checks decide every
+// request it receives.
+func neverApproved(c ExecutorClient) bool {
+	client, ok := c.(*Client)
+	if !ok || client == nil || client.approvalState == "" {
+		return false
+	}
+	for _, dir := range []string{client.approvalState, filepath.Dir(client.Socket)} {
+		if _, err := os.Lstat(dir); !errors.Is(err, syscall.ENOENT) {
+			return false
+		}
+	}
+	return true
 }
 
 func readProtectedApproval(dir, pkg string) json.RawMessage {

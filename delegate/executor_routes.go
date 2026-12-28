@@ -89,7 +89,8 @@ func executorControl(caller api.Caller, raw json.RawMessage, mailbox string) (an
 // The executor closes its socket while paused: the package is stopped, or an
 // upgrade changed the pins and awaits administrator approval. A stopped
 // package refuses with APP_STOPPED. A recent start without a protected pending
-// approval refuses with APP_STARTING, as the root services do; a paused
+// approval refuses with APP_STARTING, as the root services do, unless the
+// package was never approved (neverApproved), which is paused at once; a paused
 // executor answers its status without waiting for approval to open the socket.
 func executorStatus(ctx context.Context, c ExecutorClient, mailbox string) (any, error) {
 	var status json.RawMessage
@@ -101,6 +102,8 @@ func executorStatus(ctx context.Context, c ExecutorClient, mailbox string) (any,
 		switch {
 		case action == "stop":
 			return nil, fail(CodeAppStopped)
+		case action == "start" && neverApproved(c):
+			next = "The package is running: an administrator approves background access in Administrator setup."
 		case action == "start" && time.Since(at) < StartGrace && !approvalPending(c):
 			return nil, fail(CodeAppStarting)
 		case action == "start":

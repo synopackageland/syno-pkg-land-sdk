@@ -106,11 +106,24 @@ reasons are recorded in `scripts/timeout-allowlist.json`.
   executor.
 - A client that knows the package's lifecycle mailbox (`<data
   dir>/executor/control`) answers an unreachable socket with `APP_STOPPED`
-  when its last request is `stop`; within 10 seconds of a `start` it waits
-  for the socket and ends with `APP_STARTING`. Neither sends a byte, so the
-  caller MAY repeat the request.
-- Such a client answers `EXECUTOR_UNAVAILABLE` only for a package that runs
-  and was not started in the last 10 seconds, yet whose executor does not
+  when its last request is `stop`. Within the start grace after a `start`
+  (the shared operation allowance, 5 minutes: a start runs root boot steps
+  before the executor listens) a status probe answers `APP_STARTING` at once,
+  and work waits for the socket and ends with `APP_STARTING`. Neither sends a
+  byte, so the caller MAY repeat the request.
+- The start grace is only for a package that was approved. A client answers
+  `EXECUTOR_UNAVAILABLE` at once, without the grace, when a root-made fact
+  says no executor is coming up: the protected approval readback shows a
+  changed policy, or the package was never approved. Never approved means
+  both root-made directories are confirmed absent (`ENOENT`): the package's
+  protected state directory `/usr/local/etc/synopkgland/<package>`, which
+  the root task of every approval creates and only the uninstall purge
+  removes, and the socket directory `/run/synopkgland/<package>`, which only
+  a running executor creates. Any other answer (a root-only parent that
+  cannot be searched, a directory that exists) keeps the grace. This is a
+  readiness hint for the display and the wait, never a grant.
+- Such a client answers `EXECUTOR_UNAVAILABLE` for a package that runs
+  and was not started within the start grace, yet whose executor does not
   listen: it is not approved, awaits approval for a changed policy, or failed.
   `retryable` says that nothing was sent, not that waiting helps: a browser
   client repeats `APP_STARTING` and `EXECUTOR_STARTING` on its own for a few

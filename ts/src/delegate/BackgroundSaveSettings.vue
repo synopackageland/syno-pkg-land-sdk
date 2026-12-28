@@ -3,7 +3,7 @@
 // one submit. Ordinary users may choose their own destination within it.
 // Only protected executor readback supplies the root used for a grant. Until
 // it is approved the section explains why, as ExecutorApproval does.
-import {computed,inject,onBeforeUnmount,onMounted,ref} from 'vue'
+import {computed,inject,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {Button,Callout,Form,FormItem,Input,PathDisplay,Select,SettingsRow,SettingsSection,Skeleton} from '@synopackageland/ui'
 import type {Context} from '../context'
 import type {BackgroundSaveFacade,BackgroundSaveStatus,DestinationGrant,DestinationState} from './long-running'
@@ -14,6 +14,7 @@ import {ExecutorSetupKey} from './use-executor-setup'
 import {useScopeApproval} from './use-scope-approval'
 import {appLifecycle,lifecycleCopy,type AppLifecycle} from './lifecycle'
 import {useLifecycleRetry} from './use-lifecycle-retry'
+import {useHeldForm} from './use-held-form'
 import NasPicker from '../nas/NasPicker.vue'
 import ExecutorConsent from './ExecutorConsent.vue'
 import type {NasProvider} from '../nas/contract'
@@ -108,7 +109,12 @@ const failureText=computed(()=>{const f=failure.value;if(!f||'confirm' in f)retu
 // What approving explains: a first approval, not a change of folder.
 const consent=computed(()=>props.admin&&needsApproval.value&&!changing.value)
 const submitDisabled=computed(()=>approving.value||busy.value||approval.error.value||!canConfirm.value)
-function cancelChange(){changing.value=false;password.value='';failure.value=undefined;chosen.value=scope.value?.selection?.scope??''}
+// The form, once shown, stays mounted with what was typed: a later read that
+// says starting, stopped or unreadable only changes the text around it. An
+// approved scope closes it; a submit's answer or a cancel decides again.
+const {form,decide}=useHeldForm<'consent'|'form'>(()=>lifecycle.value?undefined:consent.value?'consent':approvingForm.value||changing.value?'form':undefined,()=>!changing.value&&!!status.value&&!needsApproval.value)
+watch(confirming,(now,was)=>{if(was&&!now)decide()})
+function cancelChange(){changing.value=false;password.value='';failure.value=undefined;chosen.value=scope.value?.selection?.scope??'';decide()}
 useLifecycleRetry(()=>lifecycle.value,()=>Promise.all([reload(),props.admin?approval.refresh():undefined]))
 // The page header's refresh reloads every panel on the page.
 defineExpose({refresh})
@@ -121,7 +127,7 @@ onBeforeUnmount(()=>{disposed=true})
    <SettingsRow v-for="key in picker?.keys??[]" :key="key" :label="rowLabel(key)" field-width="full" data-placeholder-row><Skeleton width="20rem" height="28px" /></SettingsRow>
   </template>
   <Callout v-else-if="lifecycle" tone="info" role="status">{{ lifecycleCopy(lifecycle,locale) }}</Callout>
-  <template v-else>
+  <template v-if="!reading&&(!lifecycle||form)">
   <Callout v-if="error" tone="danger" role="alert"><span class="save-alert"><span data-save-error>{{ errorMessage }}</span><Button variant="secondary" size="sm" :disabled="busy" @click="reload">{{ copy.retry }}</Button></span></Callout>
   <Callout v-if="approval.error.value" tone="danger" role="alert"><span class="save-alert">{{ executorCopy.setupError }}<Button variant="secondary" size="sm" :disabled="approving" @click="approval.refresh">{{ copy.retry }}</Button></span></Callout>
   <Callout v-if="failureText" tone="danger" role="alert"><span class="save-alert"><span>{{ failureText }}<span v-if="failure&&'reason' in failure&&approval.recovery(failure)" class="save-reason">{{ approval.recovery(failure) }}</span><span v-if="failure&&'reason' in failure&&failure.reason" class="save-reason">{{ failure.reason }}</span></span><Button variant="secondary" size="sm" :disabled="approving" @click="approval.refresh">{{ copy.retry }}</Button></span></Callout>
@@ -130,7 +136,7 @@ onBeforeUnmount(()=>{disposed=true})
   <Callout v-if="status?.disabled" tone="warning"><span class="save-alert"><span>{{ copy.disabled }}</span><Button v-if="admin" variant="secondary" size="sm" :disabled="busy" @click="enable">{{ copy.enable }}</Button></span></Callout>
   <Callout v-if="ready&&destinations.some(d=>d.status==='reselection-required')" tone="warning">{{ copy.reselect }}</Callout>
 
-  <component :is="consent?ExecutorConsent:'div'" v-if="approvingForm||changing" v-bind="consent?{admin:true,locale,files:true,status:approval.status.value}:{}">
+  <component :is="form==='consent'?ExecutorConsent:'div'" v-if="form" v-bind="form==='consent'?{admin:true,locale,files:true,status:approval.status.value}:{}">
    <Form direction="vertical" class="save-form" @submit.prevent="approval.submit">
     <p v-if="changing" class="save-help">{{ copy.changeHelp }}</p>
     <FormItem v-if="dynamic" :label="copy.folder" :description="consent?copy.approveHelp:undefined" data-save-row="folder"><Select id="save-scope" v-model="chosen" :options="options" :disabled="approving" /></FormItem>
@@ -140,7 +146,7 @@ onBeforeUnmount(()=>{disposed=true})
     </FormItem>
    </Form>
   </component>
-  <template v-if="ready&&!changing&&!approvingForm">
+  <template v-if="ready&&!changing&&!form">
    <SettingsRow v-for="d in destinations" :key="d.key" :label="rowLabel(d.key)" field-width="full" data-save-row="folder">
     <div class="save-actions">
      <PathDisplay v-if="d.status==='active'&&d.destination" :path="d.destination.path" /><span v-else class="save-none">{{ copy.folderNone }}</span>
