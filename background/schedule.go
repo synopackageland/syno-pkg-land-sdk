@@ -309,13 +309,25 @@ func (s *Store) reconcileSchedules(root *os.Root, j *journal, recovering bool, c
 // Tick advances each durable checkpoint and creates a job in the same commit.
 // Multiple processes therefore cannot admit the same schedule trigger twice.
 func (s *Store) Tick(ctx context.Context) error {
+	_, err := s.TickDue(ctx)
+	return err
+}
+
+// NoScheduleDue is what TickDue returns when no enabled schedule is waiting.
+const NoScheduleDue = time.Duration(1<<63 - 1)
+
+// TickDue is Tick, then reports how long until the next enabled schedule
+// falls due by the Store's clock (NoScheduleDue when none). Zero means a
+// schedule is due but this tick could not admit it (a concurrent change):
+// try again after the poll interval, as before.
+func (s *Store) TickDue(ctx context.Context) (time.Duration, error) {
 	schedules, err := s.Schedules(ctx, Access{Admin: true})
 	if err != nil {
-		return err
+		return NoScheduleDue, err
 	}
 	root, err := s.openRoot()
 	if err != nil {
-		return err
+		return NoScheduleDue, err
 	}
 	defer root.Close()
 	copies := make(map[string]tickCopy)
@@ -326,11 +338,23 @@ func (s *Store) Tick(ctx context.Context) error {
 		}
 		_, err := s.readScheduleCopy(ctx, root, sc.ID, sc.InputDigest, sc.InputBytes)
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return NoScheduleDue, ctx.Err()
 		}
 		copies[sc.ID] = tickCopy{schedule: sc, err: err}
 	}
-	return s.withJournal(ctx, func(root *os.Root, j *journal) (bool, error) {
-		return s.reconcileSchedules(root, j, false, copies), nil
+	due := NoScheduleDue
+	err = s.withJournal(ctx, func(root *os.Root, j *journal) (bool, error) {
+		changed := s.reconcileSchedules(root, j, false, copies)
+		now := s.now().UTC()
+		for _, sc := range j.Schedules {
+			if sc.Enabled && sc.WorkerRevision == s.revision && validInterval(sc.IntervalSeconds) && !sc.NextAt.IsZero() {
+				due = min(due, max(0, sc.NextAt.Sub(now)))
+			}
+		}
+		return changed, nil
 	})
+	if err != nil {
+		return NoScheduleDue, err
+	}
+	return due, nil
 }

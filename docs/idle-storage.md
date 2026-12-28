@@ -27,7 +27,20 @@ Normal worker shutdown clears the observation; an abrupt exit, PID reuse, reboot
 wrong revision, future timestamp or stale heartbeat cannot make an old worker
 appear live. Heartbeat observations are not grants or job execution authority.
 The delegate worker publishes once at startup and then from one five-second
-heartbeat loop, independently of its job polling loop.
+heartbeat loop, independently of its job loop.
+
+An idle worker (the background runner and the delegate worker) does not poll
+the spool every 500 ms. On Linux it waits on an inotify watch of the spool
+directory: every commit of the journal or a binding, from the CGI or the
+worker, is a rename into that directory, so a submitted job, a cancel, a resume
+or a new schedule wakes it at once. It also wakes when the next enabled
+schedule falls due, computed from the journal, and at a 30 s safety poll. It
+keeps the 500 ms interval while there is work: after a failed read or cleanup,
+while a delegated move is still in flight, and for a due schedule a tick could
+not admit. Bursts of spool changes wake it four times at once, then at most
+once per 500 ms. Where no watch can be set up (no inotify instance or watch
+left, a file system without inotify), it polls every 500 ms as before. Running
+jobs keep their cancel/progress check intervals; recovery on start is unchanged.
 
 The executor classifies read-only WebAPI calls by intersecting an exact
 API/method retrieval catalogue with the approved profile's API/method/version

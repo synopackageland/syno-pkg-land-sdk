@@ -367,12 +367,21 @@ func (s *Service) forwardCancel(ctx context.Context, auth map[string]string, ref
 // An operation the executor does not know is recovered like a repeated
 // MoveFromStaging call. It never revokes a reusable destination grant.
 func (s *Service) SweepMoves(ctx context.Context) error {
+	_, err := s.sweepMoves(ctx)
+	return err
+}
+
+// sweepMoves is SweepMoves, reporting whether a move is still pending after it.
+func (s *Service) sweepMoves(ctx context.Context) (bool, error) {
 	if s.Store == nil {
-		return nil
+		return false, nil
 	}
 	bindings, err := s.Store.PendingMoves(ctx)
 	if err != nil {
-		return err
+		return false, err
+	}
+	if len(bindings) == 0 {
+		return false, nil
 	}
 	var result error
 	for _, binding := range bindings {
@@ -391,5 +400,6 @@ func (s *Service) SweepMoves(ctx context.Context) error {
 		}
 		result = errors.Join(result, err)
 	}
-	return result
+	pending, err := s.Store.PendingMoves(ctx)
+	return len(pending) > 0, errors.Join(result, err)
 }
