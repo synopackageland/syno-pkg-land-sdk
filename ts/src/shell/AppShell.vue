@@ -107,7 +107,7 @@ const headerMode = computed(() => page.value?.header === true ? (untitledTab.val
 // A page fills the height when it says so, while it loads, or when it shows a
 // SettingsPage or a SectionTabs fill: their tabs and footer stay and only their
 // body scrolls. fill: false keeps the page scrolling as a whole.
-const content = useTemplateRef<HTMLElement>('content')
+const content = useTemplateRef<HTMLElement>('contentEl')
 const detected = ref({fill: false, footer: false, bar: false})
 watchEffect(onCleanup => {
   const element = content.value
@@ -125,7 +125,7 @@ const title = computed(() => page.value?.title ?? copy.value[props.modelValue as
 // The phone bar names the current page. A page that draws its own header names
 // itself: AppLayout reads that PageHeader's title.
 const barTitle = computed(() => headerMode.value === 'own' ? undefined : title.value)
-const scroller = useTemplateRef<{$el: HTMLElement}>('scroller')
+const scroller = useTemplateRef<{$el: HTMLElement}>('scrollerEl')
 const ownPages = computed(() => props.pages.some(page => typeof page !== 'string'))
 watch(() => props.modelValue, () => {
   if(ownPages.value && !props.keepScroll && scroller.value) scroller.value.$el.scrollTop = 0
@@ -155,7 +155,7 @@ const pageCtx = computed(() => fullPage.value ? props.ctx : undefined)
 const Bare: FunctionalComponent = (_, {slots}) => slots.default?.()
 const inWindow = computed(() => props.ctx !== undefined && !fullPage.value)
 function toFront() {props.ctx?.host?.activateWindow?.()}
-const layout = useTemplateRef<{$el: HTMLElement}>('layout')
+const layout = useTemplateRef<{$el: HTMLElement}>('layoutEl')
 // What AppLayout shows on a phone, read from its markup: the phone signal, the
 // key of the tab bar's current tab, its own top bar (with Back on a sub-page)
 // and bars hidden on scroll. A UI without the phone shell reads none.
@@ -377,7 +377,7 @@ watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
     <PageHeader v-if="denied.header !== false" :title="denied.title ?? refusal?.title ?? copy.deniedTitle" />
     <slot name="denied" :phone="phone"><Callout tone="danger"><span role="alert">{{ denied.message ?? refusal?.message ?? copy.deniedMessage }}</span></Callout></slot>
   </PageContent>
-  <AppLayout v-else ref="layout" :class="['app-shell', {'app-shell-fill': fill, 'app-shell-portal-brand': portalChrome.brand}]" min-height="0" :wide-layout="wideLayout ?? (fullPage ? 'web' : 'window')" :sidebar-storage-key="sidebarStorageKey"
+  <AppLayout v-else ref="layoutEl" :class="['app-shell', {'app-shell-fill': fill, 'app-shell-portal-brand': portalChrome.brand}]" min-height="0" :wide-layout="wideLayout ?? (fullPage ? 'web' : 'window')" :sidebar-storage-key="sidebarStorageKey"
     :navigation="navigation" :hide-on-scroll="hideOnScroll" :title="props.title ?? barTitle" :phone-bar-title="untitledTab ? 'none' : 'auto'" :header-actions="barActions" @header-action="onHeaderAction" :brand-name="brandName ?? ctx?.displayName" :brand-icon="brandIcon ?? ctx?.appIcon" @brand="onBrand"
     :aside-dock="asideDock" v-model:aside="asideState" v-model:aside-width="asideWidth">
     <template #sidebar>
@@ -399,7 +399,7 @@ watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
         </AppToolbar>
       </div>
     </template>
-    <PageContent ref="scroller" :class="['app-page', {'app-page-fill': fill, 'app-page-holds-fill': detected.fill, 'app-page-untitled': headerMode === 'hidden', 'app-page-flush': flush}]" :width="pageWidth" :surface="pageSurface" :hide-on-scroll="page?.hideOnScroll">
+    <PageContent ref="scrollerEl" :class="['app-page', {'app-page-fill': fill, 'app-page-holds-fill': detected.fill, 'app-page-untitled': headerMode === 'hidden', 'app-page-flush': flush}]" :width="pageWidth" :surface="pageSurface" :hide-on-scroll="page?.hideOnScroll">
       <PageHeader v-if="headerMode === 'shown'" :title="title">
         <template #meta><span ref="page-meta" class="app-page-lead" /><span ref="page-info" class="app-page-info" /><slot name="meta" :page="modelValue" :phone="phone" /></template>
         <template #actions><div ref="page-actions" class="app-page-actions" /><slot v-if="!loading" name="actions" :page="modelValue" :phone="phone" /></template>
@@ -408,7 +408,7 @@ watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
       <UiUpdateNotice v-if="ctx?.uiUpdate" :ctx="ctx" :locale="locale" />
       <ExecutorNotice v-if="ctx?.executor" :ctx="ctx" :locale="locale" />
       <div v-if="hasContent(slots.notices?.({page: modelValue, phone})) || (!phone && accessoryDesktop === 'notices' && hasContent(slots.accessory?.({page: modelValue, phone})))" ref="notices" class="app-notices" :hidden="noticesEmpty"><slot name="notices" :page="modelValue" :phone="phone" /><slot v-if="!phone && accessoryDesktop === 'notices'" name="accessory" :page="modelValue" :phone="phone" /></div>
-      <div ref="content" class="app-page-content"><LoadingArea v-if="loading" :text="copy.loading" /><template v-else><component :is="page.component" v-if="page?.component" :key="page.id" /><slot :page="modelValue" :phone="phone" /></template></div>
+      <div ref="contentEl" class="app-page-content"><LoadingArea v-if="loading" :text="copy.loading" /><template v-else><component :is="page.component" v-if="page?.component" :key="page.id" /><slot :page="modelValue" :phone="phone" /></template></div>
     </PageContent>
   </AppLayout>
   <Dialog v-if="accountInBar && pageCtx?.user" v-model:open="accountOpen" :title="copy.account">
