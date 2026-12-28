@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.53.92 (2026-12-28)
+
+- Fix: in a Vue development build, `AppShell` printed `[Vue warn] Set operation on key "value" failed: target is readonly.` on every patch. Its template ref keys had the names of the variables that hold them, so the built template wrote to a read-only ref. Production builds were not affected, and nothing changes in behaviour. `@synopackageland/ui` 0.25.72 has the same fix.
+- Reuse the existing executor release and digests.
+
 ## 0.53.91 (2026-12-26)
 
 - Fix: a fill page (one that shows a `SettingsPage`, `SectionTabs fill`, or sets `fill`) was slow with a long list. AppShell's rules asked with `:has()`, sibling and `:nth-child(of)` selectors, which Chrome tested on every element of the page: with 2000 rows, adding, removing or changing one row cost about 4 seconds of style recalculation. The rules now read marks on the elements (the UI kit's `data-ui-holds-fill`, or the shell's own where an older UI kit writes none), and a change costs under a millisecond or two however long the list is. The layout is the same; an App that split its lists or wrote CSS around this can keep or drop that. One difference: when a page sets `fill` and its only `SettingsPage` or `SectionTabs fill` is hidden, the first shown child now takes the height.
