@@ -87,10 +87,21 @@ func (s *Service) Recover(ctx context.Context) error {
 // RunOnce processes either the App's sha256-v1 worker or the fixed delegated
 // download worker. No registry or operation ID comes from HTTP input.
 func (s *Service) RunOnce(parent context.Context) error {
+	_, e := s.runOnce(parent)
+	return e
+}
+
+// runOnce is RunOnce, reporting whether it claimed a job.
+func (s *Service) runOnce(parent context.Context) (bool, error) {
 	job, e := s.Store.Claim(parent)
 	if e != nil || job == nil {
-		return e
+		return false, e
 	}
+	return true, s.process(parent, job)
+}
+
+func (s *Service) process(parent context.Context, job *background.Job) error {
+	var e error
 	var outcome background.Outcome
 	switch job.Worker {
 	case background.WorkerSHA256V1:
@@ -205,25 +216,49 @@ func (s *Service) Run(ctx context.Context, info background.WorkerInfo) error {
 		}
 	}()
 	defer func() { stop(); heartbeat.Wait(); s.Store.ClearHeartbeat(info) }()
-	ticker := time.NewTicker(500 * time.Millisecond)
-	defer ticker.Stop()
+	wake := s.Store.NewWake(workerPoll)
+	defer wake.Close()
 	for ctx.Err() == nil {
-		if e := s.Sweep(ctx); e != nil {
-			log.Printf("delegation cleanup pending: %s", errorCode(e))
+		next, ran := s.runPass(ctx)
+		if ran {
+			continue
 		}
-		if e := s.Store.Tick(ctx); e != nil {
-			log.Print("schedule tick unavailable")
-		}
-		if e := s.RunOnce(ctx); e != nil && ctx.Err() == nil {
-			log.Printf("worker operation: %s", errorCode(e))
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
-		}
+		wake.Wait(ctx, next)
 	}
 	return nil
+}
+
+// workerPoll is the former fixed loop interval: the retry interval after a
+// failure, while a move is still in flight, and the fallback without a watch.
+const workerPoll = 500 * time.Millisecond
+
+// runPass is one pass of the worker loop: cleanup of finished delegations and
+// moves, the schedule tick, and at most one job. It returns how long the worker
+// may then wait for a spool change, and whether it ran a job (then it looks
+// again at once). Work that is still pending, or failed, is retried after
+// workerPoll as before; only an idle spool waits for the next schedule.
+func (s *Service) runPass(ctx context.Context) (time.Duration, bool) {
+	busy := false
+	if more, e := s.sweep(ctx); e != nil {
+		log.Printf("delegation cleanup pending: %s", errorCode(e))
+		busy = true
+	} else if more {
+		busy = true
+	}
+	due, e := s.Store.TickDue(ctx)
+	if e != nil {
+		log.Print("schedule tick unavailable")
+		busy = true
+	}
+	ran, e := s.runOnce(ctx)
+	if e != nil && ctx.Err() == nil {
+		log.Printf("worker operation: %s", errorCode(e))
+		busy = true
+	}
+	if busy || due <= 0 {
+		return workerPoll, ran
+	}
+	return due, ran
 }
 
 func errorCode(e error) string {

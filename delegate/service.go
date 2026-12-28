@@ -173,9 +173,16 @@ func (s *Service) revokeJob(ctx context.Context, b background.DelegationBinding)
 	return s.Client.Call(ctx, "delegate.revoke", nil, map[string]string{"delegation_id": b.DelegationID, "job_id": b.JobID}, nil)
 }
 func (s *Service) Sweep(ctx context.Context) error {
+	_, e := s.sweep(ctx)
+	return e
+}
+
+// sweep is Sweep, reporting whether a move is still in flight, so that the
+// worker keeps checking it at its poll interval.
+func (s *Service) sweep(ctx context.Context) (bool, error) {
 	bindings, e := s.Store.DelegationCleanup(ctx)
 	if e != nil {
-		return e
+		return false, e
 	}
 	var result error
 	for _, b := range bindings {
@@ -184,7 +191,8 @@ func (s *Service) Sweep(ctx context.Context) error {
 		}
 		result = errors.Join(result, e)
 	}
-	return errors.Join(result, s.SweepMoves(ctx))
+	more, e := s.sweepMoves(ctx)
+	return more, errors.Join(result, e)
 }
 func (s *Service) Routes() []api.Route {
 	routes := []api.Route{}

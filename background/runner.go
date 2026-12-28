@@ -115,6 +115,8 @@ type Runner struct {
 	ProgressEvery time.Duration
 	Beat          time.Duration
 	Info          WorkerInfo
+	// wake replaces the spool watch in tests.
+	wake func() *Wake
 }
 
 // Run returns nil after ctx ends and the job in flight, if any, is recorded
@@ -131,21 +133,41 @@ func (r *Runner) Run(ctx context.Context) error {
 	defer func() { cancel(); beats.Wait(); r.Store.ClearHeartbeat(r.Info) }()
 	beats.Add(1)
 	go func() { defer beats.Done(); r.heartbeat(ctx) }()
+	wake := r.newWake()
+	defer wake.Close()
 	for ctx.Err() == nil {
-		if err := r.Store.Tick(ctx); err != nil && ctx.Err() == nil {
+		due, tickErr := r.Store.TickDue(ctx)
+		if tickErr != nil && ctx.Err() == nil {
 			log.Print("schedule tick failed: [redacted]")
 		}
 		job, err := r.Store.Claim(ctx)
 		if err != nil && ctx.Err() == nil {
 			log.Print("claim failed: [redacted]")
 		}
-		if job == nil || err != nil {
-			sleep(ctx, r.Poll)
+		if job != nil && err == nil {
+			r.Process(ctx, job)
 			continue
 		}
-		r.Process(ctx, job)
+		wake.Wait(ctx, idleWait(due, r.Poll, tickErr == nil && err == nil))
 	}
 	return nil
+}
+
+// idleWait is how long an idle worker waits for a spool change: until the
+// next schedule falls due, or one poll interval after a failure or a due
+// schedule this tick could not admit, as the former polling did.
+func idleWait(due, poll time.Duration, ok bool) time.Duration {
+	if !ok || due <= 0 {
+		return poll
+	}
+	return due
+}
+
+func (r *Runner) newWake() *Wake {
+	if r.wake != nil {
+		return r.wake()
+	}
+	return r.Store.NewWake(r.Poll)
 }
 
 func sleep(ctx context.Context, d time.Duration) {
