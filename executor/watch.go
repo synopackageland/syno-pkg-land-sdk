@@ -18,6 +18,8 @@ type lifecycleMonitor struct {
 	now                      func() time.Time
 	missingSince             time.Time
 	unavailable              bool
+	// wake replaces the inotify wake in tests.
+	wake func(interval time.Duration) lifecycleWake
 }
 
 const missingPackageGrace = 10 * time.Minute
@@ -59,9 +61,22 @@ func readLifecycleFile(path string, limit int) ([]byte, os.FileInfo, error) {
 	b, err := readLimited(f, limit)
 	return b, info, err
 }
+
+// newWake watches the package directory (INFO identity) and the mailbox
+// directory. Every wake still reads both, as each poll did.
+func (m *lifecycleMonitor) newWake(interval time.Duration) lifecycleWake {
+	if m.wake != nil {
+		return m.wake(interval)
+	}
+	return newLifecycleWake([]string{m.packageDir, filepath.Dir(m.control)}, interval)
+}
+
+// watch reads the package identity and the mailbox, then waits for a change
+// in either directory, a safety poll, or the poll interval where no watch can
+// be set up (see lifecycleWake).
 func (m *lifecycleMonitor) watch(ctx context.Context, interval time.Duration) string {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	wake := m.newWake(interval)
+	defer wake.close()
 	lastIssue := ""
 	lastInvalid := ""
 	report := func(issue string) {
@@ -155,10 +170,9 @@ func (m *lifecycleMonitor) watch(ctx context.Context, interval time.Duration) st
 			m.log("package identity unavailable: paused")
 			return "stop"
 		}
-		select {
-		case <-ctx.Done():
+		wake.wait(ctx)
+		if ctx.Err() != nil {
 			return "stop"
-		case <-ticker.C:
 		}
 	}
 }

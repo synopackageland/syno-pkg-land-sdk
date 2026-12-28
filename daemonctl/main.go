@@ -14,6 +14,7 @@ import (
 	"github.com/synopackageland/syno-pkg-land-sdk/ipc"
 	"github.com/synopackageland/syno-pkg-land-sdk/supervision"
 	"io"
+	"math/rand/v2"
 	"net"
 	"os"
 	"os/exec"
@@ -742,8 +743,10 @@ func (c *controller) supervise() (result error) {
 			}
 		}
 	}()
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
+	// Probe once a second until the App answers healthy and again from its
+	// first failure; while healthy, about every five seconds (see probeDelay).
+	probeTimer := time.NewTimer(healthFast)
+	defer probeTimer.Stop()
 	healthy := false
 	remembered := false
 	var health healthWindow
@@ -798,7 +801,7 @@ func (c *controller) supervise() (result error) {
 		default:
 		}
 		select {
-		case <-tick.C:
+		case <-probeTimer.C:
 			if done != nil && !probing {
 				probing = true
 				probeStarted = time.Now()
@@ -823,6 +826,7 @@ func (c *controller) supervise() (result error) {
 				remembered = true
 			}
 			flushStatus([]byte(statusLine(healthy)))
+			probeTimer.Reset(probeDelay(probeStarted, time.Now(), healthy, rand.N[time.Duration]))
 		case conn := <-answered:
 			for i, w := range statusWaiters {
 				if w.conn == conn {

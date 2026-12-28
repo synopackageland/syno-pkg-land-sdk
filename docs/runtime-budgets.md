@@ -53,8 +53,8 @@ acknowledges the retained request, and does not prove cleanup completed.
 
 The supervisor queues at most 64 authenticated status requests while its current
 readiness probe runs, bounded by the existing status timeout. It returns that
-probe's result instead of briefly answering `unknown` every time the one-second
-poll begins. It does not reuse an old healthy result. Real failed probes still
+probe's result instead of briefly answering `unknown` every time a periodic
+probe begins. It does not reuse an old healthy result. Real failed probes still
 deny admission; timeout, shutdown or queue saturation fails closed. Timers close
 abandoned waiters and shutdown closes pending sockets without delaying stop.
 
@@ -62,3 +62,15 @@ The regression test executes the compiled controller as a nonroot fixture with
 a deliberately held HTTP probe: no reply while pending, `ok` after HTTP 204,
 and `unknown` after HTTP 503. The original implementation answered `unknown`
 immediately during the held healthy probe.
+
+## Probe cadence after admission
+
+The supervisor probes once a second during startup, until the first healthy
+answer, and again from the first failed probe on. While the App answers healthy
+it probes every 5 s with up to 0.5 s of random jitter, so idle packages do not
+wake together and an idle NAS can keep the program pages of both processes out
+of memory. A healthy App that stops answering is therefore reported within
+5.5 s plus the probe budget (previously 1 s plus the probe budget); a hung App
+still needs the probe budget to time out. There is no App setting for this
+cadence. Child exit is not probed: the supervisor waits on the child process and
+notices its exit at once. The startup readiness wait keeps its 100 ms cadence.

@@ -73,7 +73,8 @@ func TestCompiledSupervisorWaitsForActiveHealthProbe(t *testing.T) {
 			hold.Store(true)
 			select {
 			case <-started:
-			case <-time.After(5 * time.Second):
+			// A healthy App is probed about every five seconds (at most 5.5 s).
+			case <-time.After(8 * time.Second):
 				t.Fatal("periodic probe did not start")
 			}
 			raw, _ = os.ReadFile(filepath.Join(data, "daemon/daemon.pid"))
