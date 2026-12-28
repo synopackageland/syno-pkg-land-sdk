@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The entry's "No access" page has a way out and the DSM language. An account the App refuses (`app_privilege_denied`, `admin_required`) gets "Sign in with another account" and "Back to DSM". The first one sends DSM's own logout with the session's token, then opens the page's own address without its query and hash, which takes DSM's sign-in and opens the App again. The page says that this also signs out DSM in this browser. "Back to DSM" opens DSM's desktop in the same tab. It is left out in a DSM window, and where the origin root may be the App's own portal port or host name. The session and unavailable pages get "Try again" and "Back to DSM". An App whose `mount` throws now gets a "This app could not open" page with the same actions (the boot still rejects). Texts in all 9 SDK locales. See [The entry's own pages](docs/entry-page.md#the-entrys-own-pages).
+- One language order for the whole entry, `entryLocale`: the locale `app.status` answered, else the account's DSM language, else DSM's default (the system language, when the session may read it), else the browser. The refusal and session pages used the browser's language even when the entry already knew the account's DSM language. `readDsmLanguages` reads the account and system languages separately; `readDsmLanguage` still gives the `app.status` hint.
+- `PortalStatus.url` (the link `PortalSettings` shows and copies) is `https://<host>/<alias>`, without the trailing slash. DSM 7.4 answers `/<alias>/` with its desktop; the alias configuration is DSM's. `PortalSettings` treats `/<alias>` and pages below `/<alias>/` as the alias page.
+
 ## 0.53.94 (2026-12-28)
 
 - An idle App no longer wakes the NAS several times a second. Each wake-up could read program pages back from disk on a NAS with little memory.

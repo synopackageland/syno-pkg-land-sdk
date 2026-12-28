@@ -7,7 +7,16 @@ import {readDsmLanguage} from './language'
 
 // The DSM display-language read has its own tests (language.test.ts); here
 // DSM does not answer it unless a test says so.
-vi.mock('./language', () => ({readDsmLanguage: vi.fn(async () => undefined)}))
+vi.mock('./language', async importOriginal => {
+ const actual = await importOriginal<typeof import('./language')>()
+ // Tests set app.status's hint; the boot reads the account and system parts.
+ const readDsmLanguage = vi.fn(async (..._args: unknown[]): Promise<string | undefined> => undefined)
+ const readDsmLanguages = vi.fn(async (...args: unknown[]) => {
+  const hint = await readDsmLanguage(...args)
+  return hint === undefined ? undefined : hint ? {account: hint} : {}
+ })
+ return {...actual, readDsmLanguage, readDsmLanguages}
+})
 
 const entryURL = 'https://localhost/webman/3rdparty/ExampleApp/app/entry.html?launch=123&link=%2Fadd&intake=item'
 const account = {user: 'alice', admin: false, lang: 'cht', locale: 'zh-TW'}

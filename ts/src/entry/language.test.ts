@@ -1,5 +1,5 @@
 import {afterEach, expect, test, vi} from 'vitest'
-import {readDsmLanguage} from './language'
+import {readDsmLanguage, readDsmLanguages} from './language'
 
 const webApi = 'https://localhost/webapi/entry.cgi'
 const settings = (Personal?: unknown) => ({api: 'SYNO.Core.UserSettings', success: true, data: Personal === undefined ? {Desktop: {}} : {Personal}})
@@ -45,4 +45,13 @@ test('a DSM that never answers is abandoned after the client request deadline', 
  expect(request.mock.calls[0]![1]?.signal?.aborted).toBe(false)
  await vi.advanceTimersByTimeAsync(1)
  expect(await pending).toBeUndefined()
+})
+
+test.each([
+ ['the account and the system language apart', [settings({lang: 'cht'}), region('jpn')], {account: 'cht', system: 'jpn'}],
+ ['no account language when it follows DSM', [settings({lang: 'def'}), region('jpn')], {system: 'jpn'}],
+ ['no system language a user may not read', [settings({lang: 'krn'}), region()], {account: 'krn'}],
+ ['nothing when DSM refused the account language', [{api: 'SYNO.Core.UserSettings', success: false, error: {code: 119}}, region('enu')], undefined],
+])('readDsmLanguages keeps %s', async (_name, result, want) => {
+ expect(await readDsmLanguages(vi.fn<typeof globalThis.fetch>(async () => compound(...result)), webApi, 'token')).toEqual(want)
 })

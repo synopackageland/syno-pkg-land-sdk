@@ -51,5 +51,10 @@
   "authorization.app_privilege_denied.body": "Bitten Sie einen Administrator, unter Systemsteuerung > Anwendungsberechtigungen diese App auszuwählen, auf Bearbeiten zu klicken und Ihr Konto oder Ihre Gruppe zuzulassen",
   "authorization.app_privilege_denied.namedBody": "Bitten Sie einen Administrator, unter Systemsteuerung > Anwendungsberechtigungen „{package}“ auszuwählen, auf Bearbeiten zu klicken und Ihr Konto oder Ihre Gruppe zuzulassen",
   "authorization.admin_required.title": "Administratorkonto erforderlich",
-  "authorization.admin_required.body": "Diese App ist nur für Mitglieder der Gruppe administrators verfügbar. Öffnen Sie sie mit einem Administratorkonto"
+  "authorization.admin_required.body": "Diese App ist nur für Mitglieder der Gruppe administrators verfügbar. Öffnen Sie sie mit einem Administratorkonto",
+  "authorization.entry.switch_account": "Mit einem anderen Konto anmelden",
+  "authorization.entry.switch_account_note": "Dadurch werden Sie in diesem Browser auch von DSM abgemeldet",
+  "authorization.entry.back_to_dsm": "Zurück zu DSM",
+  "authorization.entry.failed.title": "Diese App konnte nicht geöffnet werden",
+  "authorization.entry.failed.body": "Versuchen Sie es erneut. Wenn das Problem bleibt, wenden Sie sich an den Entwickler der App"
 }

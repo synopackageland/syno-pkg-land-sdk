@@ -175,6 +175,11 @@ guidance if the removal reply is lost, without claiming success, and across
 settings remounts using the same access. A DSM desktop window keeps the normal
 remove/re-enable flow. The check uses the active URL's origin and path, not
 `fullPage`, so a DSM standalone launch is not mistaken for an alias page.
+The link an active alias shows and copies (`PortalStatus.url`) is
+`https://<host>/<alias>`, without a trailing slash: DSM 7.4 opens the App
+there, but answers `/<alias>/` with its desktop. That address belongs to
+DSM's own alias configuration, which the SDK does not edit. The alias page
+check accepts the page at `/<alias>` and below `/<alias>/`.
 The access reads the status once when it is created and keeps the newest one
 it read (`lastStatus()`); `PortalSettings` starts from it, so a settings page
 opened later shows the section as it is instead of placeholder rows that the

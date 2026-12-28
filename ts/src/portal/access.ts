@@ -42,7 +42,9 @@ export function createPortalAccess(options:PortalOptions):PortalAccess{
   const out:PortalStatus={state,canManage:managed===true,controlPanel:managed!==undefined,defaultAlias:options.defaultAlias}
   if(state==='active'&&alias){
    out.alias=alias
-   out.url=`${options.location.protocol}//${options.location.host}/${encodeURIComponent(alias)}/`
+   // Without a trailing slash: the form that opens the App. DSM 7.4 answers
+   // /<alias>/ with its desktop, from DSM's own alias conf.
+   out.url=`${options.location.protocol}//${options.location.host}/${encodeURIComponent(alias)}`
   }
   return out
  }

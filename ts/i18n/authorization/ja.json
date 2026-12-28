@@ -51,5 +51,10 @@
   "authorization.app_privilege_denied.body": "管理者にコントロール パネル > アプリケーションの権限でこのアプリを選択し、編集をクリックして、あなたのアカウントまたはグループを許可するよう依頼してください",
   "authorization.app_privilege_denied.namedBody": "管理者にコントロール パネル > アプリケーションの権限で「{package}」を選択し、編集をクリックして、あなたのアカウントまたはグループを許可するよう依頼してください",
   "authorization.admin_required.title": "管理者アカウントが必要です",
-  "authorization.admin_required.body": "このアプリは administrators グループのメンバーのみ利用できます。管理者アカウントで開いてください"
+  "authorization.admin_required.body": "このアプリは administrators グループのメンバーのみ利用できます。管理者アカウントで開いてください",
+  "authorization.entry.switch_account": "別のアカウントでサインイン",
+  "authorization.entry.switch_account_note": "このブラウザーの DSM からもサインアウトします",
+  "authorization.entry.back_to_dsm": "DSM に戻る",
+  "authorization.entry.failed.title": "このアプリを開けませんでした",
+  "authorization.entry.failed.body": "もう一度お試しください。解決しない場合は、アプリの開発者に連絡してください"
 }

@@ -51,5 +51,10 @@
   "authorization.app_privilege_denied.body": "Demandez à un administrateur d’ouvrir Panneau de configuration > Privilèges d’application, de sélectionner cette application, de cliquer sur Modifier et d’autoriser votre compte ou votre groupe",
   "authorization.app_privilege_denied.namedBody": "Demandez à un administrateur d’ouvrir Panneau de configuration > Privilèges d’application, de sélectionner « {package} », de cliquer sur Modifier et d’autoriser votre compte ou votre groupe",
   "authorization.admin_required.title": "Compte administrateur requis",
-  "authorization.admin_required.body": "Cette application est réservée aux membres du groupe administrators. Ouvrez-la avec un compte administrateur"
+  "authorization.admin_required.body": "Cette application est réservée aux membres du groupe administrators. Ouvrez-la avec un compte administrateur",
+  "authorization.entry.switch_account": "Se connecter avec un autre compte",
+  "authorization.entry.switch_account_note": "Cela vous déconnecte aussi de DSM dans ce navigateur",
+  "authorization.entry.back_to_dsm": "Retour à DSM",
+  "authorization.entry.failed.title": "Cette application n’a pas pu s’ouvrir",
+  "authorization.entry.failed.body": "Réessayez. Si le problème persiste, contactez le développeur de l’application"
 }

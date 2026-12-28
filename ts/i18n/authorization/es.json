@@ -51,5 +51,10 @@
   "authorization.app_privilege_denied.body": "Pida a un administrador que abra Panel de control > Privilegios de la aplicación, seleccione esta aplicación, haga clic en Editar y permita su cuenta o grupo",
   "authorization.app_privilege_denied.namedBody": "Pida a un administrador que abra Panel de control > Privilegios de la aplicación, seleccione «{package}», haga clic en Editar y permita su cuenta o grupo",
   "authorization.admin_required.title": "Se requiere una cuenta de administrador",
-  "authorization.admin_required.body": "Esta aplicación solo está disponible para miembros del grupo administrators. Ábrala con una cuenta de administrador"
+  "authorization.admin_required.body": "Esta aplicación solo está disponible para miembros del grupo administrators. Ábrala con una cuenta de administrador",
+  "authorization.entry.switch_account": "Iniciar sesión con otra cuenta",
+  "authorization.entry.switch_account_note": "Esto también cierra su sesión de DSM en este navegador",
+  "authorization.entry.back_to_dsm": "Volver a DSM",
+  "authorization.entry.failed.title": "Esta aplicación no se pudo abrir",
+  "authorization.entry.failed.body": "Vuelva a intentarlo. Si continúa, póngase en contacto con el desarrollador de la aplicación"
 }
