@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -70,42 +71,39 @@ func TestNormalMoveNestedDSMTimeoutDoesNotCancel(t *testing.T) {
 func TestNormalMoveSlowOrTimedOutRevalidationDoesNotCancel(t *testing.T) {
 	for _, timeout := range []bool{false, true} {
 		t.Run(map[bool]string{false: "slow", true: "deadline"}[timeout], func(t *testing.T) {
-			if timeout {
-				old := moveValidationTimeout
-				moveValidationTimeout = 20 * time.Millisecond
-				defer func() { moveValidationTimeout = old }()
-			}
-			e, f, _ := setup(t)
-			if f.user.Admin {
-				t.Fatal("requires normal subject")
-			}
-			id := longGrant(t, e)
-			d := &slowMoveDSM{fakeDSM: f, timeout: timeout, checked: make(chan struct{})}
-			e.DSM = d
-			w := &barrierMoveWriter{make(chan struct{}), make(chan struct{}), make(chan struct{})}
-			e.Writer = w
-			if err := e.startOperations(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			defer e.stopOperations()
-			if r := offline(e, "files.moveFromStaging", moveParams(id, "normal-long")); !r.OK {
-				t.Fatal(r)
-			}
-			<-w.copying
-			d.armed.Store(true)
-			select {
-			case <-d.checked:
-			case <-time.After(moveValidationTimeout + 7*time.Second):
-				t.Fatal("no periodic validation")
-			}
-			// Allow the returned validation result to reach its cancellation decision.
-			time.Sleep(50 * time.Millisecond)
-			close(w.release)
-			waitState(t, e, "normal-long", "committed")
-			grant, err := e.Store.Get(id)
-			if err != nil || grant.Revoked {
-				t.Fatal("transient failure revoked grant", grant, err)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				e, f, _ := setup(t)
+				if f.user.Admin {
+					t.Fatal("requires normal subject")
+				}
+				id := longGrant(t, e)
+				d := &slowMoveDSM{fakeDSM: f, timeout: timeout, checked: make(chan struct{})}
+				e.DSM = d
+				w := &barrierMoveWriter{make(chan struct{}), make(chan struct{}), make(chan struct{})}
+				e.Writer = w
+				if err := e.startOperations(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				defer e.stopOperations()
+				if r := offline(e, "files.moveFromStaging", moveParams(id, "normal-long")); !r.OK {
+					t.Fatal(r)
+				}
+				waitCopying(t, w)
+				d.armed.Store(true)
+				select {
+				case <-d.checked:
+				case <-time.After(moveRevalidationInterval + moveValidationTimeout + time.Second):
+					t.Fatal("no periodic validation")
+				}
+				// Wait until the poller handles the result before releasing the copy.
+				synctest.Wait()
+				close(w.release)
+				waitState(t, e, "normal-long", "committed")
+				grant, err := e.Store.Get(id)
+				if err != nil || grant.Revoked {
+					t.Fatal("transient failure revoked grant", grant, err)
+				}
+			})
 		})
 	}
 }

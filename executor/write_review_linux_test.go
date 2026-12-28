@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -20,69 +21,110 @@ func TestReviewCanceledWriteDoesNotLeavePartialDestination(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(base)
-	os.Chmod(base, 0711)
+	if err := os.Chmod(base, 0711); err != nil {
+		t.Fatal(err)
+	}
 	stage, dest := filepath.Join(base, "stage"), filepath.Join(base, "dest")
-	os.Mkdir(stage, 0700)
-	os.Mkdir(dest, 0700)
+	if err := os.Mkdir(stage, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dest, 0700); err != nil {
+		t.Fatal(err)
+	}
 	s := Subject{UID: 1200, GID: 100, Groups: []int{100}}
-	os.Chown(dest, s.UID, s.GID)
-	src, err := os.Create(filepath.Join(stage, "source"))
+	if err := os.Chown(dest, s.UID, s.GID); err != nil {
+		t.Fatal(err)
+	}
+	const prefix = "partial"
+	if err := os.WriteFile(filepath.Join(stage, "source"), []byte(prefix+" remainder"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Write validates the regular staged file. The launcher gives the real copy
+	// child a FIFO on FD 3 so it can write the prefix but cannot finish the copy
+	// before we cancel. Opening read/write keeps the FIFO from reaching EOF.
+	fifo := filepath.Join(base, "copy-input")
+	if err := syscall.Mkfifo(fifo, 0600); err != nil {
+		t.Fatal(err)
+	}
+	input, err := os.OpenFile(fifo, os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = src.Truncate(8 << 30); err != nil {
-		src.Close()
-		t.Skip(err)
+	defer input.Close()
+	if _, err := input.WriteString(prefix); err != nil {
+		t.Fatal(err)
 	}
-	src.Close()
+
 	binary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	launcher := filepath.Join(base, "child")
-	body := "#!/bin/sh\nexport W3_MOVE_CHILD=\"$1\"\nexec " + strconv.Quote(binary) + " -test.run=^TestMoveChild$ 2>" + strconv.Quote(filepath.Join(base, "error")) + "\n"
-	os.WriteFile(launcher, []byte(body), 0700)
+	errorLog := filepath.Join(base, "error")
+	body := "#!/bin/sh\nexport W3_MOVE_CHILD=\"$1\"\n" +
+		"if [ \"$1\" = move-child ]; then exec 3<" + strconv.Quote(fifo) + "; fi\n" +
+		"exec " + strconv.Quote(binary) + " -test.run=^TestMoveChild$ 2>" + strconv.Quote(errorLog) + "\n"
+	if err := os.WriteFile(launcher, []byte(body), 0700); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan error, 1)
+	done := make(chan struct{})
+	var writeErr error
 	w := subprocessWriter{Staging: stage, Executable: launcher, PackageUID: 0}
 	go func() {
-		_, err := w.Write(context.WithValue(ctx, writeJobKey{}, "job1"), s, "source", dest, "file", dest)
-		done <- err
+		defer close(done)
+		_, writeErr = w.Write(context.WithValue(ctx, writeJobKey{}, "job1"), s, "source", dest, "file", dest)
 	}()
-	target := filepath.Join(dest, "file")
-	deadline := time.After(3 * time.Second)
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	deadline := time.NewTimer(10 * time.Second)
+	defer deadline.Stop()
+waitForPrefix:
 	for {
-		entries, _ := os.ReadDir(dest)
-		writing := false
-		for _, entry := range entries {
-			info, _ := entry.Info()
-			if info != nil && info.Size() > 0 {
-				writing = true
-			}
-		}
-		if writing {
-			break
-		}
 		select {
-		case err := <-done:
-			b, _ := os.ReadFile(filepath.Join(base, "error"))
-			t.Fatalf("child ended before write: %v %s", err, b)
-		case <-deadline:
-			t.Fatal("write did not start")
-		default:
-			time.Sleep(time.Millisecond)
+		case <-done:
+			b, _ := os.ReadFile(errorLog)
+			t.Fatalf("child ended before write: %v %s", writeErr, b)
+		case <-deadline.C:
+			t.Fatal("child did not write the prefix")
+		case <-tick.C:
+			entries, err := os.ReadDir(dest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, entry := range entries {
+				if !validTemporary(entry.Name()) {
+					t.Fatalf("unexpected destination entry during copy: %s", entry.Name())
+				}
+				info, err := entry.Info()
+				if os.IsNotExist(err) {
+					continue
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if info.Size() == int64(len(prefix)) {
+					break waitForPrefix
+				}
+			}
 		}
 	}
 	cancel()
-	if err := <-done; err == nil {
+	<-done
+	if writeErr == nil {
 		t.Fatal("expected cancellation")
 	}
-	entries, _ := os.ReadDir(dest)
-	if len(entries) != 0 {
-		t.Fatal("temporary file survived cancellation", entries)
+	entries, err := os.ReadDir(dest)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err = os.Stat(target); !os.IsNotExist(err) {
-		t.Fatal("WRITE_FAILED left a partial destination")
+	if len(entries) != 0 {
+		t.Fatal("canceled write left destination entries", entries)
 	}
 }
