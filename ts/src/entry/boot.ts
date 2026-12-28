@@ -2,15 +2,13 @@ import type {AppStatus, Context, LaunchParams} from '../context'
 import {createClient} from '../client'
 import {nativeBridge} from '../mobile/index'
 import {dsmLaunchParamText, dsmLaunchURL, launchRoute} from '../launch'
-import {uiLocale} from '../i18n'
-import {appRefusal} from '../authorization/refusal'
-import {identityCopy} from '../identity/i18n'
 import {createSignInCache, fingerprint} from './cache'
 import type {EntryMode} from './check'
 import {createAppContext, entryLaunchParams, entryURLs, pathPagePrefix, statusEndpoint, statusFetch, type AppContextOptions} from './context'
-import {openInPlace} from './navigate'
+import {dsmLogout, openInPlace, ownAddress, signOutAndOpen} from './navigate'
 import {fetchEntryToken} from './token'
-import {readDsmLanguage} from './language'
+import {dsmLanguageHint, entryLocale, readDsmLanguages, type DsmLanguages} from './language'
+import {noticeActions, showEntryNotice, type EntryNoticeAction} from './notice'
 
 export interface EntryPageOptions extends AppContextOptions {
  root: HTMLElement
@@ -77,24 +75,6 @@ function markBounce(packageId: string, session: string) {
 }
 function clearBounce(packageId: string) {
  try {globalThis.sessionStorage?.removeItem(bounceKey(packageId))} catch {/* optional storage */}
-}
-/** The page shown instead of a second trip to DSM: the App's refusal copy for
- * an entry refusal, else the session or unavailable message. */
-function showUnavailable(root: HTMLElement, code: string | undefined, locale: string, displayName?: string) {
- const refusal = appRefusal({code}, locale, displayName)
- const identity = identityCopy(locale)
- const box = document.createElement('section')
- box.setAttribute('role', 'alert')
- box.dataset.synopkglandEntry = code ?? 'auth_unavailable'
- box.style.cssText = 'max-width:32rem;margin:0 auto;padding:15vh 16px 0;font:14px/1.5 system-ui,sans-serif'
- const title = document.createElement('h1')
- title.style.cssText = 'font-size:20px;margin:0 0 8px'
- title.textContent = refusal?.title ?? identity.failedTitle
- const message = document.createElement('p')
- message.textContent = refusal?.message ?? (code === 'session_required' ? identity.errors.session_required : identity.errors.auth_unavailable)
- box.append(title, message)
- root.lang = locale
- root.replaceChildren(box)
 }
 type Handoff = {v: 1; at: number; link?: string; intake?: string; short?: string; path?: string}
 const SHORT_PATH = /^\/[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -172,6 +152,9 @@ const handoffKey = (packageId: string) => `synopkgland.${packageId}.launch`
 function keepLaunch(packageId: string, link: string | undefined, intake: string | undefined, short: string | undefined, path?: string) {
  if(!link && !intake && !short && !path) return
  try {globalThis.sessionStorage?.setItem(handoffKey(packageId), JSON.stringify({v: 1, at: Date.now(), ...(link ? {link} : {}), ...(intake ? {intake} : {}), ...(short ? {short} : {}), ...(path ? {path} : {})}))} catch {/* optional storage */}
+}
+function dropLaunch(packageId: string) {
+ try {globalThis.sessionStorage?.removeItem(handoffKey(packageId))} catch {/* optional storage */}
 }
 function takeLaunch(packageId: string): Omit<Handoff, 'v' | 'at'> | undefined {
  try {
@@ -301,14 +284,58 @@ export async function bootEntryPage(options: EntryPageOptions): Promise<Context 
   landing.hash = launchRoute({route}) !== undefined ? at.hash : ''
   return landing.href
  }
+ // The DSM languages the session could read: the App's locale and the
+ // entry's own pages follow them (entryLocale).
+ let languages: DsmLanguages | undefined
+ // DSM's desktop is this origin's root where the page is surely on DSM's own
+ // server: no Application Portal declared, a page below the alias, a short
+ // path or a path page (only DSM's own server blocks have those), or DSM's
+ // own ports 5000/5001. Otherwise the root may be the App's own portal port
+ // or host name, which opens the App again, so the page leaves it out.
+ function dsmDesktop(): string | undefined {
+  return !options.portal || prefix !== '/' || short || pathPage || at.port === '5000' || at.port === '5001' ? `${at.origin}/` : undefined
+ }
+ // In a DSM window the desktop is around the page: it offers neither DSM's
+ // desktop nor a sign-out of the desktop's own session, which DSM's own
+ // account menu does; the window's close button is its way out.
+ function framed(): boolean {
+  try {return globalThis.top !== globalThis.self} catch {return true}
+ }
+ // The entry's own page instead of the App. A refused account can sign in
+ // with another one: DSM's logout with this session's token, then this
+ // page's own address (path only) opens, which takes DSM's sign-in and comes
+ // back. Nothing from the query or hash picks where it returns.
+ function showNotice(code: string | undefined, session: string | undefined, locale?: string) {
+  const inFrame = framed()
+  const desktop = inFrame ? undefined : dsmDesktop()
+  showEntryNotice(options.root, {code, displayName: options.displayName,
+   locale: locale ?? entryLocale({account: [languages?.account], dsmDefault: languages?.system}),
+   actions: noticeActions(code, {signedIn: !!session && !inFrame, dsm: !!desktop}),
+   run: (action: EntryNoticeAction) => {
+    if(action === 'dsm') return navigate(desktop!)
+    if(action === 'retry') return navigate(location.href)
+    createSignInCache(options.packageId).clear()
+    dropLaunch(options.packageId)
+    return signOutAndOpen(() => dsmLogout(request, urls.webApi, session!), ownAddress(location.href), navigate)
+   }})
+ }
  // A portal alias first, else DSM's App start; both keep the launch intent.
  // DSM that sends the tab straight back with the same sign-in (an account
  // the App refuses, a session DSM still accepts) would loop: the second
  // time this page says why instead.
  async function fallback(code: string | undefined, session: string | undefined): Promise<undefined> {
   const mark = session ? fingerprint(session) : ''
+  // A signed-in account the App refuses gains nothing from DSM's sign-in:
+  // DSM 7.4 answers it on the alias with its own sign-in form, without a
+  // word, and on its App start with the desktop. The page says why at once
+  // and offers another account itself.
+  if(session && (code === 'app_privilege_denied' || code === 'admin_required')) {
+   clearBounce(options.packageId)
+   showNotice(code, session)
+   return undefined
+  }
   if(bounced(options.packageId, mark)) {
-   showUnavailable(options.root, code, uiLocale(globalThis.navigator?.language || 'en'), options.displayName)
+   showNotice(code, session)
    return undefined
   }
   markBounce(options.packageId, mark)
@@ -351,17 +378,18 @@ export async function bootEntryPage(options: EntryPageOptions): Promise<Context 
  const cache = createSignInCache(options.packageId)
  const statusClient = () => createClient({endpoint: ingress ?? urls.cgi, requestTimeout: options.requestTimeout,
   fetch: ingress ? statusFetch(request, ingress, urls.cgi) : request, token: () => token})
- const dsmLanguage = () => readDsmLanguage(request, urls.webApi, token!, options.requestTimeout)
- const localeOf = (value: Account) => value.locale || uiLocale(value.lang || globalThis.navigator?.language || 'en')
+ const dsmLanguages = () => readDsmLanguages(request, urls.webApi, token!, options.requestTimeout)
+ const localeOf = (value: Account) => entryLocale({app: value.locale, account: [value.lang]})
  let account = cache.get('entry', token, isAccount)
  // A cached sign-in mounts without waiting; DSM's display language is still
  // read meanwhile and sent as the status hint, so a language changed in DSM,
  // or a cache written before the hint existed, does not stay in effect. An
  // unreadable language sends nothing and keeps the cached one.
- const recheck = account ? dsmLanguage().then(language => language === undefined ? undefined : readAccount(statusClient(), language).then(read => read.account)).catch(() => undefined) : undefined
+ const recheck = account ? dsmLanguages().then(dsmLanguageHint).then(language => language === undefined ? undefined : readAccount(statusClient(), language).then(read => read.account)).catch(() => undefined) : undefined
  let language: string | undefined
  if(!account) {
-  language = await dsmLanguage()
+  languages = await dsmLanguages()
+  language = dsmLanguageHint(languages)
   const read = await readAccount(statusClient(), language)
   account = read.account
   // app.status reserved for administrators in an App that admits users:
@@ -370,7 +398,7 @@ export async function bootEntryPage(options: EntryPageOptions): Promise<Context 
   else if(!(read.refusal === 'admin_required' && options.entry === 'app-privilege')) return fallback(read.refusal, token)
  }
  clearBounce(options.packageId)
- const locale = account ? localeOf(account) : uiLocale(language || globalThis.navigator?.language || 'en')
+ const locale = account ? localeOf(account) : entryLocale({account: [languages?.account], dsmDefault: languages?.system})
  // A launch kept across a sign-in comes back when this page carries none.
  const own = entryLaunchParams(at.search)
  const kept = takeLaunch(options.packageId)
@@ -432,7 +460,12 @@ export async function bootEntryPage(options: EntryPageOptions): Promise<Context 
  const touch = () => {touched = true}
  const untouch = () => {for(const type of USER_INPUT) globalThis.removeEventListener?.(type, touch, true)}
  if(recheck) for(const type of USER_INPUT) globalThis.addEventListener?.(type, touch, true)
- try {await options.mount(options.root, ctx)} catch(error) {untouch(); ctx.host.dispose(); throw error}
+ try {await options.mount(options.root, ctx)} catch(error) {
+  untouch(); ctx.host.dispose()
+  // The App threw while opening: say so, in the App's language, with a way out.
+  showNotice('mount_failed', token, locale)
+  throw error
+ }
  // A different language from DSM replaces the cached one, and the page
  // reloads once into it unless the user has started working; then the next
  // open shows it. The EntryGuard, not this display read, decides access.

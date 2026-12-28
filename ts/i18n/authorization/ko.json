@@ -51,5 +51,10 @@
   "authorization.app_privilege_denied.body": "관리자에게 제어판 > 응용 프로그램 권한에서 이 앱을 선택하고 편집을 클릭한 다음 내 계정 또는 그룹을 허용하도록 요청하십시오",
   "authorization.app_privilege_denied.namedBody": "관리자에게 제어판 > 응용 프로그램 권한에서 {package} 앱을 선택하고 편집을 클릭한 다음 내 계정 또는 그룹을 허용하도록 요청하십시오",
   "authorization.admin_required.title": "관리자 계정 필요",
-  "authorization.admin_required.body": "이 앱은 administrators 그룹의 구성원만 사용할 수 있습니다. 관리자 계정으로 여십시오"
+  "authorization.admin_required.body": "이 앱은 administrators 그룹의 구성원만 사용할 수 있습니다. 관리자 계정으로 여십시오",
+  "authorization.entry.switch_account": "다른 계정으로 로그인",
+  "authorization.entry.switch_account_note": "이 브라우저의 DSM에서도 로그아웃됩니다",
+  "authorization.entry.back_to_dsm": "DSM으로 돌아가기",
+  "authorization.entry.failed.title": "이 앱을 열 수 없습니다",
+  "authorization.entry.failed.body": "다시 시도하십시오. 문제가 계속되면 앱 개발자에게 문의하십시오"
 }

@@ -153,7 +153,7 @@ test('the plain portal panel renders the status and applies an alias', async () 
  await vi.waitFor(() => expect(element.querySelector('input')).not.toBeNull())
  expect(element.querySelector('input')!.value).toBe('example')
  element.querySelector('form')!.dispatchEvent(new Event('submit'))
- await vi.waitFor(() => expect(element.querySelector('a')?.getAttribute('href')).toBe('https://nas/example/'))
+ await vi.waitFor(() => expect(element.querySelector('a')?.getAttribute('href')).toBe('https://nas/example'))
  panel.dispose()
  expect(element.childElementCount).toBe(0)
  const reader = createPortalAccess({appId: 'SYNO.SDS.ExampleApp.Instance', defaultAlias: 'example', locale: 'zh-TW', location: {protocol: 'https:', host: 'nas'},

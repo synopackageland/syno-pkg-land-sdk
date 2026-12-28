@@ -51,5 +51,10 @@
   "authorization.app_privilege_denied.body": "請管理員到「控制台 > 應用程式權限」，選擇此 App 並按「編輯」，允許你的帳號或群組使用",
   "authorization.app_privilege_denied.namedBody": "請管理員到「控制台 > 應用程式權限」，選擇「{package}」並按「編輯」，允許你的帳號或群組使用",
   "authorization.admin_required.title": "需要管理員帳號",
-  "authorization.admin_required.body": "此 App 僅供 administrators 群組的成員使用。請使用管理員帳號開啟"
+  "authorization.admin_required.body": "此 App 僅供 administrators 群組的成員使用。請使用管理員帳號開啟",
+  "authorization.entry.switch_account": "用其他帳號登入",
+  "authorization.entry.switch_account_note": "這也會登出此瀏覽器中的 DSM",
+  "authorization.entry.back_to_dsm": "回到 DSM",
+  "authorization.entry.failed.title": "此 App 無法開啟",
+  "authorization.entry.failed.body": "請重試。若問題持續，請聯絡 App 的開發者"
 }

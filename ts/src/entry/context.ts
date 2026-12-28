@@ -1,13 +1,14 @@
 import {createClient, type SessionRetryOperation} from '../client'
 import type {CallOptions, Context, LaunchParams} from '../context'
 import {createDsmSession} from '../dsm/session.js'
-import {format, uiLocale, type Message} from '../i18n'
+import {format, type Message} from '../i18n'
 import {createNativeHost, nativeLaunchParams, onNativeLaunch} from '../mobile/index'
 import {createPortalAccess} from '../portal/access'
 import {createIngressRoute} from '../ingress-route.js'
 import {createSignInCache} from './cache'
 import {dsmLinkOpener, withDsmLinks} from './dsm-links'
-import {openInPlace} from './navigate'
+import {openInPlace, signOutAndOpen} from './navigate'
+import {entryLocale} from './language'
 
 export interface AppContextOptions extends Partial<Omit<Context, 'call' | 'batch' | 'files' | 'portal'>> {
  packageId: string
@@ -121,7 +122,7 @@ export function createAppContext(options: AppContextOptions): Context {
  const clients = route && {status: viaIngress(route.status), cgi: client, business: viaIngress(route.business)}
  const call: Context['call'] = route && clients ? <T,>(method: string, params?: Record<string, unknown>, callOptions?: CallOptions) =>
   clients[route.route(method)].call<T>(method, params, callOptions) : client.call
- const locale = options.locale || uiLocale(options.lang || globalThis.navigator?.language || 'en')
+ const locale = entryLocale({app: options.locale, account: [options.lang]})
  const webApi: NonNullable<Context['webApi']> = options.webApi ?? (async (api, method, version, params) => {
   const body = new URLSearchParams({api, method, version: String(version)})
   for(const [key, value] of Object.entries(params)) body.set(key, typeof value === 'string' ? value : JSON.stringify(value))
@@ -149,7 +150,7 @@ export function createAppContext(options: AppContextOptions): Context {
    // opens the App again; a portal alias shows the App's branded sign-in.
    // Either keeps the App's route. DSM's origin root would leave the user on
    // the desktop instead, and on a portal's own port it is the App again.
-   void webApi('SYNO.API.Auth', 'logout', 6, {}).catch(() => {}).finally(() => {navigate(location.href)})
+   void signOutAndOpen(() => webApi('SYNO.API.Auth', 'logout', 6, {}), location.href, navigate)
    return {status: 'requested'} as const
   }} : {}),
   dispose() {for(const dispose of [...launchDisposers]) dispose(); baseHost.dispose()},

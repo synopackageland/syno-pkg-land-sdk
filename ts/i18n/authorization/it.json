@@ -51,5 +51,10 @@
   "authorization.app_privilege_denied.body": "Chiedere a un amministratore di aprire Pannello di controllo > Privilegi applicazione, selezionare questa app, fare clic su Modifica e consentire il proprio account o gruppo",
   "authorization.app_privilege_denied.namedBody": "Chiedere a un amministratore di aprire Pannello di controllo > Privilegi applicazione, selezionare «{package}», fare clic su Modifica e consentire il proprio account o gruppo",
   "authorization.admin_required.title": "Account amministratore richiesto",
-  "authorization.admin_required.body": "Questa app è disponibile solo ai membri del gruppo administrators. Aprirla con un account amministratore"
+  "authorization.admin_required.body": "Questa app è disponibile solo ai membri del gruppo administrators. Aprirla con un account amministratore",
+  "authorization.entry.switch_account": "Accedi con un altro account",
+  "authorization.entry.switch_account_note": "In questo modo si esce anche da DSM in questo browser",
+  "authorization.entry.back_to_dsm": "Torna a DSM",
+  "authorization.entry.failed.title": "Impossibile aprire questa app",
+  "authorization.entry.failed.body": "Riprovare. Se il problema persiste, contattare lo sviluppatore dell'app"
 }

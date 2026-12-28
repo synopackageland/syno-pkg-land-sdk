@@ -42,7 +42,9 @@ export function createPortalAccess(options:PortalOptions):PortalAccess{
   const out:PortalStatus={state,canManage:managed===true,controlPanel:managed!==undefined,defaultAlias:options.defaultAlias}
   if(state==='active'&&alias){
    out.alias=alias
-   out.url=`${options.location.protocol}//${options.location.host}/${encodeURIComponent(alias)}/`
+   // The short form: DSM's nginx answers it with a 301 to /<alias>/, and both
+   // open the App (DSM 7.4.1).
+   out.url=`${options.location.protocol}//${options.location.host}/${encodeURIComponent(alias)}`
   }
   return out
  }

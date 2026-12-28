@@ -51,5 +51,10 @@
   "authorization.app_privilege_denied.body": "Ask an administrator to open Control Panel > Application Privileges, select this app and click Edit, then allow your account or group",
   "authorization.app_privilege_denied.namedBody": "Ask an administrator to open Control Panel > Application Privileges, select {package} and click Edit, then allow your account or group",
   "authorization.admin_required.title": "Administrator account required",
-  "authorization.admin_required.body": "This app is only available to members of the administrators group. Open it with an administrator account"
+  "authorization.admin_required.body": "This app is only available to members of the administrators group. Open it with an administrator account",
+  "authorization.entry.switch_account": "Sign in with another account",
+  "authorization.entry.switch_account_note": "This also signs you out of DSM in this browser",
+  "authorization.entry.back_to_dsm": "Back to DSM",
+  "authorization.entry.failed.title": "This app could not open",
+  "authorization.entry.failed.body": "Try again. If this continues, contact the app's developer"
 }

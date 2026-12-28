@@ -6,9 +6,12 @@ export const uiLocales:readonly UiLocale[]=['en','zh-TW','zh-CN','ja','ko','de',
 const aliases:Record<string,UiLocale>=dsmLocales
 
 /** The built-in UI locale (shared by these catalogs and the UI's own text) for a DSM or BCP-47 language tag. */
-export function uiLocale(locale:string):UiLocale{
+export function uiLocale(locale:string):UiLocale{return shippedUiLocale(locale)??'en'}
+
+/** The built-in UI locale for a tag, or undefined when the SDK ships none for it. */
+export function shippedUiLocale(locale:string):UiLocale|undefined{
  const normalized=locale.replaceAll('_','-')
- return [aliases[normalized]??normalized,normalized.split('-')[0]!].find((key):key is UiLocale=>uiLocales.includes(key as UiLocale))??'en'
+ return [aliases[normalized]??normalized,normalized.split('-')[0]!].find((key):key is UiLocale=>uiLocales.includes(key as UiLocale))
 }
 
 /** The catalogs of one capability by locale, typed by its en catalog. Each

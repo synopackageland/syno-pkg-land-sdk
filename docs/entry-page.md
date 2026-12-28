@@ -95,13 +95,61 @@ DSM display language when DSM answered it, and nothing is cached. With
 `entry: admin-only`, or without `entry`, `admin_required` stays a refusal and
 non-administrators are not mounted.
 
-DSM may send the tab straight back to the entry page, for example for an
-account the App refuses while DSM still accepts the session. The boot keeps a
+A signed-in account the App refuses (`app_privilege_denied`, or
+`admin_required` where it is a refusal) does not go to DSM: DSM's sign-in
+cannot change that account, and on DSM 7.4.1 DSM's App start shows such an
+account the desktop and the alias shows it DSM's sign-in form, both without a
+reason. The entry shows its no-access page at once instead (see
+[The entry's own pages](#the-entrys-own-pages)).
+
+DSM may send the tab straight back to the entry page, for example for a
+session the App does not accept while DSM still does. The boot keeps a
 one-shot mark in `sessionStorage` when it leaves for DSM; a return with the
 same sign-in (or still none) within `ENTRY_BOUNCE_WINDOW_MS` (60 s) shows why
 the App cannot open (the App's refusal copy, or the session or unavailable
 message) instead of leaving again. A reload, a new sign-in or a later return
 goes to DSM once more.
+
+### The entry's own pages
+
+Instead of the App the entry can show one page of its own, in the language
+`entryLocale` picks (see [Display language](#display-language)). Each has a
+way out, as native buttons in a row that wraps on a phone (44 px high, the
+browser's own focus ring and keys):
+
+| Page | `data-synopkgland-entry` | Actions |
+| --- | --- | --- |
+| No access (`app_privilege_denied`), Administrator account required (`admin_required`) | the code | Sign in with another account, Back to DSM |
+| Sign in to DSM (`session_required`), sign-in unavailable (`auth_unavailable`) | the code | Try again, Back to DSM |
+| This app could not open (`mount` threw; the boot still rejects) | `mount_failed` | Try again, Back to DSM |
+
+- **Sign in with another account** sends DSM's own logout (`SYNO.API.Auth`
+  `logout`, POST to the page's `webapi/entry.cgi` with the session's token in
+  `X-SYNO-TOKEN`, never in a URL), clears the package's sign-in cache and the
+  launch kept for DSM's sign-in, and then opens the page's own address
+  without its query and hash. That page has no session, so it takes DSM's
+  sign-in as on a first open (the portal alias or DSM's App start) and opens
+  the App after it. The return address is built from the page's own URL;
+  nothing in the query, the hash or another site can choose it. DSM's logout
+  ends the session this browser holds for the address, so DSM's desktop in
+  other tabs on the same address is signed out too; the page says so under
+  the button. It opens the page even when DSM does not answer the logout.
+- **Back to DSM** opens DSM's desktop, this origin's root, in the same tab.
+  The page offers it only where the root is surely DSM: no `portal` declared,
+  a page below the alias, a short path or a path page, or DSM's own ports
+  5000 and 5001. An App with `portal` opened at the origin root on another
+  port or host name may be on its own Application Portal port or host name,
+  whose root opens the App again; there the action is left out.
+- **Try again** reloads the page, which tries DSM once more.
+- In a DSM window (a frame), DSM's desktop is around the page: it offers
+  neither action for a refused account. DSM's account menu signs out, and the
+  window's close button closes it.
+
+The loading state draws nothing (the App mounts into an empty root), so it
+has no text to translate. The fixed entry page the CLI writes says "This
+page needs JavaScript" and "This page is not available. Reload to try
+again" in English before the SDK runs; its bytes never change under the same
+file name.
 
 With `portal`, it first probes the alias (`/<alias>/`, or the
 entry's own alias prefix). An active alias shows the App's branded DSM sign-in
@@ -373,6 +421,16 @@ the open page stays and the next open shows the new language. An unreadable
 DSM language or a failed status keeps the cached language and fails nothing.
 So a cache written before the hint existed, or before the user changed DSM's
 display language, follows DSM on the next open.
+
+In the browser, `entryLocale` (in `ts/src/entry/language.ts`) makes the one
+decision for the App's `ctx.locale` and for every page of the entry itself:
+the locale `app.status` answered, else the account's DSM language (the
+status's `lang`, or the account's own DSM setting read in step 1), else DSM's
+default (the system language, when the page could read it: with a session
+and for administrators; DSM shows nothing of it without a session), else the
+browser. A DSM language without an SDK locale is skipped. So a refused
+account sees the no-access page in its DSM language, and a page without any
+session in the browser's.
 
 A non-nil `api.AppLanguage` replaces steps 1–2 with the App's own preference
 (a DSM code or a BCP 47 tag). It receives the request; an empty result or an

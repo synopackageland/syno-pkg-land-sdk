@@ -107,7 +107,7 @@ test('an administrator removes the entry',async()=>{
 // Removing the alias also removes the relative CGI route of the page using it.
 test('removal from the alias page requires confirmation and gives desktop recovery instead of enable',async()=>{
  window.history.replaceState({},'', '/demo/')
- const v=mountEntry({...active,url:`${window.location.origin}/demo/`,entry:'registered'},{...inactive,entry:'unregistered'})
+ const v=mountEntry({...active,url:`${window.location.origin}/demo`,entry:'registered'},{...inactive,entry:'unregistered'})
  try{
   await settle()
   v.button('unregister')!.click();await settle()
@@ -125,7 +125,7 @@ test('removal from the alias page requires confirmation and gives desktop recove
 })
 test('a lost removal reply on the alias page gives uncertain desktop recovery without claiming success',async()=>{
  window.history.replaceState({},'', '/demo/')
- const v=mountEntry({...active,url:`${window.location.origin}/demo/`,entry:'registered'},{...inactive,state:'unavailable'})
+ const v=mountEntry({...active,url:`${window.location.origin}/demo`,entry:'registered'},{...inactive,state:'unavailable'})
  v.unregister.mockRejectedValue({code:'PORTAL_FAILED'})
  try{
   await settle();v.button('unregister')!.click();await settle()
@@ -138,7 +138,7 @@ test('a lost removal reply on the alias page gives uncertain desktop recovery wi
 })
 test('a desktop page or a different alias does not need the page-loss confirmation',async()=>{
  window.history.replaceState({},'', '/demo-other/')
- const v=mountEntry({...active,url:`${window.location.origin}/demo/`,entry:'registered'},{...inactive,entry:'unregistered'})
+ const v=mountEntry({...active,url:`${window.location.origin}/demo`,entry:'registered'},{...inactive,entry:'unregistered'})
  try{
   await settle();v.button('unregister')!.click();await settle()
   expect(v.unregister).toHaveBeenCalledOnce()
@@ -146,9 +146,18 @@ test('a desktop page or a different alias does not need the page-loss confirmati
   expect(v.button('register')).toBeDefined()
  }finally{v.done()}
 })
+test.each([['/demo',true],['/demo/',true],['/demo/webman/3rdparty/x/app/launch.html',true],['/demo-other',false],['/demox/',false]])('the alias page %s, with or without its slash, asks before removal: %s',async(page,asks)=>{
+ window.history.replaceState({},'', page)
+ const v=mountEntry({...active,url:`${window.location.origin}/demo`,entry:'registered'},{...inactive,entry:'unregistered'})
+ try{
+  await settle();v.button('unregister')!.click();await settle()
+  expect(document.querySelector('[role="dialog"]')!==null).toBe(asks)
+  expect(v.unregister).toHaveBeenCalledTimes(asks?0:1)
+ }finally{v.done()}
+})
 test('desktop recovery is immediate while removal has no reply and survives a settings remount',async()=>{
  window.history.replaceState({},'', '/demo/')
- const initial={...active,url:`${window.location.origin}/demo/`,entry:'registered'} as const
+ const initial={...active,url:`${window.location.origin}/demo`,entry:'registered'} as const
  const portal:PortalAccess={messages:new Proxy({},{get:(_,k)=>String(k)}),status:vi.fn(async()=>initial),apply:async()=>initial,disable:async()=>inactive,
   unregister:()=>new Promise(()=>{}),openControlPanel(){}}
  const root=document.createElement('div');document.body.append(root)

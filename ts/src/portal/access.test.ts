@@ -44,7 +44,7 @@ test("an administrator manages the alias with DSM's own API, prefilled with the 
 
 test('an active alias becomes a link on the NAS address the user is on',async()=>{
  const {portal}=access({admin:true,dsm:dsm({id:APP,alias:'my-app',additional:{default_setting:{alias:'hellogo'}}})})
- expect(await portal.status()).toEqual({state:'active',alias:'my-app',url:'https://nas.example:5001/my-app/',canManage:true,controlPanel:true,defaultAlias:'hellogo'})
+ expect(await portal.status()).toEqual({state:'active',alias:'my-app',url:'https://nas.example:5001/my-app',canManage:true,controlPanel:true,defaultAlias:'hellogo'})
 })
 
 test("DSM's alias errors come back as portal error codes",async()=>{
@@ -71,7 +71,7 @@ test("without DSM's portal API or registration an administrator gets only the Co
 
 test('an ordinary user reads the alias only through the package backend and cannot manage it',async()=>{
  const active=access({admin:false,backend:()=>({state:'active',alias:'my-app'})})
- expect(await active.portal.status()).toEqual({state:'active',alias:'my-app',url:'https://nas.example:5001/my-app/',canManage:false,controlPanel:false,defaultAlias:'hellogo'})
+ expect(await active.portal.status()).toEqual({state:'active',alias:'my-app',url:'https://nas.example:5001/my-app',canManage:false,controlPanel:false,defaultAlias:'hellogo'})
  expect(active.calls).toEqual(['portal.status'])
  expect(active.sent).toEqual([])
  await expect(active.portal.apply('other')).rejects.toEqual(code('admin_required'))
@@ -113,14 +113,14 @@ test('below DSM 7.2 an administrator registers the missing entry before any alia
 
 test("below DSM 7.2 a registered entry is managed with DSM's own API and can be removed",async()=>{
  const {portal,calls}=entryAccess({admin:true,entry:'registered',dsm:dsm({id:APP,alias:'my-app',additional:{default_setting:{alias:'hellogo'}}})})
- expect(await portal.status()).toEqual({state:'active',alias:'my-app',url:'https://nas.example:5001/my-app/',canManage:true,controlPanel:true,defaultAlias:'hellogo',entry:'registered'})
+ expect(await portal.status()).toEqual({state:'active',alias:'my-app',url:'https://nas.example:5001/my-app',canManage:true,controlPanel:true,defaultAlias:'hellogo',entry:'registered'})
  await portal.unregister!()
  expect(calls.slice(-2)).toEqual(['portal.unregister','portal.status'])
 })
 
 test('below DSM 7.2 a half-removed entry asks the administrator to remove it again',async()=>{
  const {portal,sent}=entryAccess({admin:true,entry:'cleanup-required',state:'active',alias:'my-app',dsm:dsm({id:APP})})
- expect(await portal.status()).toEqual({state:'active',alias:'my-app',url:'https://nas.example:5001/my-app/',canManage:true,controlPanel:true,defaultAlias:'hellogo',entry:'cleanup-required'})
+ expect(await portal.status()).toEqual({state:'active',alias:'my-app',url:'https://nas.example:5001/my-app',canManage:true,controlPanel:true,defaultAlias:'hellogo',entry:'cleanup-required'})
  expect(sent).toEqual([])
 })
 
@@ -130,7 +130,7 @@ test('below DSM 7.2 an unknown entry or failed change reads as unavailable or PO
  for(const [failure,expected] of [['PORTAL_FAILED','PORTAL_FAILED'],['ADMIN_REQUIRED','admin_required'],['EXECUTOR_UNAVAILABLE','PORTAL_FAILED']] as const)
   await expect(entryAccess({admin:true,entry:'unregistered',change:()=>{throw {code:failure}}}).portal.register!(),failure).rejects.toEqual(code(expected))
  const user=entryAccess({admin:false,entry:'registered',state:'active',alias:'my-app'})
- expect(await user.portal.status()).toEqual({state:'active',alias:'my-app',url:'https://nas.example:5001/my-app/',canManage:false,controlPanel:false,defaultAlias:'hellogo'})
+ expect(await user.portal.status()).toEqual({state:'active',alias:'my-app',url:'https://nas.example:5001/my-app',canManage:false,controlPanel:false,defaultAlias:'hellogo'})
  await expect(user.portal.register!()).rejects.toEqual(code('admin_required'))
  expect(user.calls).toEqual(['portal.status'])
 })

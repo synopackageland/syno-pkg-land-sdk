@@ -27,7 +27,10 @@ function show(next:PortalStatus){
  // A portal's relative API routes disappear with its alias. Match the actual
  // active URL, not fullPage (which also includes DSM's ?standalone launch).
  if(next.url){
-  try{const url=new URL(next.url);usesEntry ||= url.origin===window.location.origin&&window.location.pathname.startsWith(url.pathname)}catch{/* no usable portal URL */}
+  try{
+   const url=new URL(next.url),folder=url.pathname.replace(/\/?$/,'/'),page=window.location.pathname
+   usesEntry ||= url.origin===window.location.origin&&(page===folder.slice(0,-1)||page.startsWith(folder))
+  }catch{/* no usable portal URL */}
  }
 }
 const last=props.portal.lastStatus?.()

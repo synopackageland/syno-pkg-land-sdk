@@ -51,5 +51,10 @@
   "authorization.app_privilege_denied.body": "请管理员前往控制面板 > 应用程序权限，选择此 App 并点击编辑，允许你的账号或群组使用",
   "authorization.app_privilege_denied.namedBody": "请管理员前往控制面板 > 应用程序权限，选择“{package}”并点击编辑，允许你的账号或群组使用",
   "authorization.admin_required.title": "需要管理员账号",
-  "authorization.admin_required.body": "此 App 仅供 administrators 群组的成员使用。请使用管理员账号打开"
+  "authorization.admin_required.body": "此 App 仅供 administrators 群组的成员使用。请使用管理员账号打开",
+  "authorization.entry.switch_account": "用其他账号登录",
+  "authorization.entry.switch_account_note": "这也会退出此浏览器中的 DSM",
+  "authorization.entry.back_to_dsm": "返回 DSM",
+  "authorization.entry.failed.title": "此 App 无法打开",
+  "authorization.entry.failed.body": "请重试。如果问题持续，请联系 App 的开发者"
 }
