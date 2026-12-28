@@ -465,13 +465,21 @@ and timeouts warn and permit lifecycle to continue. Write/validation failures
 remain errors. Delegate hooks attempt worker stop first; a worker stop failure
 warns and still requests executor pause/purge.
 
-The monitor polls every 500 ms with bounded regular-file reads, accepting only
-exact start/stop/purge (optionally one trailing newline). Invalid values are
+The monitor reads the mailbox and package identity with bounded regular-file
+reads, accepting only exact start/stop/purge (optionally one trailing newline).
+On Linux it waits on an inotify watch of the package directory and the mailbox
+directory (the nearest existing ancestor while one is missing), re-adds the
+watches by path after every wake, and reads again on any change, at least every
+30 s, and at once after a request. Event bursts read at most once per 500 ms
+after four immediate reads, so App writes cannot raise the read rate above the
+former polling. If inotify cannot be set up (no instance or watch left, a file
+system without it, a symlink as the final directory), it polls every 500 ms as
+before. Every read runs the same checks. Invalid values are
 ignored and logged without logging contents. The preuninst `purge` mailbox is
 handled immediately; cleanup completes asynchronously. Package directory/INFO
 identity absence is a fallback: the monitor pauses the socket and requests,
 retains runtime/delegations/tasks, and purges only after 10 continuous minutes of
-confirmed absence, even while paused. Every poll checks again; a valid identity
+confirmed absence, even while paused (the safety read can add up to 30 s). Every read checks again; a valid identity
 resets the timer, and an unreadable path cannot count as confirmed absence.
 Reappearance re-reads the mailbox, including an unchanged `start`: matching pins
 resume, changed pins stay paused for administrator approval, `stop` stays paused,

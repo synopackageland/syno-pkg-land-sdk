@@ -69,6 +69,29 @@ func transientReadiness(err error) bool {
 	return err != nil && (readinessPhase(err) == "COMPOSE_TCP_NOT_READY" || readinessPhase(err) == "COMPOSE_HEALTH_NOT_READY")
 }
 
+const (
+	// healthFast is the probe cadence before the first healthy answer and from
+	// the first failure on, as before this cadence existed.
+	healthFast = time.Second
+	// healthSteady +/- healthJitter is the cadence while the App answers
+	// healthy. Jitter keeps the supervisors of several packages from waking
+	// together. Child exit does not wait for it: the supervisor waits on the child.
+	healthSteady = 5 * time.Second
+	healthJitter = 500 * time.Millisecond
+)
+
+// probeDelay is the wait from now until the next availability probe, counted
+// from the start of the probe that just ended. A failed probe returns to the
+// one-second cadence at once; a probe that outlasted the cadence repeats at once.
+// random(n) returns a duration in [0, n).
+func probeDelay(started, now time.Time, healthy bool, random func(time.Duration) time.Duration) time.Duration {
+	every := healthFast
+	if healthy {
+		every = healthSteady - healthJitter + random(2*healthJitter)
+	}
+	return max(0, started.Add(every).Sub(now))
+}
+
 type healthWindow struct{ failedAt time.Time }
 
 func (w *healthWindow) observe(now time.Time, err error, budget time.Duration) bool {
