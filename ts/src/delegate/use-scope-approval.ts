@@ -91,7 +91,7 @@ export function useScopeApproval(props:{readonly admin:boolean;readonly locale?:
  const refresh=()=>reload()
  async function authorize(){
   if(!props.admin||busy.value||!password.value||!canConfirm.value||error.value)return
-  busy.value=true;error.value=false;failure.value=undefined;const entered=password.value,requestedScope=chosen.value;password.value=''
+  busy.value=true;error.value=false;failure.value=undefined;const entered=password.value;let requestedScope=chosen.value;password.value=''
   confirming.value=true
   try{
    let next=dynamic.value?await setup.authorize(entered,chosen.value):await setup.authorize(entered)
@@ -102,7 +102,9 @@ export function useScopeApproval(props:{readonly admin:boolean;readonly locale?:
    await load(next)
    // After a reinstall the approval can end before the share is confirmed;
    // confirm it in this submit. A refused password is never sent again.
-   if(!disposed&&dynamic.value&&next.state==='ready'&&needsScope.value){next=await setup.authorize(entered,chosen.value);await load(next)}
+   // The share it confirms is the one asked for, also when the scope could
+   // not be read before the submit (a package still starting).
+   if(!disposed&&dynamic.value&&next.state==='ready'&&needsScope.value){requestedScope=chosen.value;next=await setup.authorize(entered,requestedScope);await load(next)}
    // The window can stop waiting before the scope's root task lands: read it back before calling it failed.
    if(next.state!=='ready'&&next.requested&&await landed(next.requested)){next=await setup.status();await load(next)}
    // Approved, yet the executor did not come up: say so instead of showing the form again.
