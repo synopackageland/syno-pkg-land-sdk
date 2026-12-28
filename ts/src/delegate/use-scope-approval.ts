@@ -57,6 +57,10 @@ export function useScopeApproval(props:{readonly admin:boolean;readonly locale?:
    // Failed approval can leave no executor to read. Its scheduler refusal is
    // still the useful result; absence of a file scope must not hide it.
    if(next.state!=='ready'&&(e as {code?:string})?.code==='EXECUTOR_UNAVAILABLE'){scope.value=undefined;return}
+   // The status needs approval (the window read DSM's tasks): a package that
+   // starts or stops still needs it, so the scope read's lifecycle refusal
+   // does not replace that status. The scope stays as last read.
+   if(next.state==='needs-admin-approval'&&appLifecycle(e))return
    throw e
   }
   if(disposed)return
@@ -80,7 +84,8 @@ export function useScopeApproval(props:{readonly admin:boolean;readonly locale?:
   if(!props.admin||busy.value||disposed)return
   busy.value=true;error.value=false;failure.value=undefined
   try{await load(approved)}
-  catch(e){if(!disposed){const next=lifecycleStatus(e);if(next){status.value=next;scope.value=undefined}else error.value=true}}
+  // The scope stays as last read: an approval form that is open keeps its choice.
+  catch(e){if(!disposed){const next=lifecycleStatus(e);if(next)status.value=next;else error.value=true}}
   finally{if(!disposed)busy.value=false}
  }
  const refresh=()=>reload()

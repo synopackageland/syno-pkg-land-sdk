@@ -62,10 +62,18 @@ type Client struct {
 	// stopped. Work right after a start waits for the executor; status probes
 	// report APP_STARTING immediately when it is not listening yet.
 	Mailbox string
+	// approvalState is the root-only directory that the root task of every
+	// approval creates (Local sets it). Confirmed absent, the package was
+	// never approved and a start has no executor to wait for; see
+	// neverApproved. A Client built another way keeps the start grace.
+	approvalState string
 }
 
 // StartGrace is how long after a package start a client waits for its
-// executor to listen: the executor reads the mailbox every half second.
+// executor to listen: the executor reads the mailbox every half second. It
+// is the shared operation allowance (5 minutes): a start runs the root boot
+// steps before the executor listens. A package that was never approved gets
+// no grace (neverApproved).
 const StartGrace = runtimebudget.Operation
 
 // ExecutorClient keeps the session/staging bridge independent of transport.
@@ -78,12 +86,13 @@ var _ ExecutorClient = (*Client)(nil)
 
 // Local is the package's executor; it reads the package's lifecycle mailbox
 // (Mailbox), so a stopped or starting package answers APP_STOPPED or
-// APP_STARTING.
+// APP_STARTING, and one that was never approved EXECUTOR_UNAVAILABLE at once.
 func Local(packageID string) *Client {
 	return &Client{
-		Socket:  "/run/synopkgland/" + packageID + "/executor.sock",
-		Timeout: ExecutorTimeout,
-		Mailbox: "/var/packages/" + packageID + "/var/executor",
+		Socket:        "/run/synopkgland/" + packageID + "/executor.sock",
+		Timeout:       ExecutorTimeout,
+		Mailbox:       "/var/packages/" + packageID + "/var/executor",
+		approvalState: approvalStateBase + "/" + packageID,
 	}
 }
 
@@ -368,9 +377,10 @@ func decodeReply(line []byte, result any) error {
 // answering. Work after a recent start waits for the executor to listen, and
 // ends APP_STARTING. Status only probes once, reporting APP_STARTING from the
 // recent mailbox request without waiting or changing the work allowance.
-// A protected policy comparison
-// indicating pending approval returns EXECUTOR_UNAVAILABLE without waiting
-// for a socket that cannot open until approval. Neither sent a byte.
+// A protected policy comparison indicating pending approval, or a package
+// that was never approved (neverApproved), returns EXECUTOR_UNAVAILABLE
+// without waiting for a socket that cannot open until approval. None sent a
+// byte.
 func (c *Client) dial(ctx context.Context, waitForStart bool) (net.Conn, error) {
 	if action, _ := c.lifecycle(); action == "stop" {
 		return nil, fail(CodeAppStopped)
@@ -389,6 +399,8 @@ func (c *Client) dial(ctx context.Context, waitForStart bool) (net.Conn, error) 
 			return nil, fail(CodeExecutorUnavailable)
 		case action != "start":
 			return nil, err
+		case neverApproved(c):
+			return nil, fail(CodeExecutorUnavailable)
 		case !waitForStart && left > 0:
 			return nil, fail(CodeAppStarting)
 		case left <= 0 && waited:
