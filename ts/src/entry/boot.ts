@@ -325,6 +325,15 @@ export async function bootEntryPage(options: EntryPageOptions): Promise<Context 
  // time this page says why instead.
  async function fallback(code: string | undefined, session: string | undefined): Promise<undefined> {
   const mark = session ? fingerprint(session) : ''
+  // A signed-in account the App refuses gains nothing from DSM's sign-in:
+  // DSM 7.4 answers it on the alias with its own sign-in form, without a
+  // word, and on its App start with the desktop. The page says why at once
+  // and offers another account itself.
+  if(session && (code === 'app_privilege_denied' || code === 'admin_required')) {
+   clearBounce(options.packageId)
+   showNotice(code, session)
+   return undefined
+  }
   if(bounced(options.packageId, mark)) {
    showNotice(code, session)
    return undefined

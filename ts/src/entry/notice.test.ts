@@ -30,13 +30,13 @@ const boot = (request: typeof globalThis.fetch, extra: Record<string, unknown> =
  const mount = vi.fn<(root: HTMLElement, ctx: Context) => unknown>()
  return {navigate, mount, done: bootEntryPage({packageId: 'ExampleApp', build: 'b', token: 'sign-in', root: root(), fetch: request, navigate, mount, displayName: 'Example', ...extra})}
 }
-/** The refusal the second time DSM sends the tab straight back. */
+/** A signed-in account the App refuses: the page shows at once, without DSM. */
 async function refused(request: typeof globalThis.fetch, extra: Record<string, unknown> = {}) {
- await boot(request, extra).done
- const second = boot(request, extra)
- expect(await second.done).toBeUndefined()
- expect(second.mount).not.toHaveBeenCalled()
- return second
+ const opened = boot(request, extra)
+ expect(await opened.done).toBeUndefined()
+ expect(opened.mount).not.toHaveBeenCalled()
+ expect(opened.navigate).not.toHaveBeenCalled()
+ return opened
 }
 const buttons = () => Array.from(root().querySelectorAll<HTMLButtonElement>('button'))
 const action = (name: string) => root().querySelector<HTMLButtonElement>(`button[data-synopkgland-action="${name}"]`)

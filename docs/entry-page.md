@@ -95,8 +95,15 @@ DSM display language when DSM answered it, and nothing is cached. With
 `entry: admin-only`, or without `entry`, `admin_required` stays a refusal and
 non-administrators are not mounted.
 
-DSM may send the tab straight back to the entry page, for example for an
-account the App refuses while DSM still accepts the session. The boot keeps a
+A signed-in account the App refuses (`app_privilege_denied`, or
+`admin_required` where it is a refusal) does not go to DSM: DSM's sign-in
+cannot change that account, and on DSM 7.4.1 DSM's App start shows such an
+account the desktop and the alias shows it DSM's sign-in form, both without a
+reason. The entry shows its no-access page at once instead (see
+[The entry's own pages](#the-entrys-own-pages)).
+
+DSM may send the tab straight back to the entry page, for example for a
+session the App does not accept while DSM still does. The boot keeps a
 one-shot mark in `sessionStorage` when it leaves for DSM; a return with the
 same sign-in (or still none) within `ENTRY_BOUNCE_WINDOW_MS` (60 s) shows why
 the App cannot open (the App's refusal copy, or the session or unavailable

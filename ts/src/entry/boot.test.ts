@@ -392,13 +392,27 @@ test('a slow attempt is never failed by a retry clock', async () => {
  ctx!.host.dispose()
 })
 
-test.each(['session_required', 'app_privilege_denied', 'admin_required'])('a %s refusal falls back at once without a retry', async code => {
+test('a session_required refusal falls back to DSM at once without a retry', async () => {
  const opts = options()
- const request = vi.fn<typeof globalThis.fetch>(async () => reply(code))
+ const request = vi.fn<typeof globalThis.fetch>(async () => reply('session_required'))
  expect(await bootEntryPage({...opts, fetch: request})).toBeUndefined()
  expect(statusCalls(request)).toBe(1)
  expect(opts.mount).not.toHaveBeenCalled()
  expect(opts.navigate).toHaveBeenCalledOnce()
+})
+
+// DSM's sign-in cannot help a signed-in account the App refuses: on DSM 7.4
+// the alias shows DSM's sign-in form and the App start shows the desktop,
+// both without a word. The page says why at once.
+test.each(['app_privilege_denied', 'admin_required'])('a signed-in %s refusal shows the page at once, without a retry or DSM', async code => {
+ const opts = options()
+ const request = vi.fn<typeof globalThis.fetch>(async () => reply(code))
+ expect(await bootEntryPage({...opts, entry: 'admin-only', fetch: request, portal: {defaultAlias: 'example'}})).toBeUndefined()
+ expect(statusCalls(request)).toBe(1)
+ expect(opts.mount).not.toHaveBeenCalled()
+ expect(opts.navigate).not.toHaveBeenCalled()
+ expect(request.mock.calls.some(([, init]) => init?.method === 'GET')).toBe(false)
+ expect(root().querySelector('[role="alert"]')?.getAttribute('data-synopkgland-entry')).toBe(code)
 })
 
 test('an App that admits users mounts a non-admin whose app.status is reserved for administrators', async () => {
@@ -423,11 +437,11 @@ test.each([['admin-only'], [undefined]] as const)('entry %s keeps admin_required
  const request = vi.fn<typeof globalThis.fetch>(async () => reply('admin_required'))
  expect(await bootEntryPage({...opts, ...(entry ? {entry} : {}), fetch: request})).toBeUndefined()
  expect(opts.mount).not.toHaveBeenCalled()
- expect(opts.navigate).toHaveBeenCalledOnce()
+ expect(root().querySelector('[role="alert"]')?.getAttribute('data-synopkgland-entry')).toBe('admin_required')
 })
 
 test('DSM sending the tab straight back with the same sign-in shows the refusal instead of looping', async () => {
- const request = vi.fn<typeof globalThis.fetch>(async () => reply('admin_required'))
+ const request = vi.fn<typeof globalThis.fetch>(async () => reply('session_required'))
  const first = options()
  await bootEntryPage({...first, entry: 'admin-only', fetch: request})
  expect(first.navigate).toHaveBeenCalledOnce()
@@ -436,7 +450,7 @@ test('DSM sending the tab straight back with the same sign-in shows the refusal 
  expect(await bootEntryPage({...second, entry: 'admin-only', fetch: request})).toBeUndefined()
  expect(second.navigate).not.toHaveBeenCalled()
  expect(second.mount).not.toHaveBeenCalled()
- expect(root().querySelector('[role="alert"]')?.getAttribute('data-synopkgland-entry')).toBe('admin_required')
+ expect(root().querySelector('[role="alert"]')?.getAttribute('data-synopkgland-entry')).toBe('session_required')
  expect(root().textContent).not.toBe('')
  // One-shot: a reload goes to DSM again, and so does a new sign-in.
  const reload = options()
