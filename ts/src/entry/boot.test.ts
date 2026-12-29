@@ -411,7 +411,8 @@ test.each(['app_privilege_denied', 'admin_required'])('a signed-in %s refusal sh
  expect(statusCalls(request)).toBe(1)
  expect(opts.mount).not.toHaveBeenCalled()
  expect(opts.navigate).not.toHaveBeenCalled()
- expect(request.mock.calls.some(([, init]) => init?.method === 'GET')).toBe(false)
+ // No portal probe; the only read is the App's icon from its own launcher config.
+ expect(request.mock.calls.filter(([, init]) => init?.method === 'GET').map(([url]) => String(url))).toEqual(['https://localhost/webman/3rdparty/ExampleApp/config'])
  expect(root().querySelector('[role="alert"]')?.getAttribute('data-synopkgland-entry')).toBe(code)
 })
 
