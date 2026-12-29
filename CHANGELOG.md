@@ -3,6 +3,7 @@
 ## 0.53.97 (2026-12-29)
 
 - `AppShellPage.navItem`: the id of the page whose navigation item is selected while this page is current, in the sidebar, the top navigation and the phone tab bar; a press on it opens that page. `v-model`, the slots' `page` and the title stay the page's own, and such a page keeps its phone title bar. It follows `pages`, so an App switches it (and `hidden`) at run time without remounting the page or moving its scroll position: a live page that ended stays on screen under "Meetings" and drops its own item. An unknown id selects nothing. See [App pages](ts/README.md#app-pages).
+- `scripts/notice-page.mjs`, `scripts/dsm-languages.mjs` and `scripts/check-timeout-policy.mjs` also run through a symlinked path; there `--check` used to pass without checking anything.
 - Reuse the existing executor release and digests.
 
 ## 0.53.96 (2026-12-29)
