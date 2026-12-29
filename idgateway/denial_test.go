@@ -123,7 +123,7 @@ func TestGatewayDemotionDeniesNextNavigationAndAPI(t *testing.T) {
 			membership.groups = []string{"users"}
 			code, key, message := "dsm_admin_required", "admin_required", "Only members of the administrators group"
 			if access == "dsm-groups" {
-				code, key, message = "dsm_group_required", "group_required", "not in a group allowed"
+				code, key, message = "dsm_group_required", "group_required", "Only members of the groups an administrator chose for App"
 			}
 			assertDenial(t, b.do("GET", "https://nas.example:18443/", navigate...), 403, code, key, message, false)
 			w := b.do("GET", "https://nas.example:18443/api", "Accept", "application/json")

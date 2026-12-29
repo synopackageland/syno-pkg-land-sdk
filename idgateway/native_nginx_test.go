@@ -205,7 +205,7 @@ http {
 	}
 	denial, _ := io.ReadAll(response.Body)
 	response.Body.Close()
-	if response.StatusCode != 403 || !strings.Contains(string(denial), "requires a DSM administrator") || strings.Contains(string(denial), "gateway.retry") {
+	if response.StatusCode != 403 || !strings.Contains(string(denial), "Only members of the administrators group") || strings.Contains(string(denial), "gateway.retry") {
 		t.Fatal("native ingress bypassed admission or offered a forbidden retry", response.StatusCode, string(denial))
 	}
 	for _, path := range []string{filepath.Join(state, "native-key.pem"), filepath.Join(state, "native-cert.pem")} {
