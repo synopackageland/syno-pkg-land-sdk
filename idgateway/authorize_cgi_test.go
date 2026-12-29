@@ -11,11 +11,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/synopackageland/syno-pkg-land-sdk/api"
+	"github.com/synopackageland/syno-pkg-land-sdk/internal/runtimebudget"
 )
 
 type fakeDSM struct {
@@ -95,7 +97,7 @@ func TestCGIBootstrapFragmentNavigation(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(node, "--test", "authorize_bootstrap.test.mjs")
-	cmd.Env = append(os.Environ(), "SPL_AUTHORIZE_BOOTSTRAP="+page)
+	cmd.Env = append(os.Environ(), "SPL_AUTHORIZE_BOOTSTRAP="+page, "SPL_AUTHORIZE_LANGUAGE_WAIT="+strconv.FormatInt(runtimebudget.Operation.Milliseconds(), 10))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("bootstrap navigation: %v\n%s", err, out)
 	}

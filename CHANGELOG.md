@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fix: the gateway's sign-in page cut its read of the account's DSM language after 1.5 seconds, so on a busy NAS the no-access and other gateway pages spoke the browser's language. The read now waits the shared operation allowance, as the entry's own read does; a failed read still signs in without it.
+- `scripts/check-timeout-policy.mjs` is green again: the background schedule sentinel, the spool wait's poll floor, the compose availability probe cadence and jitter, the delegate worker's retry spacing and the notice page's button re-enable timer are reviewed non-failure clocks in `scripts/timeout-allowlist.json`.
+
 ## 0.53.97 (2026-12-29)
 
 - `AppShellPage.navItem`: the id of the page whose navigation item is selected while this page is current, in the sidebar, the top navigation and the phone tab bar; a press on it opens that page. `v-model`, the slots' `page` and the title stay the page's own, and such a page keeps its phone title bar. It follows `pages`, so an App switches it (and `hidden`) at run time without remounting the page or moving its scroll position: a live page that ended stays on screen under "Meetings" and drops its own item. An unknown id selects nothing. See [App pages](ts/README.md#app-pages).

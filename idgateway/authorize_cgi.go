@@ -21,6 +21,7 @@ import (
 
 	"github.com/synopackageland/syno-pkg-land-sdk/api"
 	"github.com/synopackageland/syno-pkg-land-sdk/internal/dsmverify"
+	"github.com/synopackageland/syno-pkg-land-sdk/internal/runtimebudget"
 )
 
 // ReturnPath is where the authorize CGI sends the browser back to the gateway.
@@ -158,9 +159,11 @@ func (h *AuthorizeCGI) bootstrap(w http.ResponseWriter, r *http.Request, ret *ur
 // bootstrapScript reads the SynoToken, then the account's DSM display
 // language as the entry page does (the account's own setting, else DSM's
 // default where the account may read it; "def" follows the browser), and
-// posts both. The language read is bounded so a slow DSM cannot hold the
-// sign-in; it is a display hint only.
-const bootstrapScript = `var f=document.getElementById('f');f.action+=location.hash;fetch('/webman/login.cgi?enable_syno_token=yes',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){var t=j.SynoToken||'';document.getElementById('t').value=t;if(!t)return;var c=new AbortController(),k=setTimeout(function(){c.abort()},1500);return fetch('/webapi/entry.cgi',{method:'POST',credentials:'same-origin',redirect:'error',cache:'no-store',signal:c.signal,headers:{'Content-Type':'application/x-www-form-urlencoded','X-SYNO-TOKEN':t},body:'api=SYNO.Entry.Request&method=request&version=1&stop_when_error=false&compound='+encodeURIComponent('[{"api":"SYNO.Core.UserSettings","method":"get","version":1},{"api":"SYNO.Core.Region.Language","method":"get","version":1}]')}).then(function(r){return r.json()}).then(function(j){var p='',s='';((j&&j.data&&j.data.result)||[]).forEach(function(x){if(!x||x.success!==true||!x.data)return;if(x.api==='SYNO.Core.UserSettings')p=(x.data.Personal||{}).lang||'';if(x.api==='SYNO.Core.Region.Language')s=x.data.language||''});var l=p&&p!=='def'?p:s!=='def'?s:'';if(/^[a-z]{3}$/.test(l))document.getElementById('l').value=l}).catch(function(){}).then(function(){clearTimeout(k)})}).catch(function(){}).then(function(){f.submit()})`
+// posts both. The language read is a display hint only, but it waits the
+// shared operation allowance as the entry's read does: a busy NAS answers a
+// compound WebAPI read in seconds, and a shorter cut-off made the gateway's
+// pages speak the browser's language. A failed or timed-out read still signs in.
+var bootstrapScript = `var f=document.getElementById('f');f.action+=location.hash;fetch('/webman/login.cgi?enable_syno_token=yes',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){var t=j.SynoToken||'';document.getElementById('t').value=t;if(!t)return;var c=new AbortController(),k=setTimeout(function(){c.abort()},` + fmt.Sprint(runtimebudget.Operation.Milliseconds()) + `);return fetch('/webapi/entry.cgi',{method:'POST',credentials:'same-origin',redirect:'error',cache:'no-store',signal:c.signal,headers:{'Content-Type':'application/x-www-form-urlencoded','X-SYNO-TOKEN':t},body:'api=SYNO.Entry.Request&method=request&version=1&stop_when_error=false&compound='+encodeURIComponent('[{"api":"SYNO.Core.UserSettings","method":"get","version":1},{"api":"SYNO.Core.Region.Language","method":"get","version":1}]')}).then(function(r){return r.json()}).then(function(j){var p='',s='';((j&&j.data&&j.data.result)||[]).forEach(function(x){if(!x||x.success!==true||!x.data)return;if(x.api==='SYNO.Core.UserSettings')p=(x.data.Personal||{}).lang||'';if(x.api==='SYNO.Core.Region.Language')s=x.data.language||''});var l=p&&p!=='def'?p:s!=='def'?s:'';if(/^[a-z]{3}$/.test(l))document.getElementById('l').value=l}).catch(function(){}).then(function(){clearTimeout(k)})}).catch(function(){}).then(function(){f.submit()})`
 
 func (h *AuthorizeCGI) verify(w http.ResponseWriter, r *http.Request, ret *url.URL, txn string, external External) {
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
