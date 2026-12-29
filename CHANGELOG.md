@@ -1,12 +1,13 @@
 # Changelog
 
-## 0.53.96 (unreleased)
+## 0.53.96 (2026-12-29)
 
 - One no-access page for the entry and the identity gateway. Both draw the SDK's notice page from one source, `spec/notice/notice-page.html`, which `scripts/notice-page.mjs` generates into Go and TypeScript (its `--check` runs in the gates): a centred card with the App's icon and name, a title, one text and the actions, in the UI kit's DSM 7 colours, pill buttons and focus ring, dark in a page of its own when the browser prefers it, 44 px targets, full-width buttons on a phone. The entry's pages (no access, session, sign-in unavailable, could not open) were bare text at the top left; the entry now reads the App's icon from its DSM launcher. The gateway's failure pages, "App starting", "App is not running" and the missing DSM address page use it too. The CSP stays strict: style and script by hash, no inline handler, no remote source. See [The no-access page](docs/gateway-access.md#the-no-access-page).
 - Same wording: the gateway's `admin_required`, `app_privilege_denied` and `group_required` say what the entry says, who may use the App and what to ask an administrator, with the App's name, in all 9 locales. The texts come from the entry's catalog `ts/i18n/authorization`; `group_required` is new there, and `admin_required` has a text with the App's name. The JSON codes, keys and statuses are unchanged; `message` is the new text.
 - Fix: the gateway's no-access page spoke the browser's language. Once DSM verified the account it now speaks the account's DSM display language: the authorize CGI's bootstrap page reads it on DSM's origin as the entry does and the CGI passes it back with a refusal or in the sealed assertion. `Accept-Language` stays for pages before sign-in and when DSM's language is not known. A display hint only.
 - Fix: the gateway's no-access page had only "Open DSM". It now offers "Back to DSM" and, for an App on DSM's own origin (path ingress), "Sign in with another account": DSM's logout with the session's token in a header, the gateway's sign-out, then the App's own address. An App on its own port or host name offers only "Back to DSM". See the security notes in the gateway documentation.
 - Traditional Chinese texts say 您 instead of 你 everywhere the SDK ships them; `scripts/zh-tw-catalogs.test.mjs` checks every zh-TW catalog.
+- Reuse the existing executor release and digests.
 
 ## 0.53.95 (2026-12-29)
 
