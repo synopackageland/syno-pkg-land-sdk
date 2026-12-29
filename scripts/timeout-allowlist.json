@@ -886,5 +886,53 @@
     "statement": "if age > time.Hour {",
     "class": "B",
     "reason": "Removes temporary files an interrupted reply write left in the idempotency store; no request is failed or retried"
+  },
+  {
+    "file": "background/schedule.go",
+    "statement": "const NoScheduleDue = time.Duration(1<<63 - 1)",
+    "class": "B",
+    "reason": "Largest-duration sentinel TickDue returns when no enabled schedule waits; the worker's safety poll caps the wait, nothing is failed"
+  },
+  {
+    "file": "background/wake.go",
+    "statement": "k := &Wake{poll: max(poll, time.Millisecond), now: now, after: after, w: w}",
+    "class": "B",
+    "reason": "Floor that keeps a zero or negative poll interval from spinning the idle wait; it spaces spool reads and never fails or expires a job"
+  },
+  {
+    "file": "daemonctl/startup.go",
+    "statement": "healthFast = time.Second",
+    "class": "B",
+    "reason": "Availability probe cadence before the first healthy answer and after a failure; spacing only, a probe that fails keeps the gateway starting and never stops the child"
+  },
+  {
+    "file": "daemonctl/startup.go",
+    "statement": "healthSteady = 5 * time.Second",
+    "class": "B",
+    "reason": "Availability probe cadence while the App answers healthy; spacing only, child exit is observed directly and no probe or request is cut short"
+  },
+  {
+    "file": "daemonctl/startup.go",
+    "statement": "healthJitter = 500 * time.Millisecond",
+    "class": "B",
+    "reason": "Jitter around the steady probe cadence so several packages' supervisors do not wake together; it never times a probe"
+  },
+  {
+    "file": "delegate/worker.go",
+    "statement": "const workerPoll = 500 * time.Millisecond",
+    "class": "B",
+    "reason": "Worker retry spacing after a failed pass, while a move is in flight, and the fallback without a spool watch; it never expires or fails a job"
+  },
+  {
+    "file": "ts/src/entry/notice.ts",
+    "statement": "setTimeout(() => {for(const each of buttons) each.disabled = false; box.removeAttribute('aria-busy')}, 3000)",
+    "class": "B",
+    "reason": "Re-enables the notice page's buttons when a chosen action did not navigate away; a UI timer, no request is aborted or failed"
+  },
+  {
+    "file": "idgateway/authorize_cgi.go",
+    "statement": "setTimeout(function(){c.abort()},1500)",
+    "class": "B",
+    "reason": "Bound on the sign-in bootstrap's read of the account's DSM language, which every user waits for on an empty page before the form posts; the language is a display hint only a refused user sees, and a cut read fails nothing: sign-in goes on without it"
   }
 ]
