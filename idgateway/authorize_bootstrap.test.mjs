@@ -11,7 +11,7 @@ const settings = lang => ({api: 'SYNO.Core.UserSettings', success: true, data: {
 const region = language => language ? {api: 'SYNO.Core.Region.Language', success: true, data: {language}} : {api: 'SYNO.Core.Region.Language', success: false, error: {code: 105}};
 
 /** Runs the bootstrap once against a fake DSM and returns what it posted. */
-async function run({hash = '', token = 'example-token', result = [settings('cht'), region()], entry} = {}) {
+async function run({hash = '', token = 'example-token', result = [settings('cht'), region()], entry, timers = {setTimeout, clearTimeout}} = {}) {
   const current = new URL('https://dsm.example/authorize.cgi?resume=opaque' + hash);
   let target = new URL(action, current), submitted;
   const fields = {t: {value: ''}, l: {value: ''}}, requests = [];
@@ -22,14 +22,14 @@ async function run({hash = '', token = 'example-token', result = [settings('cht'
   };
   vm.runInNewContext(source, {
     document: {getElementById: id => id === 'f' ? form : fields[id]},
-    location: current, AbortController, setTimeout, clearTimeout, encodeURIComponent,
+    location: current, AbortController, ...timers, encodeURIComponent,
     fetch: async (url, init) => {
       requests.push({url, init});
-      if (url === '/webapi/entry.cgi') return entry ? entry() : {json: async () => ({success: true, data: {result}})};
+      if (url === '/webapi/entry.cgi') return entry ? entry(init) : {json: async () => ({success: true, data: {result}})};
       return {json: async () => ({SynoToken: token})};
     },
   });
-  for (let i = 0; i < 10 && !submitted; i++) await new Promise(resolve => setImmediate(resolve));
+  for (let i = 0; i < 50 && !submitted; i++) await new Promise(resolve => setImmediate(resolve));
   return {current, target, submitted, requests};
 }
 
@@ -61,4 +61,18 @@ test('bootstrap posts the account\'s DSM language as the entry reads it, the tok
   assert.deepEqual([refused.submitted.token, refused.submitted.lang], ['example-token', ''], 'a failed read still signs in');
   const signedOut = await run({token: ''});
   assert.deepEqual([signedOut.submitted.token, signedOut.submitted.lang, signedOut.requests.length], ['', '', 1], 'no session, no language read');
+});
+
+test('a language read that never answers still signs in, without a language, after the bound', async () => {
+  const timers = [];
+  const hung = run({
+    entry: init => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted')))),
+    timers: {setTimeout: (fn, ms) => { timers.push({fn, ms}); return timers.length; }, clearTimeout() {}},
+  });
+  // DSM never answers; only the bound's abort ends the read, as in a browser.
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(timers.map(t => t.ms), [1500]);
+  timers[0].fn();
+  const {submitted} = await hung;
+  assert.deepEqual([submitted.token, submitted.lang], ['example-token', '']);
 });
