@@ -192,7 +192,7 @@ test('the page is the SDK\'s notice page: a card with the App\'s icon and name, 
  expect(page.hasAttribute('data-light')).toBe(false)
  expect(Array.from(page.querySelector('main')!.children).map(child => child.className)).toEqual(['spl-notice-icon', 'spl-notice-app', 'spl-notice-title', 'spl-notice-text', 'spl-notice-actions', 'spl-notice-hint'])
  expect(page.querySelector('.spl-notice-app')?.textContent).toBe('Example')
- expect(page.querySelector('.spl-notice-text')?.textContent).toBe('只有管理員允許的帳號和群組才能使用「Example」。請管理員到「控制台 > 應用程式權限」，選擇「Example」並按「編輯」，允許您的帳號或群組使用')
+ expect(page.querySelector('.spl-notice-text')?.textContent).toBe('您的帳號無權使用「Example」。請管理員在「控制台 > 應用程式權限 > 編輯」中允許')
  expect(buttons().map(button => button.className)).toEqual(['spl-btn spl-primary', 'spl-btn'])
  await vi.waitFor(() => expect(page.querySelector<HTMLImageElement>('.spl-notice-icon img')?.src).toBe('https://localhost/webman/3rdparty/ExampleApp/images/app_0123456789ab_72.png'))
  // One style sheet for the document, the one the identity gateway's pages use too.

@@ -91,7 +91,7 @@ CGI. Its result page always uses HTML. Later navigation failures use the same
 HTML page; protected API requests instead receive JSON:
 
 ```json
-{"error":"dsm_admin_required","message_key":"gateway.admin_required","message":"Only members of the administrators group can use Reader. Open it with an administrator account. If you do not have one, ask an administrator"}
+{"error":"dsm_admin_required","message_key":"gateway.admin_required","message":"Only members of the administrators group can use Reader. Open it with an administrator account"}
 ```
 
 HTML exposes `data-error-code` and `data-i18n` attributes. Codes and keys are

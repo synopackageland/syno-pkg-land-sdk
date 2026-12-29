@@ -6,7 +6,9 @@
 - Same wording: the gateway's `admin_required`, `app_privilege_denied` and `group_required` say what the entry says, who may use the App and what to ask an administrator, with the App's name, in all 9 locales. The texts come from the entry's catalog `ts/i18n/authorization`; `group_required` is new there, and `admin_required` has a text with the App's name. The JSON codes, keys and statuses are unchanged; `message` is the new text.
 - Fix: the gateway's no-access page spoke the browser's language. Once DSM verified the account it now speaks the account's DSM display language: the authorize CGI's bootstrap page reads it on DSM's origin as the entry does and the CGI passes it back with a refusal or in the sealed assertion. `Accept-Language` stays for pages before sign-in and when DSM's language is not known. A display hint only.
 - Fix: the gateway's no-access page had only "Open DSM". It now offers "Back to DSM" and, for an App on DSM's own origin (path ingress), "Sign in with another account": DSM's logout with the session's token in a header, the gateway's sign-out, then the App's own address. An App on its own port or host name offers only "Back to DSM". See the security notes in the gateway documentation.
-- Traditional Chinese texts say 您 instead of 你 everywhere the SDK ships them; `scripts/zh-tw-catalogs.test.mjs` checks every zh-TW catalog.
+- Traditional Chinese texts say 您 instead of 你 everywhere the SDK ships them.
+- Simplified Chinese texts say 您 instead of 你 too, in the SDK's catalogs and the gateway's, as DSM's own texts do. The glossary check (`ts/test/glossary.test.ts`) now keeps 你 out of both, the gateway's catalogs included; it had wrongly refused 您.
+- The no-access texts are shorter, so they read well on the card: `app_privilege_denied` says the account may not use the App and where the administrator allows it (Control Panel > Application Privileges > Edit); `admin_required` and `group_required` lost their second sentence's extra clause. All 9 languages.
 - Reuse the existing executor release and digests.
 
 ## 0.53.95 (2026-12-29)

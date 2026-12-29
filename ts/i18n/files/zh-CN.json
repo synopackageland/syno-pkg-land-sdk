@@ -1,6 +1,6 @@
 {
   "title": "NAS 文件夹",
-  "ownPermissions": "操作使用你自己的 DSM 会话与 File Station 实时权限",
+  "ownPermissions": "操作使用您自己的 DSM 会话与 File Station 实时权限",
   "choose": "选择文件夹",
   "confirm": "确认选择",
   "refresh": "刷新文件夹",

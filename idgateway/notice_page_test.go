@@ -61,7 +61,7 @@ func TestGatewayRefusalSpeaksTheAccountsDSMLanguage(t *testing.T) {
 	f, _ := newFront(t, ModeHeader, newUpstream(t, nil), nil)
 	b := newBrowser(t, f)
 	w := refuseWithLanguage(t, b, b.do("GET", "https://nas.example:18443/", navigate...), "", "cht", api.ErrAppPrivilegeDenied, "Accept-Language", "en")
-	if w.Code != 403 || !strings.Contains(w.Body.String(), "只有管理員允許的帳號和群組才能使用「App」") || !strings.Contains(w.Body.String(), ">無法存取<") || !strings.Contains(w.Body.String(), ">回到 DSM<") {
+	if w.Code != 403 || !strings.Contains(w.Body.String(), "您的帳號無權使用「App」") || !strings.Contains(w.Body.String(), ">無法存取<") || !strings.Contains(w.Body.String(), ">回到 DSM<") {
 		t.Fatal(w.Body)
 	}
 	// A refused redemption (membership changed after the CGI's check) uses

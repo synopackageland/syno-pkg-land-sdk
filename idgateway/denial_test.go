@@ -191,7 +191,7 @@ func TestGatewayAppPrivilegeDenialAcrossModes(t *testing.T) {
 				return api.Identity{}, fmt.Errorf("wrapped: %w", api.ErrAppPrivilegeDenied)
 			})
 			w := finishCGI(t, b, b.do("GET", target, navigate...), verifier)
-			assertDenial(t, w, 403, "dsm_app_privilege_denied", "app_privilege_denied", "Only accounts and groups an administrator allowed can use App.", false)
+			assertDenial(t, w, 403, "dsm_app_privilege_denied", "app_privilege_denied", "Your account is not allowed to use App.", false)
 			if up.hits != 0 || tokens.calls != 0 || len(f.sessions) != 0 {
 				t.Fatal("denial created access")
 			}
