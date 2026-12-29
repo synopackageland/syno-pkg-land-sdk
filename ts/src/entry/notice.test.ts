@@ -5,7 +5,8 @@ import type {Context} from '../context'
 import {bootEntryPage} from '../entry'
 import {entryLocale} from './language'
 import {ownAddress} from './navigate'
-import {noticeActions} from './notice'
+import {fillNotice, noticeActions} from './notice'
+import {noticeStyle, noticeTemplates} from './noticePage.gen'
 
 const entry = 'https://localhost/webman/3rdparty/ExampleApp/app/launch.html'
 const root = () => document.querySelector<HTMLElement>('.dsmapp-root')!
@@ -15,8 +16,9 @@ const region = (language?: string) => language ? {api: 'SYNO.Core.Region.Languag
 
 /** DSM on the page's origin: the language compound, the logout, the App CGI
  * refusing the account, and portal probes that find no alias. */
-function nas(options: {lang?: string; system?: string; refusal?: string} = {}) {
+function nas(options: {lang?: string; system?: string; refusal?: string; config?: unknown} = {}) {
  return vi.fn<typeof globalThis.fetch>(async (url, init) => {
+  if(options.config && init?.method === 'GET' && String(url) === 'https://localhost/webman/3rdparty/ExampleApp/config') return json(options.config)
   const body = new URLSearchParams(typeof init?.body === 'string' ? '' : init?.body as URLSearchParams | undefined)
   if(String(url).endsWith('/webapi/entry.cgi') && body.get('api') === 'SYNO.Entry.Request')
    return json({success: true, data: {result: [settings(options.lang ?? 'cht'), region(options.system)]}})
@@ -180,4 +182,41 @@ test('an App that throws while opening shows a page in its language with a way o
  expect(root().querySelector('[role="alert"]')?.getAttribute('data-synopkgland-entry')).toBe('mount_failed')
  expect(root().querySelector('h1')?.textContent).toBe('이 앱을 열 수 없습니다')
  expect(buttons().map(button => button.dataset.synopkglandAction)).toEqual(['retry', 'dsm'])
+})
+
+const launcher = (icon: unknown) => ({'.url': {'SYNO.SDS.ExampleApp.Instance': {type: 'url', title: 'Example', icon, url: '/webman/3rdparty/ExampleApp/app/launch.html'}}})
+
+test('the page is the SDK\'s notice page: a card with the App\'s icon and name, title, text and actions', async () => {
+ await refused(nas({lang: 'cht', config: launcher('images/app_0123456789ab_{0}.png')}))
+ const page = root().querySelector<HTMLElement>('.spl-notice-page')!
+ expect(page.hasAttribute('data-light')).toBe(false)
+ expect(Array.from(page.querySelector('main')!.children).map(child => child.className)).toEqual(['spl-notice-icon', 'spl-notice-app', 'spl-notice-title', 'spl-notice-text', 'spl-notice-actions', 'spl-notice-hint'])
+ expect(page.querySelector('.spl-notice-app')?.textContent).toBe('Example')
+ expect(page.querySelector('.spl-notice-text')?.textContent).toBe('您的帳號無權使用「Example」。請管理員在「控制台 > 應用程式權限 > 編輯」中允許')
+ expect(buttons().map(button => button.className)).toEqual(['spl-btn spl-primary', 'spl-btn'])
+ await vi.waitFor(() => expect(page.querySelector<HTMLImageElement>('.spl-notice-icon img')?.src).toBe('https://localhost/webman/3rdparty/ExampleApp/images/app_0123456789ab_72.png'))
+ // One style sheet for the document, the one the identity gateway's pages use too.
+ expect(Array.from(document.querySelectorAll('style[data-synopkgland-notice]')).map(style => style.textContent)).toEqual([noticeStyle])
+ expect(root().querySelector('[style], [onclick]')).toBeNull()
+})
+
+test.each([
+ ['a path outside the package', '../../../webman/evil_{0}.png'],
+ ['another site', 'https://evil.example/app_{0}.png'],
+ ['markup', 'images/"><img src=x onerror=alert(1)>{0}.png'],
+ ['no icon', undefined],
+])('an App icon from %s stays out; the SDK\'s symbol shows', async (_name, icon) => {
+ await refused(nas({lang: 'enu', config: launcher(icon)}))
+ await vi.waitFor(() => expect(root().querySelector('.spl-notice-icon svg')).not.toBeNull())
+ expect(root().querySelector('.spl-notice-icon img')).toBeNull()
+})
+
+test('in a DSM window the page stays light, as DSM draws its windows', async () => {
+ vi.stubGlobal('top', {})
+ await refused(nas({lang: 'enu'}))
+ expect(root().querySelector('.spl-notice-page')?.hasAttribute('data-light')).toBe(true)
+})
+
+test('fillNotice escapes nothing itself and leaves a slot without a value empty', () => {
+ expect(fillNotice(noticeTemplates.hint, {text: '&lt;b&gt;'})).toBe('<p class="spl-notice-hint">&lt;b&gt;</p>')
 })

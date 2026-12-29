@@ -505,9 +505,9 @@ test('entry refusal codes show the common remedy and honor display names and exp
   shell.unmount()
  }
  const unnamed=await mount({denied:{code:'app_privilege_denied'}})
- expect(unnamed.root.textContent).toContain('select this app and click Edit');unnamed.unmount()
+ expect(unnamed.root.textContent).toContain('is not allowed to use this app');unnamed.unmount()
  const named=await mount({denied:{code:'app_privilege_denied'},ctx:ctx({displayName:'Old'}),brandName:'New'})
- expect(named.root.textContent).toContain('select New and click Edit');named.unmount()
+ expect(named.root.textContent).toContain('is not allowed to use New');named.unmount()
  const own=await mount({denied:{code:'admin_required',title:'Mine',message:'Own message'}})
  expect(own.root.textContent).toContain('Own message');own.unmount()
 })

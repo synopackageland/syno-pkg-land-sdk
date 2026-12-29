@@ -65,9 +65,9 @@ func TestGatewayInitialAdmissionDenial(t *testing.T) {
 				}
 				verifier := AccessVerifier{Next: verifierFunc(func(*http.Request) (api.Identity, error) { return api.Identity{User: "alice"}, nil }), Access: access, Groups: []string{"admitted"}, Membership: membership}
 				w := finishCGI(t, b, b.do("GET", target, navigate...), verifier)
-				code, key, message := "dsm_admin_required", "admin_required", "This App requires a DSM administrator"
+				code, key, message := "dsm_admin_required", "admin_required", "Only members of the administrators group can use App."
 				if access == "dsm-groups" {
-					code, key, message = "dsm_group_required", "group_required", "Your DSM account is not in a group allowed to use this App."
+					code, key, message = "dsm_group_required", "group_required", "Only members of the groups an administrator chose for App can use it."
 				}
 				assertDenial(t, w, 403, code, key, message, false)
 				if strings.Contains(w.Body.String(), "Try again") || up.hits != 0 || tokens.calls != 0 || len(f.sessions) != 0 {
@@ -86,7 +86,7 @@ func TestGatewaySessionAndVerificationFailuresAreDistinct(t *testing.T) {
 		code, key, message string
 	}{
 		{"expired", fmt.Errorf("wrapped: %w", api.ErrNoSession), 401, "dsm_sign_in_required", "sign_in_required", "Sign in to DSM to open this App"},
-		{"denied", fmt.Errorf("wrapped: %w", api.ErrAdminRequired), 403, "dsm_admin_required", "admin_required", "requires a DSM administrator"},
+		{"denied", fmt.Errorf("wrapped: %w", api.ErrAdminRequired), 403, "dsm_admin_required", "admin_required", "Only members of the administrators group"},
 		{"unavailable", errors.New("private backend detail"), 503, "dsm_verification_failed", "verification_failed", "DSM could not verify"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -121,9 +121,9 @@ func TestGatewayDemotionDeniesNextNavigationAndAPI(t *testing.T) {
 				t.Fatal(w.Code)
 			}
 			membership.groups = []string{"users"}
-			code, key, message := "dsm_admin_required", "admin_required", "requires a DSM administrator"
+			code, key, message := "dsm_admin_required", "admin_required", "Only members of the administrators group"
 			if access == "dsm-groups" {
-				code, key, message = "dsm_group_required", "group_required", "not in a group allowed"
+				code, key, message = "dsm_group_required", "group_required", "Only members of the groups an administrator chose for App"
 			}
 			assertDenial(t, b.do("GET", "https://nas.example:18443/", navigate...), 403, code, key, message, false)
 			w := b.do("GET", "https://nas.example:18443/api", "Accept", "application/json")
@@ -191,7 +191,7 @@ func TestGatewayAppPrivilegeDenialAcrossModes(t *testing.T) {
 				return api.Identity{}, fmt.Errorf("wrapped: %w", api.ErrAppPrivilegeDenied)
 			})
 			w := finishCGI(t, b, b.do("GET", target, navigate...), verifier)
-			assertDenial(t, w, 403, "dsm_app_privilege_denied", "app_privilege_denied", "Your DSM account is not allowed to use this App", false)
+			assertDenial(t, w, 403, "dsm_app_privilege_denied", "app_privilege_denied", "Your account is not allowed to use App.", false)
 			if up.hits != 0 || tokens.calls != 0 || len(f.sessions) != 0 {
 				t.Fatal("denial created access")
 			}
@@ -208,7 +208,7 @@ func TestGatewayAppPrivilegeDenialAcrossModes(t *testing.T) {
 }
 
 func TestGatewayDenialLocalizesAndEscapesUntrustedErrors(t *testing.T) {
-	for _, tc := range []struct{ lang, want string }{{"zh-TW", "此 App 需要 DSM 管理員權限"}, {"fr-FR", "Cette App nécessite un administrateur DSM"}, {"xx-YY", "This App requires a DSM administrator"}} {
+	for _, tc := range []struct{ lang, want string }{{"zh-TW", "「App」僅供 administrators 群組的成員使用"}, {"fr-FR", "Seuls les membres du groupe administrators peuvent utiliser « App »"}, {"xx-YY", "Only members of the administrators group can use App."}} {
 		f, _ := newFront(t, ModeHeader, newUpstream(t, nil), func(c *FrontConfig) { c.Access = "dsm-admins" })
 		b := newBrowser(t, f)
 		loc, _ := url.Parse(b.do("GET", "https://nas.example:18443/", navigate...).Header().Get("Location"))
@@ -242,7 +242,7 @@ func TestGatewayAssertionRedemptionRechecksAdmission(t *testing.T) {
 			}
 			ret := dsmBounce(t, b.do("GET", target, navigate...), alice, c.t)
 			membership.groups = nil
-			assertDenial(t, b.do("GET", ret, navigate...), 403, "dsm_admin_required", "admin_required", "requires a DSM administrator", false)
+			assertDenial(t, b.do("GET", ret, navigate...), 403, "dsm_admin_required", "admin_required", "Only members of the administrators group", false)
 			if up.hits != 0 || len(f.sessions) != 0 {
 				t.Fatal("revoked assertion granted access")
 			}
@@ -271,7 +271,7 @@ func TestGatewayCatalogsCoverSDKLocales(t *testing.T) {
 		if err = json.Unmarshal(raw, &messages); err != nil {
 			t.Fatal(err)
 		}
-		for _, key := range []string{"title", "admin_required", "group_required", "app_privilege_denied", "sign_in_required", "verification_failed", "sign_in_expired", "assertion_invalid", "http_warning", "sign_in", "retry", "direct_title", "direct_notice", "direct_continue", "external_sign_in_unavailable", "external_dsm_missing"} {
+		for _, key := range []string{"title", "sign_in_title", "sign_in_failed_title", "sign_in_required", "verification_failed", "sign_in_expired", "assertion_invalid", "http_warning", "sign_in", "retry", "direct_title", "direct_notice", "direct_continue", "external_sign_in_unavailable", "external_dsm_missing"} {
 			if strings.TrimSpace(messages[key]) == "" {
 				t.Errorf("%s: missing %s", file.Name(), key)
 			}

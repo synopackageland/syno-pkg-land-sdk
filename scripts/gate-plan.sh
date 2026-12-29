@@ -14,6 +14,8 @@ while IFS= read -r path; do
 	spec/* | scripts/*) echo "$all" ;;
 	README.md | CHANGELOG.md | LICENSE | docs/* | release/*) ;;
 	rust/*) echo rust ;;
+	# The gateway's notice texts are generated from the entry's catalog.
+	ts/i18n/authorization/*) echo ts go-root ;;
 	ts/*) echo ts ;;
 	# The Go bridge tests run the Python and Node examples.
 	python/*) echo python go-root ;;

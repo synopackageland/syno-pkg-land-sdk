@@ -23,7 +23,10 @@ type Assertion struct {
 	Txn     string  `json:"txn"`
 	Origin  string  `json:"origin"`
 	Subject Subject `json:"sub"`
-	Expires int64   `json:"exp"`
+	// Lang is the account's DSM display language (a DSM code such as cht)
+	// the CGI read with the session, or empty. Display only.
+	Lang    string `json:"lang,omitempty"`
+	Expires int64  `json:"exp"`
 }
 
 // MinKeySize is the shortest HMAC key the gateway and the CGI accept.

@@ -8,7 +8,7 @@ import {createAppContext, entryLaunchParams, entryURLs, pathPagePrefix, statusEn
 import {dsmLogout, openInPlace, ownAddress, signOutAndOpen} from './navigate'
 import {fetchEntryToken} from './token'
 import {dsmLanguageHint, entryLocale, readDsmLanguages, type DsmLanguages} from './language'
-import {noticeActions, showEntryNotice, type EntryNoticeAction} from './notice'
+import {noticeActions, readAppIcon, showEntryNotice, type EntryNoticeAction} from './notice'
 
 export interface EntryPageOptions extends AppContextOptions {
  root: HTMLElement
@@ -308,7 +308,8 @@ export async function bootEntryPage(options: EntryPageOptions): Promise<Context 
  function showNotice(code: string | undefined, session: string | undefined, locale?: string) {
   const inFrame = framed()
   const desktop = inFrame ? undefined : dsmDesktop()
-  showEntryNotice(options.root, {code, displayName: options.displayName,
+  showEntryNotice(options.root, {code, displayName: options.displayName, framed: inFrame,
+   icon: () => readAppIcon(request, `${urls.base}webman/3rdparty/${options.packageId}/`, options.packageId, options.requestTimeout),
    locale: locale ?? entryLocale({account: [languages?.account], dsmDefault: languages?.system}),
    actions: noticeActions(code, {signedIn: !!session && !inFrame, dsm: !!desktop}),
    run: (action: EntryNoticeAction) => {

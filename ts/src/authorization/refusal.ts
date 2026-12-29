@@ -15,5 +15,5 @@ export function appRefusal(error:unknown,locale='en',name?:string):{title:string
  if(!code)return
  const displayName=name?.trim()??''
  const text=authorizationCopy(locale,displayName)
- return {title:text(`${code}.title`),message:text(`${code}.${code==='app_privilege_denied'&&displayName?'namedBody':'body'}`)}
+ return {title:text(`${code}.title`),message:text(`${code}.${displayName?'namedBody':'body'}`)}
 }

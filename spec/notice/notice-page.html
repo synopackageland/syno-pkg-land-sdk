@@ -1,0 +1,71 @@
+<!--
+The SDK's one page for "this App cannot open for you": the identity gateway's
+failure pages (no access, sign-in, App starting or stopped) and the entry
+page's own pages (no access, session, sign-in unavailable, could not open).
+
+scripts/notice-page.mjs generates idgateway/notice_page.gen.go and
+ts/src/entry/noticePage.gen.ts from this file and from the shared texts in
+ts/i18n/authorization/*.json, so the Go and TypeScript pages cannot drift
+apart. Edit here, then run `node scripts/notice-page.mjs`.
+
+Templates: {{name}} is a slot. Every slot value is HTML the caller built,
+with all text and attribute values escaped; nothing else is put in. The
+style follows @synopackageland/ui's DSM 7 tokens: page, card and text
+colours, the pill button with its primary blue, the focus ring (2px of the
+card, then 2px of the primary), and the dark theme for a page of its own.
+A page in a DSM window sets data-light: DSM draws its windows light.
+The page fills the viewport by itself, so it needs no rule on <body>.
+-->
+<style id="notice-style">
+.spl-notice-page{--spl-bg:#f4f6f3;--spl-card:#fff;--spl-text:#414b55;--spl-text2:#414b55d1;--spl-ctl:#bec8c042;--spl-ctl-hover:#bec8c080;--spl-primary:#057feb;--spl-primary-hover:#0075db;--spl-primary-active:#0062b8;--spl-shadow:0 1px 2px #1f2d3d0d,0 2px 8px #1f2d3d0a;color-scheme:light;position:fixed;inset:0;z-index:2147483000;display:flex;overflow:auto;box-sizing:border-box;padding:24px 16px;background:var(--spl-bg);color:var(--spl-text);font:13px/1.55 Verdana,Arial,"Microsoft JhengHei","Microsoft YaHei",Meiryo,sans-serif;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+@media (prefers-color-scheme:dark){.spl-notice-page:not([data-light]){--spl-bg:#121513;--spl-card:#1b1f1c;--spl-text:#e3e8e4;--spl-text2:#e3e8e4bd;--spl-ctl:#c8d6cc17;--spl-ctl-hover:#c8d6cc29;--spl-primary-hover:#3597ef;--spl-shadow:0 1px 2px #0000003d,0 2px 8px #00000029;color-scheme:dark}}
+.spl-notice{box-sizing:border-box;width:100%;max-width:440px;margin:auto;padding:32px;text-align:center;overflow-wrap:anywhere;background:var(--spl-card);border-radius:8px;box-shadow:var(--spl-shadow)}
+.spl-notice-icon{width:64px;height:64px;margin:0 auto 12px}
+.spl-notice-icon img,.spl-notice-icon svg{display:block;width:64px;height:64px;object-fit:contain}
+.spl-notice-app{margin:0 0 16px;font-weight:600;color:var(--spl-text2)}
+.spl-notice-app:empty{display:none}
+.spl-notice-title{margin:0 0 8px;font-size:17px;font-weight:600;line-height:1.4;color:var(--spl-text)}
+.spl-notice-text,.spl-notice-hint{margin:0;color:var(--spl-text2)}
+.spl-notice-hint{margin-top:8px;font-size:12px}
+.spl-notice-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:24px}
+.spl-notice-actions:empty{display:none}
+.spl-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-width:96px;min-height:36px;margin:4px 0;padding:5px 16px;border:0;border-radius:999px;outline:2px solid transparent;background:var(--spl-ctl);color:var(--spl-text);font:inherit;line-height:1.35;text-align:center;text-decoration:none;cursor:pointer;transition:background-color .15s}
+.spl-btn:before{content:"";position:absolute;inset:-4px 0}
+.spl-btn:hover{background:var(--spl-ctl-hover)}
+.spl-btn:focus-visible{box-shadow:0 0 0 2px var(--spl-card),0 0 0 4px var(--spl-primary)}
+.spl-btn.spl-primary{min-width:120px;background:var(--spl-primary);color:#fff}
+.spl-btn.spl-primary:hover{background:var(--spl-primary-hover)}
+.spl-btn.spl-primary:active{background:var(--spl-primary-active)}
+.spl-btn:disabled{opacity:.5;cursor:default}
+.spl-btn[hidden]{display:none}
+@media (max-width:480px){.spl-notice-page{padding:16px}.spl-notice{padding:24px 20px}.spl-notice-actions{flex-direction:column;gap:8px}.spl-btn{width:100%;min-height:44px;margin:0}.spl-btn:before{display:none}}
+@media (prefers-reduced-motion:reduce){.spl-btn{transition:none}}
+</style>
+<template id="notice-page">
+<div class="spl-notice-page"{{page}}>
+<main class="spl-notice" aria-labelledby="spl-notice-title"{{main}}>
+<div class="spl-notice-icon">{{icon}}</div>
+<p class="spl-notice-app">{{app}}</p>
+<h1 class="spl-notice-title" id="spl-notice-title">{{title}}</h1>
+<p class="spl-notice-text" role="alert"{{text}}>{{message}}</p>
+{{hints}}
+<div class="spl-notice-actions">{{actions}}</div>
+{{note}}
+</main>
+</div>
+</template>
+<template id="notice-hint">
+<p class="spl-notice-hint"{{attrs}}>{{text}}</p>
+</template>
+<template id="notice-link">
+<a class="spl-btn{{kind}}" data-synopkgland-action="{{action}}"{{attrs}} href="{{href}}">{{label}}</a>
+</template>
+<template id="notice-button">
+<button type="button" class="spl-btn{{kind}}" data-synopkgland-action="{{action}}"{{attrs}}>{{label}}</button>
+</template>
+<template id="notice-image">
+<img src="{{src}}" alt="">
+</template>
+<template id="notice-icon">
+<svg viewBox="0 0 48 48" aria-hidden="true" focusable="false"><rect width="48" height="48" rx="12" fill="#057feb"/><path d="M14 14h8v8h-8zm12 0h8v8h-8zM14 26h8v8h-8zm12 0h8v8h-8z" fill="#fff"/></svg>
+</template>

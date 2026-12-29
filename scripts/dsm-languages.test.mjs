@@ -8,12 +8,12 @@ import test from 'node:test'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const source = 'spec/language/dsm-languages.json'
-const generated = ['api/dsm_languages.gen.go', 'compose/cmd/plan/dsm_languages.gen.go', 'rust/app/src/dsm_languages.rs', 'ts/src/dsmLanguages.gen.ts']
+const generated = ['api/dsm_languages.gen.go', 'compose/cmd/plan/dsm_languages.gen.go', 'idgateway/dsm_languages.gen.go', 'rust/app/src/dsm_languages.rs', 'ts/src/dsmLanguages.gen.ts']
 
 test('the Go, Rust and TypeScript DSM language tables come from one source', () => {
   const work = mkdtempSync(join(tmpdir(), 'dsm-languages-'))
   try {
-    for (const dir of ['scripts', 'spec/language', 'api', 'compose/cmd/plan', 'rust/app/src', 'ts/src']) mkdirSync(join(work, dir), { recursive: true })
+    for (const dir of ['scripts', 'spec/language', 'api', 'compose/cmd/plan', 'idgateway', 'rust/app/src', 'ts/src']) mkdirSync(join(work, dir), { recursive: true })
     cpSync(join(root, 'scripts/dsm-languages.mjs'), join(work, 'scripts/dsm-languages.mjs'))
     cpSync(join(root, source), join(work, source))
     const run = (...args) => spawnSync(process.execPath, [join(work, 'scripts/dsm-languages.mjs'), ...args], { encoding: 'utf8' })

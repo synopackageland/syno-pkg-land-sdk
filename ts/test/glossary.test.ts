@@ -25,11 +25,11 @@ test('catalogs label sizes like DSM: 1024-based KB, MB, GB and TB',()=>{
 const words=(...list:string[])=>new RegExp(`(?<!\\p{L})(?:${list.join('|')})(?!\\p{L})`,'iu')
 // A tú/tu imperative is also the third person ("Esta aplicación usa…"), so it only counts where a clause starts.
 const clauseStart=(...list:string[])=>new RegExp(`(?:^|[.;:!?,]\\s*)(?:${list.join('|')})(?!\\p{L})`,'iu')
-// DSM's register: formal address, its mainland word for busy (zh-TW 忙碌中 is zh-CN 繁忙), and its own spelling of folder in Japanese.
+// DSM's register: formal address (DSM's own Chinese texts use 您, never 你), its mainland word for busy (zh-TW 忙碌中 is zh-CN 繁忙), and its own spelling of folder in Japanese.
 const OFF_GLOSSARY:Record<string,RegExp[]>={
- 'zh-TW':[/您/],
+ 'zh-TW':[/你/],
  // DSM zh-CN signs out with 注销 and writes 账号/账户, never 退出登录 or 帐号/帐户.
- 'zh-CN':[/您/,/忙碌/,/退出登录/,/帐号/,/帐户/],
+ 'zh-CN':[/你/,/忙碌/,/退出登录/,/帐号/,/帐户/],
  ja:[/フォルダー/],
  ko:[/세요/],
  de:[words('du','dich','dir','dein(?:e[mnrs]?)?')],
@@ -44,6 +44,13 @@ const OFF_GLOSSARY:Record<string,RegExp[]>={
 const IT_SENTENCE_IMPERATIVE=clauseStart('accedi','aggiorna','riprova','controlla','scegli','chiedi','inserisci','attendi','contatta','apri','usa','conferma','approva','seleziona','reinstalla','eliminane','importala','disconnettiti','aggiornate','accedete','riprovate','attivalo','preseleziona','confermala','annulla','elimina','concedi','modifica')
 // The glossary "Back" is the wizard step; folder navigation keeps its own word.
 const GLOSSARY_EXEMPT=new Set(['Back'])
+
+// The identity gateway ships its own catalogs (idgateway/i18n); they keep the same Chinese address.
+test('the identity gateway\'s Chinese catalogs say 您, as DSM\'s own texts do',()=>{
+ const gateway=resolve(__dirname,'../../idgateway/i18n')
+ const problems=['zh-TW','zh-CN'].flatMap(locale=>flat(JSON.parse(readFileSync(resolve(gateway,`${locale}.json`),'utf8'))).filter(([,text])=>OFF_GLOSSARY[locale]![0]!.test(text)).map(([key,text])=>`idgateway ${locale} ${key}: ${text}`))
+ expect(problems).toEqual([])
+})
 
 test('catalogs follow the DSM glossary register and terms',()=>{
  const problems:string[]=[]

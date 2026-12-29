@@ -99,5 +99,5 @@ test('a status reason retains the specific App refusal and uses the App name',as
  }
  mount(failing({code:'app_privilege_denied'}),'')
  await settle();await vi.advanceTimersByTimeAsync(4100);await settle()
- expect(dialog()?.textContent).toContain('select this app and click Edit')
+ expect(dialog()?.textContent).toContain(appRefusal({code:'app_privilege_denied'},'en')!.message)
 })
