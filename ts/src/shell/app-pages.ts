@@ -18,6 +18,13 @@ export interface AppShellPage {
   component?: Component
   /** Reachable through v-model but not listed in the sidebar. */
   hidden?: boolean
+  /**
+   * The id of the page whose navigation item is selected while this page is
+   * current (a detail page under its list, a live page that ended under its
+   * list). Omitted: this page's own item. An id no listed page has selects
+   * nothing. Pressing that item opens its page.
+   */
+  navItem?: string
   /** 'bottom': listed after every other page, in a group of its own (an App's settings). */
   placement?: 'bottom'
   /** @deprecated Not shown: a page has no subtitle. */
