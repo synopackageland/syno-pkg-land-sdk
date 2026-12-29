@@ -1,7 +1,7 @@
 // Every literal clock must be either the shared operation default or an
 // explicitly reviewed non-failure timer. Exact statements make changes visible.
 import {execFileSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
+import {readFileSync,realpathSync} from 'node:fs';
 import {resolve, dirname} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
@@ -106,7 +106,7 @@ export function checkRepository(directory=root) {
  return failures;
 }
 
-if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(resolve(process.argv[1]))).href) {
  const failures=checkRepository(process.argv[2]||root);
  if(failures.length) {console.error(failures.join('\n'));process.exitCode=1;}
  else console.log('timeout policy: one operation default; non-failure clocks reviewed');

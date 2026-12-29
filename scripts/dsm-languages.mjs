@@ -1,7 +1,9 @@
 // Generate the Go, Rust and TypeScript DSM display-language tables from
 // spec/language/dsm-languages.json, so the three SDKs never hold a second
 // handwritten copy. --check fails when a generated file differs.
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+import { resolve } from 'node:path'
+import { readFileSync, writeFileSync, existsSync, realpathSync } from 'node:fs'
 
 const root = new URL('../', import.meta.url)
 const source = 'spec/language/dsm-languages.json'
@@ -37,7 +39,7 @@ ${languages.map(({ dsm, locale }) => `    (${JSON.stringify(dsm)}, ${JSON.string
     `export const dsmLocales={${languages.map(({ dsm, locale }) => `${dsm}:'${locale}'`).join(',')}} as const\n`,
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(resolve(process.argv[1]))).href) {
   const check = process.argv.includes('--check')
   for (const [name, content] of Object.entries(files)) {
     const path = new URL(name, root)

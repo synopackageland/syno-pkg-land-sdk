@@ -101,6 +101,10 @@ const current = computed(() => pages.value.find(page => page.id === props.modelV
 // pages, at least two of them (one page needs no navigation).
 const tabItems = computed(() => phoneTabItems(groups.value))
 const page = current
+// The navigation item the sidebar, the top navigation and the phone tab bar
+// select: the page's own, or the one its navItem names. A press on it emits
+// that page's id (the UI's items emit even on the selected item), so it opens.
+const navKey = computed(() => current.value?.navItem ?? props.modelValue)
 // 'shown': the shell's PageHeader (header: true; hidden on a phone's tab page). 'hidden', the default: a
 // visually hidden title. 'own': the page draws its own header (header: false).
 const headerMode = computed(() => page.value?.header === true ? (untitledTab.value ? 'hidden' : 'shown') : page.value?.header === false ? 'own' : 'hidden')
@@ -205,7 +209,9 @@ watch(layout, (component, _, onCleanup) => {
 // whose own tab is current: a page outside the tab bar (a detail or live page)
 // keeps its title bar even while the App marks a tab current.
 const autoTabs = computed(() => props.phoneTabs !== 'none' && !inWindow.value && tabItems.value.length > 1)
-const phoneTab = computed(() => phoneShell.value.phone && !inWindow.value && phoneShell.value.tab !== undefined && phoneShell.value.tab === props.modelValue)
+// A page shown under another page's item (navItem) is not a tab page, also
+// before the tab bar's markup follows a navItem that just changed.
+const phoneTab = computed(() => phoneShell.value.phone && !inWindow.value && navKey.value === props.modelValue && phoneShell.value.tab !== undefined && phoneShell.value.tab === props.modelValue)
 // A tab page that opts in (phoneTitle: true, a live screen) keeps its title bar.
 const untitledTab = computed(() => phoneTab.value && page.value?.phoneTitle !== true)
 const portalChrome = ref<PortalChrome>({brand:false,user:false})
@@ -381,7 +387,7 @@ watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
     :navigation="navigation" :hide-on-scroll="hideOnScroll" :title="props.title ?? barTitle" :phone-bar-title="untitledTab ? 'none' : 'auto'" :header-actions="barActions" @header-action="onHeaderAction" :brand-name="brandName ?? ctx?.displayName" :brand-icon="brandIcon ?? ctx?.appIcon" @brand="onBrand"
     :aside-dock="asideDock" v-model:aside="asideState" v-model:aside-width="asideWidth">
     <template #sidebar>
-      <AppSidebar :model-value="modelValue" :groups="groups" @update:model-value="emit('update:modelValue', $event)" />
+      <AppSidebar :model-value="navKey" :groups="groups" @update:model-value="emit('update:modelValue', $event)" />
     </template>
     <template v-if="slots['sidebar-footer'] || user" #sidebar-footer>
       <slot name="sidebar-footer" :phone="phone"><div v-if="user" class="app-shell-account"><AppSidebarUser :name="user.name" :detail="user.isAdmin ? copy.administrator : copy.dsmUser" /><IconButton v-if="canSignOut" class="app-shell-sign-out" variant="ghost" :label="copy.signOut" @click="signOut"><LogOut :size="16" aria-hidden="true" /></IconButton></div></slot>
@@ -389,7 +395,7 @@ watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
     <template v-if="slots.accessory && (phone || accessoryDesktop !== 'notices')" #accessory><slot name="accessory" :page="modelValue" :phone="phone" /></template>
     <template v-if="slots.aside" #aside="scope"><slot name="aside" v-bind="scope" /></template>
     <template v-if="slots.tabbar" #tabbar><slot name="tabbar" :page="modelValue" :phone="phone" /></template>
-    <template v-else-if="phone && autoTabs" #tabbar><AppTabBar :items="tabItems" :model-value="modelValue" @update:model-value="emit('update:modelValue', $event)" /></template>
+    <template v-else-if="phone && autoTabs" #tabbar><AppTabBar :items="tabItems" :model-value="navKey" @update:model-value="emit('update:modelValue', $event)" /></template>
     <template v-if="slots.toolbar || headerMode !== 'shown'" #toolbar>
       <slot name="toolbar" :page="modelValue" :phone="phone" />
       <div v-if="headerMode !== 'shown'" ref="page-bar" class="app-page-bar" :hidden="pageBarEmpty" data-app-page-bar>

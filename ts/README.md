@@ -381,8 +381,28 @@ a `title` the App has already translated, and optionally an `icon`, a `group`
 label (pages with the same label sit together), a `badge`, a `component` to
 render while it is the current page, `hidden` (reachable through `v-model`
 but not in the sidebar), `placement: 'bottom'` for a page the sidebar lists
-last, after every group (an App's settings), `header`, `fill`, `hideOnScroll` and `phoneTitle`. The built-in
+last, after every group (an App's settings), `navItem`, `header`, `fill`, `hideOnScroll` and `phoneTitle`. The built-in
 `'status'` and `'background'` may sit in the same list.
+
+`navItem` is the id of the page whose navigation item is selected while this
+page is current; omitted, the page's own item is. The sidebar, the top
+navigation and the phone tab bar all select it, and a press on it opens that
+page (it is not the current one). `v-model`, the slots' `page`, the title and
+the `h1` stay the page's own. A page shown under another page's item is not a
+tab page, so on a phone it keeps its title bar. An id no listed page has
+selects nothing. Like the other fields it follows `pages`: an App switches it
+by giving a new list, and neither `navItem` nor `hidden` remounts the page or
+moves its scroll position. A detail page uses it too (`hidden: true,
+navItem: 'list'`). A live page that ended stays on screen for reading while the
+navigation goes back to the list and drops the live item:
+
+```ts
+const pages = computed<AppShellPage[]>(() => [
+  {id: 'meetings', title: 'Meetings', icon: List},
+  {id: 'live', title: 'Meeting in progress', icon: Radio, component: LivePage,
+    ...(ended.value ? {navItem: 'meetings', hidden: true} : {})},
+])
+```
 
 ### Page title and actions
 

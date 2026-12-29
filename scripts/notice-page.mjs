@@ -3,7 +3,9 @@
 // entry's own catalog ts/i18n/authorization/*.json, so the Go and TypeScript
 // pages have one look, one structure and one wording. --check fails when a
 // generated file differs.
-import { readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+import { resolve } from 'node:path'
+import { readFileSync, readdirSync, writeFileSync, existsSync, realpathSync } from 'node:fs'
 
 const root = new URL('../', import.meta.url)
 const source = 'spec/notice/notice-page.html'
@@ -57,7 +59,7 @@ const ts = header +
 
 export const files = { 'idgateway/notice_page.gen.go': go, 'ts/src/entry/noticePage.gen.ts': ts }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(resolve(process.argv[1]))).href) {
   const check = process.argv.includes('--check')
   for (const [name, content] of Object.entries(files)) {
     const path = new URL(name, root)

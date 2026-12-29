@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import {afterEach,expect,test,vi} from 'vitest'
-import {createApp,h,nextTick,ref} from 'vue'
+import {createApp,defineComponent,h,nextTick,onMounted,ref} from 'vue'
 import {Download,FileText,Home,List,Settings,Star} from '@lucide/vue'
 import AppShell from './AppShell.vue'
 import {phoneTabItems,sidebarGroups,type AppShellPage} from './app-pages'
@@ -142,4 +142,126 @@ test('tab items take the sidebar items and keep counts, other badge text as a do
   {key:'c',label:'C',icon:undefined,badge:true},
   {key:'d',label:'D',icon:undefined,badge:undefined},
  ])
+})
+
+// navItem: a page names the navigation item selected while it shows (a live
+// page that ended, under its list; a detail page under its parent).
+const meetings=(live:Partial<AppShellPage>={}):AppShellPage[]=>[
+ {id:'meetings',title:'Meetings',icon:List},
+ {id:'live',title:'Meeting in progress',icon:Star,...live},
+ {id:'settings',title:'Settings',icon:Settings,placement:'bottom'},
+]
+const selected=(root:Element,selector:string)=>Array.from(root.querySelectorAll(`${selector}[aria-current="page"]`)).map(item=>item.getAttribute('data-ui-tab-bar-item') ?? item.textContent?.trim())
+const navItems=(root:Element)=>Array.from(root.querySelectorAll('[data-nav-item]')).map(item=>item.textContent?.trim())
+
+test('the sidebar selects the page itself, or the item its navItem names',async()=>{
+ viewport(1280,false)
+ const own=mount({pages:meetings(),modelValue:'live'})
+ const under=mount({pages:meetings({navItem:'meetings'}),modelValue:'live'})
+ try{
+  await settle()
+  expect(selected(own.root,'[data-nav-item]')).toEqual(['Meeting in progress'])
+  expect(selected(under.root,'[data-nav-item]')).toEqual(['Meetings'])
+  // The page stays the page: its title and the slots' page are its own.
+  expect(under.root.querySelector('h1.app-page-title')?.textContent).toBe('Meeting in progress')
+ }finally{own.unmount();under.unmount()}
+})
+
+test('the phone tab bar selects the page itself, or the item its navItem names',async()=>{
+ viewport(390,true)
+ const own=mount({pages:meetings(),modelValue:'live'})
+ const under=mount({pages:meetings({navItem:'meetings'}),modelValue:'live'})
+ try{
+  await settle()
+  expect(selected(own.root,'[data-ui-tab-bar-item]')).toEqual(['live'])
+  expect(selected(under.root,'[data-ui-tab-bar-item]')).toEqual(['meetings'])
+ }finally{own.unmount();under.unmount()}
+})
+
+test('a live page that ended moves the selection and leaves the navigation without a remount, a scroll or a tab title',async()=>{
+ viewport(390,true)
+ let mounts=0,bodies=0
+ const Live=defineComponent({setup(){onMounted(()=>{mounts++});return ()=>h('p',{'data-live':''},'Live')}})
+ const Body=defineComponent({setup(){onMounted(()=>{bodies++});return ()=>h('p','Body')}})
+ const list=ref<AppShellPage[]>(meetings({component:Live}))
+ const page=ref('live'),root=document.createElement('div');document.body.append(root)
+ const app=createApp({render:()=>h(AppShell,{appRoot:true,locale:'en',pages:list.value,modelValue:page.value,'onUpdate:modelValue':(key:string)=>{page.value=key}},{default:()=>h(Body)})})
+ try{
+  app.mount(root);await settle()
+  const scroller=root.querySelector<HTMLElement>('.app-page')!
+  let top=0;Object.defineProperty(scroller,'scrollTop',{get:()=>top,set:value=>{top=value}})
+  top=240
+  expect(selected(root,'[data-ui-tab-bar-item]')).toEqual(['live'])
+  // A tab page: no title row.
+  expect(root.querySelector('[data-ui-mobile-title]')).toBeNull()
+  expect(root.querySelector('[data-ui-mobile-navigation]')?.getAttribute('data-ui-mobile-bar-title')).toBe('none')
+  list.value=meetings({component:Live,navItem:'meetings'})
+  // At once, before the tab bar's markup is read again: not a tab page.
+  await nextTick()
+  expect(root.querySelector('[data-ui-mobile-navigation]')?.getAttribute('data-ui-mobile-bar-title')).not.toBe('none')
+  await settle()
+  expect(selected(root,'[data-ui-tab-bar-item]')).toEqual(['meetings'])
+  expect(root.querySelector('[data-ui-mobile-title]')?.textContent).toBe('Meeting in progress')
+  // The App takes the live item out of the navigation.
+  list.value=meetings({component:Live,navItem:'meetings',hidden:true});await settle()
+  expect(tabs(root).map(tab=>tab.getAttribute('data-ui-tab-bar-item'))).toEqual(['meetings','settings'])
+  expect(page.value).toBe('live')
+  expect(root.querySelector('[data-live]')).not.toBeNull()
+  expect(root.querySelector('h1.app-page-title')?.textContent).toBe('Meeting in progress')
+  expect([mounts,bodies,top]).toEqual([1,1,240])
+  // A press on the selected item opens its page.
+  root.querySelector<HTMLButtonElement>('[data-ui-tab-bar-item="meetings"]')!.click();await settle()
+  expect(page.value).toBe('meetings')
+  expect(root.querySelector('[data-live]')).toBeNull()
+ }finally{app.unmount();root.remove()}
+})
+
+test('hidden at run time takes the item out of the sidebar and keeps the page mounted',async()=>{
+ viewport(1280,false)
+ let mounts=0
+ const Live=defineComponent({setup(){onMounted(()=>{mounts++});return ()=>h('p',{'data-live':''},'Live')}})
+ const list=ref<AppShellPage[]>(meetings({component:Live}))
+ const root=document.createElement('div');document.body.append(root)
+ const app=createApp({render:()=>h(AppShell,{appRoot:true,locale:'en',pages:list.value,modelValue:'live'})})
+ try{
+  app.mount(root);await settle()
+  expect(navItems(root)).toEqual(['Meetings','Meeting in progress','Settings'])
+  list.value=meetings({component:Live,hidden:true});await settle()
+  expect(navItems(root)).toEqual(['Meetings','Settings'])
+  expect(root.querySelector('[data-live]')).not.toBeNull()
+  expect(mounts).toBe(1)
+ }finally{app.unmount();root.remove()}
+})
+
+test('a press on the item selected through navItem emits its page id, in the sidebar and in the drawer, which closes',async()=>{
+ viewport(1280,false)
+ const desk=mount({pages:meetings({navItem:'meetings'}),modelValue:'live'})
+ try{
+  await settle()
+  Array.from(desk.root.querySelectorAll<HTMLElement>('[data-nav-item]')).find(item=>item.textContent?.trim()==='Meetings')!.click();await settle()
+  expect(desk.updates).toEqual(['meetings'])
+ }finally{desk.unmount()}
+ vi.restoreAllMocks();viewport(390,true)
+ const phone=mount({pages:meetings({navItem:'meetings',hidden:true}),modelValue:'live',phoneTabs:'none'})
+ try{
+  await settle()
+  phone.root.querySelector<HTMLButtonElement>('[data-ui-mobile-menu]')!.click();await settle()
+  const drawer=document.querySelector('[data-ui-nav-drawer]')!
+  expect(drawer.getAttribute('data-state')).toBe('open')
+  const item=Array.from(drawer.querySelectorAll<HTMLElement>('[data-nav-item]')).find(item=>item.textContent?.trim()==='Meetings')!
+  expect(item.getAttribute('aria-current')).toBe('page')
+  item.click();await settle()
+  expect(phone.updates).toEqual(['meetings'])
+  expect(document.querySelector('[data-ui-nav-drawer]')?.getAttribute('data-state') ?? 'closed').not.toBe('open')
+ }finally{phone.unmount()}
+})
+
+test('a navItem that names no listed page selects nothing',async()=>{
+ viewport(390,true)
+ const {root,unmount}=mount({pages:meetings({navItem:'gone'}),modelValue:'live'})
+ try{
+  await settle()
+  expect(selected(root,'[data-ui-tab-bar-item]')).toEqual([])
+  expect(root.querySelector('h1.app-page-title')?.textContent).toBe('Meeting in progress')
+ }finally{unmount()}
 })

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.53.97 (2026-12-29)
+
+- `AppShellPage.navItem`: the id of the page whose navigation item is selected while this page is current, in the sidebar, the top navigation and the phone tab bar; a press on it opens that page. `v-model`, the slots' `page` and the title stay the page's own, and such a page keeps its phone title bar. It follows `pages`, so an App switches it (and `hidden`) at run time without remounting the page or moving its scroll position: a live page that ended stays on screen under "Meetings" and drops its own item. An unknown id selects nothing. See [App pages](ts/README.md#app-pages).
+- `scripts/notice-page.mjs`, `scripts/dsm-languages.mjs` and `scripts/check-timeout-policy.mjs` also run through a symlinked path; there `--check` used to pass without checking anything.
+- Reuse the existing executor release and digests.
+
 ## 0.53.96 (2026-12-29)
 
 - One no-access page for the entry and the identity gateway. Both draw the SDK's notice page from one source, `spec/notice/notice-page.html`, which `scripts/notice-page.mjs` generates into Go and TypeScript (its `--check` runs in the gates): a centred card with the App's icon and name, a title, one text and the actions, in the UI kit's DSM 7 colours, pill buttons and focus ring, dark in a page of its own when the browser prefers it, 44 px targets, full-width buttons on a phone. The entry's pages (no access, session, sign-in unavailable, could not open) were bare text at the top left; the entry now reads the App's icon from its DSM launcher. The gateway's failure pages, "App starting", "App is not running" and the missing DSM address page use it too. The CSP stays strict: style and script by hash, no inline handler, no remote source. See [The no-access page](docs/gateway-access.md#the-no-access-page).
