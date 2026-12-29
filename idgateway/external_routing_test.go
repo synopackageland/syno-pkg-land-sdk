@@ -86,7 +86,7 @@ func TestExternalFailurePageSignsInAtDSMOrigin(t *testing.T) {
 			e.DSM = tc.dsm
 			w := b.do("GET", loc.Query().Get("return")+"?"+url.Values{"txn": {loc.Query().Get("txn")}, "error": {"login_required"}}.Encode(), navigate...)
 			body := w.Body.String()
-			if w.Code != http.StatusUnauthorized || strings.Count(body, `class="primary"`) != 1 {
+			if w.Code != http.StatusUnauthorized || strings.Count(body, `spl-primary"`) != 1 {
 				t.Fatal(mode, tc, w.Code, body)
 			}
 			if tc.want == "" && strings.Contains(body, "gateway.sign_in\"") || tc.want != "" && !strings.Contains(body, tc.want) || strings.Contains(body, "app.example.com:5001") {

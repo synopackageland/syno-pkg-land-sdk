@@ -1,12 +1,11 @@
 package idgateway
 
 import (
-	"fmt"
-	"github.com/synopackageland/syno-pkg-land-sdk/internal/runtimebudget"
-	"html"
 	"net"
 	"net/http"
 	"strconv"
+
+	"github.com/synopackageland/syno-pkg-land-sdk/internal/runtimebudget"
 )
 
 // GatewayAvailable checks only a local listener. It does not infer DSM sign-in
@@ -28,12 +27,8 @@ func GatewayAvailable(cfg Config) bool {
 
 func writeAppStopped(w http.ResponseWriter, r *http.Request) {
 	locale, m := denialMessages(r)
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Language", locale)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Add("Vary", "Accept-Language")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'self'")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusServiceUnavailable)
-	fmt.Fprintf(w, `<!doctype html><html lang="%s"><meta charset="utf-8"><title>%s</title><p data-error-code="app_not_running">%s</p></html>`, locale, html.EscapeString(m["stopped_title"]), html.EscapeString(m["stopped"]))
+	noticePage{locale: locale, title: m["stopped_title"], message: m["stopped"], code: "app_not_running", framed: true}.write(w, http.StatusServiceUnavailable)
 }

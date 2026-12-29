@@ -11,18 +11,6 @@ import (
 	"strings"
 )
 
-// Keep the same DSM tokens and controls as the SDK's standalone launcher,
-// with a compact, centred App identity. CSP pins the complete inline sheet.
-const denialStyle = menuStyle + `
-main{text-align:center;max-width:440px;padding:40px 32px}
-.brand{display:flex;align-items:center;flex-direction:column;gap:16px;margin-bottom:16px}
-.app-icon{display:block;width:64px;height:64px;margin:0;object-fit:contain}
-h1{margin:0;font-size:20px}footer{justify-content:center}
-a.primary{display:inline-flex;align-items:center;justify-content:center;min-height:36px;min-width:128px;box-sizing:border-box;padding:7px 24px;border-radius:999px;text-decoration:none;font:inherit;line-height:1.35;transition:background-color .15s}
-a.primary:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
-@media(max-width:480px){body{padding:16px;align-items:center}main{padding:32px 24px}}
-`
-
 func loginLocation(app, resume string) string {
 	param, _ := json.Marshal(map[string]string{"ssoResume": resume})
 	return "/?" + url.Values{"launchApp": {"SYNO.SDS." + app + ".Instance"}, "launchParam": {string(param)}}.Encode()

@@ -2,8 +2,6 @@ package idgateway
 
 import (
 	"context"
-	"fmt"
-	"html"
 	"net"
 	"net/http"
 	"strings"
@@ -64,14 +62,10 @@ func (f *Front) canonicalNavigation(r *http.Request, origin string) string {
 }
 
 // The public explanation must reveal no hostnames or settings values.
-func writeNoDSMOrigin(w http.ResponseWriter, r *http.Request) {
+func writeNoDSMOrigin(w http.ResponseWriter, r *http.Request, brand appBrand) {
 	locale, messages := denialMessages(r)
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Language", locale)
 	w.Header().Add("Vary", "Accept-Language")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
-	w.WriteHeader(http.StatusServiceUnavailable)
-	fmt.Fprintf(w, `<!doctype html><html lang="%s"><meta charset="utf-8"><title>%s</title><p data-error-code="dsm_origin_missing" data-i18n="gateway.external_dsm_missing">%s</p></html>`, locale, html.EscapeString(messages["external_sign_in_unavailable"]), html.EscapeString(messages["external_dsm_missing"]))
+	noticePage{locale: locale, title: messages["external_sign_in_unavailable"], message: messages["external_dsm_missing"], brand: brand, code: "dsm_origin_missing", i18n: "gateway.external_dsm_missing"}.write(w, http.StatusServiceUnavailable)
 }

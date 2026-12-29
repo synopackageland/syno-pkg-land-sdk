@@ -210,12 +210,15 @@ After sign-in, the launcher resumes the transaction with `login_attempt=1`.
 A failed resumed check stops on a branded, localized failure card instead of
 opening DSM again. The Sign in action creates a fresh transaction and preserves
 the original App destination, including an OIDC request. It never links only to
-the DSM root. Permission denials offer Open DSM so an administrator can review
-access. Non-navigation API requests continue to receive JSON errors.
+the DSM root. Permission denials offer Back to DSM and, for a path ingress
+App, Sign in with another account (see
+[The no-access page](gateway-access.md#the-no-access-page)).
+Non-navigation API requests continue to receive JSON errors.
 
-The standalone card reuses the launcher's inline DSM theme with a CSP style
-hash. App identity comes from local package metadata; its PNG icon is embedded
-so a signed-out page does not need to fetch protected frontend assets. Rebuild
+The standalone card is the SDK's notice page, the entry page's too, with a
+CSP style hash. App identity comes from local package metadata; its PNG icon
+is embedded so a signed-out page does not need to fetch protected frontend
+assets. Rebuild
 packages to pick up gateway changes: the SDK does not update installed helpers
 at runtime.
 

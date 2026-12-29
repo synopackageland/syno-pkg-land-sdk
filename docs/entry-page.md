@@ -113,13 +113,24 @@ goes to DSM once more.
 ### The entry's own pages
 
 Instead of the App the entry can show one page of its own, in the language
-`entryLocale` picks (see [Display language](#display-language)). Each has a
-way out, as native buttons in a row that wraps on a phone (44 px high, the
-browser's own focus ring and keys):
+`entryLocale` picks (see [Display language](#display-language)). It is the
+SDK's notice page, the identity gateway's too (one source,
+`spec/notice/notice-page.html`; see
+[The no-access page](gateway-access.md#the-no-access-page)): a centred card
+with the App's icon and name, a title, one text and the actions, in the UI
+kit's DSM 7 look, dark when the browser prefers it in a page of its own and
+light in a DSM window. The App's icon is the 72 px icon of its DSM launcher,
+read from the package's `config` on the page's origin after the page shows
+(only a relative PNG path inside the package); without it the page shows the
+SDK's App symbol. The style sheet is a constructed sheet, which a page's
+`style-src` does not restrict, else one `<style>` element; the page has no
+`style` attribute and no inline handler. Each page has a way out, as native
+buttons in a row that wraps on a phone (44 px targets, the kit's focus ring,
+the browser's own keys):
 
 | Page | `data-synopkgland-entry` | Actions |
 | --- | --- | --- |
-| No access (`app_privilege_denied`), Administrator account required (`admin_required`) | the code | Sign in with another account, Back to DSM |
+| No access (`app_privilege_denied`), Administrator account required (`admin_required`): who may use the App and what to ask an administrator, with its name | the code | Sign in with another account, Back to DSM |
 | Sign in to DSM (`session_required`), sign-in unavailable (`auth_unavailable`) | the code | Try again, Back to DSM |
 | This app could not open (`mount` threw; the boot still rejects) | `mount_failed` | Try again, Back to DSM |
 

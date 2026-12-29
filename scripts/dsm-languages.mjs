@@ -25,6 +25,7 @@ ${languages.map(({ dsm, locale }) => `\t${JSON.stringify(dsm)}: ${JSON.stringify
 export const files = {
   'api/dsm_languages.gen.go': goTable('api'),
   'compose/cmd/plan/dsm_languages.gen.go': goTable('main'),
+  'idgateway/dsm_languages.gen.go': goTable('idgateway'),
   'rust/app/src/dsm_languages.rs': header('//') + `
 /// DSM display-language codes and the SDK UI locale each one maps to.
 pub(crate) const DSM_LOCALES: &[(&str, &str)] = &[

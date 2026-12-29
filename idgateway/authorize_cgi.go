@@ -150,16 +150,28 @@ func (h *AuthorizeCGI) bootstrap(w http.ResponseWriter, r *http.Request, ret *ur
 	// in the form's navigation URL only. It must never become a form field or
 	// query parameter: the browser retains it across the return redirects.
 	fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><title>Signing in</title>%s
-<form id="f" method="post" action="?%s"><input type="hidden" name="SynoToken" id="t"></form>
-<script nonce="%s">var f=document.getElementById('f');f.action+=location.hash;fetch('/webman/login.cgi?enable_syno_token=yes',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){document.getElementById('t').value=j.SynoToken||''}).catch(function(){}).then(function(){f.submit()})</script>`,
-		warning, html.EscapeString(r.URL.RawQuery), nonce)
+<form id="f" method="post" action="?%s"><input type="hidden" name="SynoToken" id="t"><input type="hidden" name="lang" id="l"></form>
+<script nonce="%s">%s</script>`,
+		warning, html.EscapeString(r.URL.RawQuery), nonce, bootstrapScript)
 }
+
+// bootstrapScript reads the SynoToken, then the account's DSM display
+// language as the entry page does (the account's own setting, else DSM's
+// default where the account may read it; "def" follows the browser), and
+// posts both. The language read is bounded so a slow DSM cannot hold the
+// sign-in; it is a display hint only.
+const bootstrapScript = `var f=document.getElementById('f');f.action+=location.hash;fetch('/webman/login.cgi?enable_syno_token=yes',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){var t=j.SynoToken||'';document.getElementById('t').value=t;if(!t)return;var c=new AbortController(),k=setTimeout(function(){c.abort()},1500);return fetch('/webapi/entry.cgi',{method:'POST',credentials:'same-origin',redirect:'error',cache:'no-store',signal:c.signal,headers:{'Content-Type':'application/x-www-form-urlencoded','X-SYNO-TOKEN':t},body:'api=SYNO.Entry.Request&method=request&version=1&stop_when_error=false&compound='+encodeURIComponent('[{"api":"SYNO.Core.UserSettings","method":"get","version":1},{"api":"SYNO.Core.Region.Language","method":"get","version":1}]')}).then(function(r){return r.json()}).then(function(j){var p='',s='';((j&&j.data&&j.data.result)||[]).forEach(function(x){if(!x||x.success!==true||!x.data)return;if(x.api==='SYNO.Core.UserSettings')p=(x.data.Personal||{}).lang||'';if(x.api==='SYNO.Core.Region.Language')s=x.data.language||''});var l=p&&p!=='def'?p:s!=='def'?s:'';if(/^[a-z]{3}$/.test(l))document.getElementById('l').value=l}).catch(function(){}).then(function(){clearTimeout(k)})}).catch(function(){}).then(function(){f.submit()})`
 
 func (h *AuthorizeCGI) verify(w http.ResponseWriter, r *http.Request, ret *url.URL, txn string, external External) {
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
-	token := ""
+	token, lang := "", ""
 	if r.ParseForm() == nil {
 		token = r.PostForm.Get("SynoToken")
+		// The account's DSM display language for the gateway's pages: only a
+		// shipped one, only once DSM verified the account, never for access.
+		if _, ok := dsmLocales[r.PostForm.Get("lang")]; ok {
+			lang = r.PostForm.Get("lang")
+		}
 	}
 	session := r.Clone(r.Context())
 	session.Header.Set("X-SYNO-TOKEN", token)
@@ -195,8 +207,10 @@ func (h *AuthorizeCGI) verify(w http.ResponseWriter, r *http.Request, ret *url.U
 	case errors.Is(err, api.ErrAppPrivilegeDenied):
 		q.Set("error", "access_denied")
 		q.Set("error_reason", "app_privilege_denied")
+		setLang(q, lang)
 	case errors.Is(err, api.ErrAdminRequired) || errors.Is(err, ErrGroupRequired):
 		q.Set("error", "access_denied")
+		setLang(q, lang)
 	case errors.Is(err, api.ErrNoSession) || errors.Is(err, ErrNoAccount):
 		// The second origin has no launcher resume: it reports login_required.
 		if namePattern.MatchString(h.LoginApp) && r.URL.Query().Get("login_attempt") != "1" && !h.originReturn(r, ret) {
@@ -220,7 +234,7 @@ func (h *AuthorizeCGI) verify(w http.ResponseWriter, r *http.Request, ret *url.U
 		log.Printf("idgateway: DSM authorize verification unavailable stage=%s class=%s", dsmverify.Stage(err, "verification"), class)
 		q.Set("error", "temporarily_unavailable")
 	default:
-		sealed, err := SealAssertion(h.Key, Assertion{Txn: txn, Origin: ret.Scheme + "://" + ret.Host, Subject: Subject{UID: uid, Name: id.User, Admin: id.Admin}, Expires: h.Now().Add(AssertionTTL).Unix()})
+		sealed, err := SealAssertion(h.Key, Assertion{Txn: txn, Origin: ret.Scheme + "://" + ret.Host, Subject: Subject{UID: uid, Name: id.User, Admin: id.Admin}, Lang: lang, Expires: h.Now().Add(AssertionTTL).Unix()})
 		if err != nil {
 			q.Set("error", "server_error")
 		} else {
@@ -229,6 +243,16 @@ func (h *AuthorizeCGI) verify(w http.ResponseWriter, r *http.Request, ret *url.U
 	}
 	ret.RawQuery = q.Encode()
 	http.Redirect(w, r, ret.String(), http.StatusFound)
+}
+
+// setLang adds the verified account's DSM display language to a refusal's
+// return, for the gateway's page. Like the error itself it is unsigned: the
+// gateway accepts it only with the browser's own transaction and uses it for
+// display only.
+func setLang(q url.Values, lang string) {
+	if lang != "" {
+		q.Set("lang", lang)
+	}
 }
 
 func requestOrigin(r *http.Request) string {

@@ -173,6 +173,9 @@ type session struct {
 	subject Subject
 	ip      string
 	expires time.Time
+	// lang is the account's DSM display language at sign-in, for the
+	// gateway's own pages only.
+	lang string
 }
 
 // Front is the gateway handler on the app's ports.
@@ -360,7 +363,7 @@ func NewFront(cfg FrontConfig) (*Front, error) {
 	transport.TLSHandshakeTimeout = runtimebudget.Operation
 	f.proxy = &httputil.ReverseProxy{Rewrite: f.rewrite, ModifyResponse: f.modifyProxyResponse, Transport: &boundedProxyTransport{base: transport, headers: make(chan struct{}, resourceWaitLimit)}, ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 		if errors.Is(err, errUpstreamBusy) {
-			writeStarting(w, r)
+			writeStarting(w, r, f.brand)
 			return
 		}
 		var admission *resourceAccessError
@@ -378,7 +381,7 @@ func NewFront(cfg FrontConfig) (*Front, error) {
 		// looks from here; anything else is still a gateway error.
 		var op *net.OpError
 		if errors.As(err, &op) {
-			writeStarting(w, r)
+			writeStarting(w, r, f.brand)
 			return
 		}
 		http.Error(w, "upstream unavailable", http.StatusBadGateway)
@@ -519,7 +522,7 @@ func (f *Front) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := f.admitSession(verifiedRequest); err != nil {
 		w.Header().Set("X-Synopkgland-Error-Stage", "admission")
-		f.writeFailure(w, r, admissionCode(err), r.URL.RequestURI(), isNavigation(r))
+		f.writeFailure(w, f.withSessionLanguage(r), admissionCode(err), r.URL.RequestURI(), isNavigation(r))
 		return
 	}
 	stopVerify()
@@ -581,7 +584,7 @@ func (f *Front) bounce(w http.ResponseWriter, r *http.Request, t txn, origin str
 	target, reason := f.signInTarget(w, r, t, origin, false)
 	switch reason {
 	case http.StatusServiceUnavailable:
-		writeNoDSMOrigin(w, r)
+		writeNoDSMOrigin(w, r, f.brand)
 	case http.StatusTooManyRequests:
 		w.Header().Set("Retry-After", "30")
 		http.Error(w, "too many sign-in requests", reason)
@@ -665,6 +668,9 @@ func (f *Front) dsmReturn(w http.ResponseWriter, r *http.Request, origin string)
 		if code == "access_denied" && q.Get("error_reason") == "app_privilege_denied" {
 			code = "app_privilege_denied"
 		}
+		if code == "access_denied" || code == "app_privilege_denied" {
+			r = withDisplayLanguage(r, q.Get("lang"))
+		}
 		f.denied(w, r, t, code)
 		return
 	}
@@ -673,6 +679,7 @@ func (f *Front) dsmReturn(w http.ResponseWriter, r *http.Request, origin string)
 		f.recoverSignIn(w, r, origin, t, "assertion_invalid")
 		return
 	}
+	r = withDisplayLanguage(r, a.Lang)
 	// Membership may change between CGI verification and assertion redemption.
 	if err := f.admit(r, a.Subject); err != nil {
 		f.denied(w, r, t, admissionCode(err))
@@ -682,7 +689,7 @@ func (f *Front) dsmReturn(w http.ResponseWriter, r *http.Request, origin string)
 		f.cfg.SignedIn(a.Subject)
 	}
 	id := randomID(32)
-	if !f.addSession(id, session{subject: a.Subject, ip: remoteIP(r), expires: f.cfg.Now().Add(f.cfg.SessionTTL)}) {
+	if !f.addSession(id, session{subject: a.Subject, ip: remoteIP(r), expires: f.cfg.Now().Add(f.cfg.SessionTTL), lang: a.Lang}) {
 		w.Header().Set("Retry-After", "30")
 		http.Error(w, "too many sign-in sessions", http.StatusTooManyRequests)
 		return
@@ -757,6 +764,19 @@ func (f *Front) logout(w http.ResponseWriter, r *http.Request, origin string) {
 	}
 	setCookie(w, r, f.sessionCookie(r), "")
 	http.Redirect(w, r, f.route("/"), http.StatusFound)
+}
+
+// withSessionLanguage gives the request the DSM display language its
+// gateway session recorded at sign-in, for the gateway's own pages.
+func (f *Front) withSessionLanguage(r *http.Request) *http.Request {
+	c, err := r.Cookie(f.sessionCookie(r))
+	if err != nil {
+		return r
+	}
+	f.mu.Lock()
+	lang := f.sessions[c.Value].lang
+	f.mu.Unlock()
+	return withDisplayLanguage(r, lang)
 }
 
 // session returns the request's live gateway session. A session ends when it

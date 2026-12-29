@@ -449,7 +449,7 @@ func (f *Front) serveProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if f.cfg.Ready != nil && !f.cfg.Ready(r.Context()) {
-		writeStarting(w, r)
+		writeStarting(w, r, f.brand)
 		return
 	}
 	max := f.cfg.MaxUploadBytes

@@ -61,10 +61,10 @@ func TestExternalColdNavigationReturnsToOriginalURLAndRetryDoesNotLoop(t *testin
 			back := resume(launcher)
 			failed := cgiPost(t, cgi, "?"+back.RawQuery, "")
 			dead := b.do("GET", failed.Header().Get("Location"), navigate...)
-			if dead.Code != 401 || dead.Header().Get("Location") != "" || !strings.Contains(dead.Body.String(), `class="primary"`) || !strings.Contains(dead.Body.String(), "<style>") {
+			if dead.Code != 401 || dead.Header().Get("Location") != "" || !strings.Contains(dead.Body.String(), `class="spl-btn spl-primary"`) || !strings.Contains(dead.Body.String(), "<style>") {
 				t.Fatalf("second failure must be styled: %d %s", dead.Code, dead.Body)
 			}
-			if !strings.Contains(dead.Header().Get("Content-Security-Policy"), cspHash(denialStyle)) {
+			if !strings.Contains(dead.Header().Get("Content-Security-Policy"), noticeStyleHash) {
 				t.Fatal("styles are not CSP-pinned")
 			}
 			match := regexp.MustCompile(`<a[^>]*data-i18n="gateway.sign_in"[^>]*href="([^"]+)"`).FindStringSubmatch(dead.Body.String())
@@ -120,12 +120,17 @@ func TestDenialPageLocalesAndCSP(t *testing.T) {
 			w := httptest.NewRecorder()
 			f.writeFailure(w, r, code, "/library?q=1", true)
 			_, messages := denialMessages(r)
-			for _, key := range []string{"sign_in_required", "admin_required", "group_required", "app_privilege_denied", "verification_failed", "open_dsm"} {
+			for _, key := range []string{"sign_in_required", "sign_in_title", "sign_in_failed_title", "verification_failed"} {
 				if messages[key] == "" || strings.ContainsAny(string([]rune(messages[key])[len([]rune(messages[key]))-1]), ".。．") {
 					t.Fatal(locale, key, messages[key])
 				}
 			}
-			if w.Header().Get("Content-Language") != locale || strings.Count(w.Body.String(), `class="primary"`) != 1 || strings.Contains(w.Body.String(), "<script>") || !strings.Contains(w.Body.String(), "Reader &lt;script&gt;") {
+			for key, text := range noticeTexts[locale] {
+				if text == "" || strings.ContainsAny(string([]rune(text)[len([]rune(text))-1]), ".。．") {
+					t.Fatal(locale, key, text)
+				}
+			}
+			if w.Header().Get("Content-Language") != locale || strings.Count(w.Body.String(), `spl-primary"`) != 1 || strings.Contains(w.Body.String(), "<script>") || !strings.Contains(w.Body.String(), "Reader &lt;script&gt;") {
 				t.Fatal(locale, code, w.Body)
 			}
 			if strings.Contains(w.Header().Get("Content-Security-Policy"), "unsafe-inline") {
