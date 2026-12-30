@@ -13,7 +13,7 @@ func nativeAppPrivilege(context.Context, string, string, string) (bool, error) {
 	return false, errNativeAppPriv
 }
 func nativeAccountLookup(context.Context, string) ([]byte, error) { return nil, errNativeAccount }
-func nativeDirectorySearch(context.Context, string, string, string, string) ([]byte, error) {
+func nativeDirectorySearch(context.Context, ...string) ([]byte, error) {
 	return nil, ErrDirectoryUnavailable
 }
 func configureCommand(*exec.Cmd)   {}

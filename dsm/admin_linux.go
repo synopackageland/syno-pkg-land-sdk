@@ -75,8 +75,8 @@ func nativeAccountLookup(ctx context.Context, principal string) ([]byte, error) 
 	return runBridgeLimit(ctx, accountBridges, 32768, principal)
 }
 
-func nativeDirectorySearch(ctx context.Context, kind, sources, limit, query string) ([]byte, error) {
-	return runBridgeLimit(ctx, directoryBridges, maxDirectoryOutput, kind, sources, limit, query)
+func nativeDirectorySearch(ctx context.Context, args ...string) ([]byte, error) {
+	return runBridgeLimit(ctx, directoryBridges, maxDirectoryOutput, args...)
 }
 
 // runBridge executes the sealed bridge for this architecture with fixed

@@ -19,6 +19,23 @@
         "method": "nas.session.status"
       }
     },
+    "nas.directory.search": {
+      "summary": "Search DSM users and groups",
+      "ai": "hidden",
+      "cli": [
+        "nas",
+        "directory",
+        "search"
+      ],
+      "effect": "read",
+      "permission": "authenticated",
+      "paramsSchema": {},
+      "resultSchema": {},
+      "flow": {
+        "type": "invoke",
+        "method": "nas.directory.search"
+      }
+    },
     "nas.files.shares": {
       "summary": "Read nas files shares",
       "ai": "hidden",

@@ -189,12 +189,122 @@ func TestNativeDirectoryBridgeFixture(t *testing.T) {
 	if r.Entries[3].DisplayName != "Xu Alice" || r.Entries[4].SID != "S-1-5-21-1-2-3-1145" || r.Entries[5].DisplayName != "" {
 		t.Fatalf("%+v", r.Entries)
 	}
+	// The limit counts returned entries; unconfirmed names are counted apart.
 	r, err = SearchDirectory(context.Background(), DirectoryQuery{Kind: PrincipalUser, Text: "a", Limit: 5})
-	if err != nil || !slices.Equal(names(r), []string{"alice", "carol", "wang", "xu"}) || !r.More || r.Omitted != 1 {
+	if err != nil || !slices.Equal(names(r), []string{"alice", "carol", "wang", "xu", `EXAMPLE\dave`}) || !r.More || r.Omitted != 2 {
 		t.Fatalf("%+v %v", r, err)
 	}
 	r, err = SearchDirectory(context.Background(), DirectoryQuery{Kind: PrincipalUser, Text: "odd", Sources: []AccountSource{AccountSourceLocal}})
 	if err != nil || len(r.Entries) != 1 || r.Entries[0].Disabled != nil {
 		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+// Exact names and group ids, through the real bridge source and transport.
+func TestDirectoryExactNamesAndGroupIDs(t *testing.T) {
+	binary := buildDirectoryFixture(t)
+	payload, err := os.ReadFile(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := directoryBridges
+	t.Cleanup(func() { directoryBridges = saved })
+	directoryBridges = map[string][]byte{runtime.GOARCH: payload}
+	ctx := context.Background()
+	alice, found, err := LookupDirectoryName(ctx, PrincipalUser, AccountSourceLocal, "alice")
+	if err != nil || !found || alice.ID != 1026 || alice.DisplayName != "Alice Chen" || alice.Disabled == nil || *alice.Disabled {
+		t.Fatalf("%+v %v %v", alice, found, err)
+	}
+	dave, found, err := LookupDirectoryName(ctx, PrincipalUser, AccountSourceDomain, `EXAMPLE\dave`)
+	if err != nil || !found || dave.SID != "S-1-5-21-1-2-3-1145" || dave.Disabled != nil {
+		t.Fatalf("%+v %v %v", dave, found, err)
+	}
+	for _, tc := range []struct {
+		source AccountSource
+		name   string
+	}{{AccountSourceDomain, `EXAMPLE\nobody`}, {AccountSourceLocal, "mallory"}, {AccountSourceLocal, "pkgsvc-missing"}} {
+		if e, found, err := LookupDirectoryName(ctx, PrincipalUser, tc.source, tc.name); err != nil || found {
+			t.Fatalf("%s: %+v %v %v", tc.name, e, found, err)
+		}
+	}
+	// An NSS failure is no answer, never "not found".
+	if _, found, err := LookupDirectoryName(ctx, PrincipalUser, AccountSourceDomain, `EXAMPLE\unreachable`); !errors.Is(err, ErrDirectoryUnavailable) || found {
+		t.Fatal(found, err)
+	}
+	for _, name := range []string{"", "a\nb", strings.Repeat("a", 512)} {
+		if _, _, err := LookupDirectoryName(ctx, PrincipalUser, AccountSourceLocal, name); !errors.Is(err, ErrDirectoryQuery) {
+			t.Fatalf("%q: %v", name, err)
+		}
+	}
+	staff, found, err := LookupDirectoryName(ctx, PrincipalGroup, AccountSourceLocal, "staff")
+	if err != nil || !found || staff.Members == nil || *staff.Members != 3 {
+		t.Fatalf("%+v %v %v", staff, found, err)
+	}
+
+	groups, err := DirectoryGroups(ctx, []uint32{100, 1001, 2969567800, 4242})
+	if err != nil || len(groups) != 3 || groups[0].Name != "users" || groups[1].Name != "staff" ||
+		groups[2].Source != AccountSourceDomain || groups[2].SID != "S-1-5-21-1-2-3-1147" {
+		t.Fatalf("%+v %v", groups, err)
+	}
+	if g, err := DirectoryGroups(ctx, nil); err != nil || len(g) != 0 {
+		t.Fatal(g, err)
+	}
+	if _, err := DirectoryGroups(ctx, make([]uint32, MaxDirectoryGroupIDs+1)); !errors.Is(err, ErrDirectoryQuery) {
+		t.Fatal(err)
+	}
+	// A group the bridge names that was not asked for is left out.
+	if g, err := parseDirectoryGroups([]byte(`{"total":1,"collected":1,"display_names":false,"entries":[{"name":"staff","id":1001,"source":"local","display":"","sid":null,"disabled":null,"members":3}]}`), []uint32{100}); err != nil || len(g) != 0 {
+		t.Fatal(g, err)
+	}
+}
+
+// Exact and leading matches come first, within one source and across sources,
+// even beyond DSM's first names.
+func TestDirectorySearchPutsExactAndLeadingMatchesFirst(t *testing.T) {
+	binary := buildDirectoryFixture(t)
+	run := func(args ...string) string {
+		cmd := exec.Command(binary, args...)
+		cmd.Env = []string{"LANG=C"}
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("%q: %v", args, err)
+		}
+		return string(out)
+	}
+	order := func(out string) (names []string) {
+		for _, part := range strings.Split(out, `"name":"`)[1:] {
+			names = append(names, strings.ReplaceAll(part[:strings.Index(part, `"`)], `\\`, `\`))
+		}
+		return names
+	}
+	// "xu" is a whole name; it comes before names that only contain it.
+	if got := order(run("user", "local", "25", "xu")); len(got) == 0 || got[0] != "xu" {
+		t.Fatal(got)
+	}
+	// A whole full name comes first, then names starting with the text.
+	if got := order(run("user", "local", "25", "carol")); !slices.Equal(got, []string{"carol"}) {
+		t.Fatal(got)
+	}
+	if got := order(run("user", "local", "1", "Xu Alice")); !slices.Equal(got, []string{"xu"}) {
+		t.Fatal("whole full name:", got)
+	}
+	// "a" starts alice only; with limit 1 alice wins over earlier DSM order.
+	if got := order(run("user", "local", "1", "a")); !slices.Equal(got, []string{"alice"}) {
+		t.Fatal(got)
+	}
+	// Beyond DSM's first 25 names: a name matching exactly is still first.
+	if got := order(run("user", "local", "1", "qq")); !slices.Equal(got, []string{"qq"}) {
+		t.Fatal("exact match beyond the window:", got)
+	}
+	// A package account is never an exact match, even by name.
+	payload, err := os.ReadFile(binary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := directoryBridges
+	t.Cleanup(func() { directoryBridges = saved })
+	directoryBridges = map[string][]byte{runtime.GOARCH: payload}
+	if e, found, err := LookupDirectoryName(context.Background(), PrincipalUser, AccountSourceLocal, "pkgsvc"); err != nil || found {
+		t.Fatal(e, found, err)
 	}
 }

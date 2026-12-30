@@ -8,6 +8,9 @@
     "nas.files.download": "authenticated",
     "nas.files.upload": "authenticated"
   },
+  "directory": {
+    "nas.directory.search": "authenticated"
+  },
   "jobs": {
     "bg.status": "authenticated",
     "bg.browse": "authenticated",

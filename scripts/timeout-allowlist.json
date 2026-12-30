@@ -492,6 +492,18 @@
     "reason": "Credential authority lifetime validation; unchanged by operation budgets"
   },
   {
+    "file": "directory/ledger.go",
+    "statement": "const deletionConfirmDelay = 100 * time.Millisecond",
+    "class": "B",
+    "reason": "Spacing of the second read of a local account file before a deletion is accepted; it never fails an operation"
+  },
+  {
+    "file": "directory/service.go",
+    "statement": "if !now.Before(b.Start.Add(time.Minute)) || b.Start.After(now) {",
+    "class": "B",
+    "reason": "Directory search rate-limit window; no operation is timed out"
+  },
+  {
     "file": "identity/store.go",
     "statement": "if !now.Before(v.Start.Add(time.Minute)) {",
     "class": "B",
@@ -630,7 +642,7 @@
     "reason": "Certificate validity, idle connection expiry or HTTP header framing; no parsed handler deadline"
   },
   {
-    "file": "idgateway/watch_linux.go",
+    "file": "internal/filewatch/watch_linux.go",
     "statement": "const watchSettle = 200 * time.Millisecond",
     "class": "B",
     "reason": "Filesystem event debounce; does not fail an operation"

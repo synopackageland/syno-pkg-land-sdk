@@ -5,11 +5,9 @@ contains a piece of text. For local accounts it also matches the full name. It r
 embedded native bridge, as the package account. It needs no administrator
 grant, no executor and no manifest permission.
 
-It only searches. It does not decide who may see the result. DSM shows its user
-list to non-administrators only when an administrator allows it, so an App
-must not show results to a caller that DSM would not show them to. A later SDK
-service adds that check. Until then, do not expose `SearchDirectory` directly to
-ordinary users.
+It only searches. It does not decide who may see the result: the
+[`directory`](directory.md) service does, and Apps use it rather than calling
+`SearchDirectory` for a user.
 
 ```go
 result, err := dsm.SearchDirectory(ctx, dsm.DirectoryQuery{
@@ -51,8 +49,10 @@ default:
 
 Email addresses and avatars are not returned.
 
-A result has at most 25 entries (`MaxDirectoryResults`), local results first,
-then domain, then LDAP. `More` is exact for the sources that answered: DSM's
+A result has at most 25 entries (`MaxDirectoryResults`). Whole-name matches
+come first, then names that begin with the text, then the rest; within a rank,
+local results come first, then domain, then LDAP. The bridge looks at up to 200
+of DSM's names per source to find them. `More` is exact for the sources that answered: DSM's
 search reports its total number of matches, and the bridge counts every full
 name match. `Omitted` counts entries that were left out: names NSS or winbind
 could not confirm (for example, a stale entry), names too long to handle, and
@@ -147,3 +147,8 @@ member server):
 The bridge source is `dsm/native/directory_check.c`. It reads only the name of
 each entry DSM's search returns, and then confirms it through NSS, the
 root-owned local files, DSM's expiry check and winbind.
+
+`dsm.LookupDirectoryName` confirms one exact name in one source the same way,
+and `dsm.DirectoryGroups` names group ids (such as an account's groups): local
+groups and domain groups bound to their SID; other ids, including LDAP groups,
+are left out.
