@@ -1,0 +1,2 @@
+users:x:100:
+staff:x:1001:alice,bob

@@ -40,7 +40,7 @@ func TestNativeBridgeIsSealedBeforeExecution(t *testing.T) {
 
 func TestEveryShippedArchHasBothBridges(t *testing.T) {
 	for arch, machine := range map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64, "arm": elf.EM_ARM} {
-		for name, bridges := range map[string]map[string][]byte{"admin": adminBridges, "apppriv": appPrivBridges} {
+		for name, bridges := range map[string]map[string][]byte{"admin": adminBridges, "apppriv": appPrivBridges, "account": accountBridges, "directory": directoryBridges} {
 			file, err := elf.NewFile(bytes.NewReader(bridges[arch]))
 			if err != nil || file.Machine != machine {
 				t.Fatalf("%s bridge for %s: %v %v", name, arch, file, err)
@@ -113,7 +113,7 @@ func TestPreparedLegacyNativeBridgesDoNotWritePerRead(t *testing.T) {
 	if err := os.Remove(dir); err != nil {
 		t.Fatal(err)
 	}
-	for _, bridges := range []map[string][]byte{adminBridges, appPrivBridges, accountBridges} {
+	for _, bridges := range []map[string][]byte{adminBridges, appPrivBridges, accountBridges, directoryBridges} {
 		for i := 0; i < 2; i++ {
 			f, err := sealedBridge(bridges[runtime.GOARCH])
 			if err != nil {
