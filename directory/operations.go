@@ -62,18 +62,24 @@ type SearchResult struct {
 }
 
 // Search finds users and groups for the caller, who must pass mayList.
-// Each call counts against the caller's SearchesPerMinute, also when refused.
+// Each call counts against the caller's SearchesPerMinute, also when refused:
+// by account (source and id) once DSM knows the account, so every spelling of
+// one name shares one allowance, else by the case-folded session name.
 // addr is the caller's client address (api.ClientAddress).
 func (s *Service) Search(ctx context.Context, c api.Caller, addr string, q SearchQuery) (SearchResult, error) {
 	kinds, sources, limit, err := checkSearch(q)
 	if err != nil {
 		return SearchResult{}, err
 	}
-	if err := s.allow(c.User()); err != nil {
+	key, gate := s.mayList(ctx, c, addr)
+	if errors.Is(gate, context.Canceled) {
+		return SearchResult{}, gate
+	}
+	if err := s.allow(key); err != nil {
 		return SearchResult{}, err
 	}
-	if err := s.mayList(ctx, c, addr); err != nil {
-		return SearchResult{}, err
+	if gate != nil {
+		return SearchResult{}, gate
 	}
 	result := SearchResult{Entries: []Entry{}, DisplayNames: map[dsm.AccountSource]bool{}}
 	unsearched := map[dsm.AccountSource]bool{}
@@ -470,11 +476,12 @@ func (s *Service) Memberships(ctx context.Context, c api.Caller) (Membership, er
 	}
 	switch account.Source {
 	case dsm.AccountSourceLocal:
+		// DSM's own spelling of the name, not the session's.
 		current, ok := st.user(account.UID)
-		if !ok || current.Name != account.Username {
+		if !ok || !strings.EqualFold(current.Name, account.Username) {
 			return unknown, nil
 		}
-		m.Self = Ref{Kind: dsm.PrincipalUser, Source: dsm.AccountSourceLocal, ID: account.UID, Name: account.Username, Generation: st.generation(current)}
+		m.Self = Ref{Kind: dsm.PrincipalUser, Source: dsm.AccountSourceLocal, ID: account.UID, Name: current.Name, Generation: st.generation(current)}
 	case dsm.AccountSourceDomain:
 		e, found, err := s.lookupName(ctx, dsm.PrincipalUser, dsm.AccountSourceDomain, account.Username)
 		if err != nil || !found || e.ID != account.UID || e.SID == "" {
