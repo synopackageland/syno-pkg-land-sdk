@@ -9,48 +9,86 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestSearchDirectoryBridgeArgumentsAndErrors(t *testing.T) {
+const emptyDirectoryJSON = `{"total":0,"collected":0,"display_names":false,"entries":[]}`
+
+func TestSearchDirectoryRunsOneBridgePerSource(t *testing.T) {
 	saved := directoryBridges
 	t.Cleanup(func() { directoryBridges = saved })
-	args := filepath.Join(t.TempDir(), "args")
-	directoryBridges = map[string][]byte{runtime.GOARCH: []byte("#!/bin/sh\nprintf '%s|' \"$@\" > " + args + "\ncase \"$4\" in unavailable) exit 2;; slow) exec /bin/sleep 10;; garbage) echo nope;; *) printf '%s' '{\"total\":0,\"collected\":0,\"entries\":[]}';; esac\n")}
+	dir := t.TempDir()
+	directoryBridges = map[string][]byte{runtime.GOARCH: []byte("#!/bin/sh\nprintf '%s|' \"$@\" > " + dir + "/$2\nprintf '%s' '" + emptyDirectoryJSON + "'\n")}
 	r, err := SearchDirectory(context.Background(), DirectoryQuery{Kind: PrincipalGroup, Text: "Team A", Sources: []AccountSource{AccountSourceDomain, AccountSourceLocal}, Limit: 5})
-	got, _ := os.ReadFile(args)
-	if err != nil || len(r.Entries) != 0 || r.More || string(got) != "group|local,domain|5|Team A|" {
-		t.Fatalf("%+v %v %q", r, err, got)
+	if err != nil || len(r.Entries) != 0 || r.More || len(r.Unsearched()) != 0 ||
+		!slices.Equal(r.Sources, []DirectorySource{{Source: AccountSourceLocal, Searched: true}, {Source: AccountSourceDomain, Searched: true}}) {
+		t.Fatalf("%+v %v", r, err)
+	}
+	for source, want := range map[string]string{"local": "group|local|5|Team A|", "domain": "group|domain|5|Team A|"} {
+		if got, _ := os.ReadFile(filepath.Join(dir, source)); string(got) != want {
+			t.Fatalf("%s: %q", source, got)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ldap")); err == nil {
+		t.Fatal("an unrequested source was searched")
 	}
 	if _, err := SearchDirectory(context.Background(), DirectoryQuery{Kind: PrincipalUser, Text: "x"}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := os.ReadFile(args); string(got) != "user|local,domain,ldap|25|x|" {
+	if got, _ := os.ReadFile(filepath.Join(dir, "ldap")); string(got) != "user|ldap|25|x|" {
 		t.Fatalf("defaults %q", got)
 	}
-	for _, text := range []string{"unavailable", "garbage"} {
-		if _, err := SearchDirectory(context.Background(), DirectoryQuery{Kind: PrincipalUser, Text: text}); !errors.Is(err, ErrDirectoryUnavailable) {
-			t.Fatalf("%s: %v", text, err)
-		}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+}
+
+// A failing or silent directory never hides local results, and never reads
+// as "no match".
+func TestSearchDirectoryKeepsAnsweringSources(t *testing.T) {
+	saved := directoryBridges
+	t.Cleanup(func() { directoryBridges = saved })
+	local := `{"total":3,"collected":1,"display_names":true,"entries":[{"name":"alice","id":1026,"source":"local","display":"Alice Chen","sid":null,"disabled":false,"members":null}]}`
+	directoryBridges = map[string][]byte{runtime.GOARCH: []byte("#!/bin/sh\ncase \"$2:$4\" in local:fail|domain:*) exit 2;; ldap:*) exec /bin/sleep 10;; local:garbage) echo nope;; local:*) printf '%s' '" + local + "';; esac\n")}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	start := time.Now()
-	_, err = SearchDirectory(ctx, DirectoryQuery{Kind: PrincipalUser, Text: "slow"})
-	if !errors.Is(err, ErrDirectoryUnavailable) || !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > time.Second {
+	r, err := SearchDirectory(ctx, DirectoryQuery{Kind: PrincipalUser, Text: "al", Limit: 1})
+	if elapsed := time.Since(start); err != nil || elapsed >= time.Second {
+		t.Fatalf("%+v %v after %v", r, err, elapsed)
+	}
+	if len(r.Entries) != 1 || r.Entries[0].Name != "alice" || !r.More ||
+		!slices.Equal(r.Unsearched(), []AccountSource{AccountSourceDomain, AccountSourceLDAP}) ||
+		!slices.Equal(r.Sources, []DirectorySource{{AccountSourceLocal, true, true}, {AccountSourceDomain, false, false}, {AccountSourceLDAP, false, false}}) {
+		t.Fatalf("%+v", r)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("local results came back only at the caller's deadline")
+	}
+
+	for _, text := range []string{"fail", "garbage"} {
+		if _, err := SearchDirectory(context.Background(), DirectoryQuery{Kind: PrincipalUser, Text: text, Sources: []AccountSource{AccountSourceLocal, AccountSourceDomain}}); !errors.Is(err, ErrDirectoryUnavailable) {
+			t.Fatalf("every source failed (%s): %v", text, err)
+		}
+	}
+	short, stop := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer stop()
+	start = time.Now()
+	if _, err := SearchDirectory(short, DirectoryQuery{Kind: PrincipalUser, Text: "x", Sources: []AccountSource{AccountSourceLDAP}}); !errors.Is(err, ErrDirectoryUnavailable) ||
+		!errors.Is(err, context.DeadlineExceeded) || time.Since(start) > time.Second {
 		t.Fatal(err)
 	}
-	canceled, stop := context.WithCancel(context.Background())
-	stop()
+	canceled, cancelNow := context.WithCancel(context.Background())
+	cancelNow()
 	if _, err := SearchDirectory(canceled, DirectoryQuery{Kind: PrincipalUser, Text: "x"}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }
 
-// The real bridge source with synthetic NSS, SDK and winbind boundaries.
-func TestNativeDirectoryBridgeFixture(t *testing.T) {
+func buildDirectoryFixture(t *testing.T) string {
+	t.Helper()
 	cc, err := exec.LookPath("cc")
 	if err != nil {
 		t.Fatal("native directory fixture requires cc:", err)
@@ -66,30 +104,57 @@ func TestNativeDirectoryBridgeFixture(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return binary
+}
+
+func localEntry(name string, id int, display, disabled string) string {
+	return `{"name":"` + name + `","id":` + strconv.Itoa(id) + `,"source":"local","display":"` + display + `","sid":null,"disabled":` + disabled + `,"members":null}`
+}
+
+// The real bridge source with synthetic NSS, SDK and winbind boundaries.
+func TestNativeDirectoryBridgeFixture(t *testing.T) {
+	binary := buildDirectoryFixture(t)
 	run := func(args ...string) (string, error) {
 		cmd := exec.Command(binary, args...)
 		cmd.Env = []string{"LANG=C"}
 		out, err := cmd.Output()
 		return string(out), err
 	}
-	out, err := run("user", "local,domain,ldap", "25", "x")
-	if err != nil || out != directoryFixtureJSON {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	// Only the first search fills the limit; the others only count.
-	out, err = run("user", "local,domain,ldap", "2", "x")
-	if err != nil || !strings.HasPrefix(out, `{"total":8,"collected":2,`) || strings.Count(out, `"name"`) != 2 {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	out, err = run("group", "local,domain", "25", "x")
-	if err != nil || !strings.Contains(out, `"name":"staff","id":1001,"source":"local","display":"","sid":null,"disabled":null,"members":3}`) ||
-		!strings.Contains(out, `"name":"users","id":100,"source":"local","display":"","sid":null,"disabled":null,"members":1}`) ||
-		!strings.Contains(out, `"name":"EXAMPLE\\team","id":2969567800,"source":"domain","display":"","sid":"S-1-5-21-1-2-3-1147","disabled":null,"members":null}`) {
-		t.Fatalf("%v\n%s", err, out)
+	alice := localEntry("alice", 1026, "Alice Chen", "false")
+	carol := localEntry("carol", 1028, "Carol", "true")
+	wang := localEntry("wang", 1029, "王小明", "false")
+	xu := localEntry("xu", 1031, "Xu Alice", "false")
+	for _, tc := range []struct{ args, want string }{
+		// The name match and the full-name match of alice give one entry; xu
+		// matches by full name; the package account is not in DSM's list.
+		{"user|local|25|alice", `{"total":2,"collected":2,"display_names":true,"entries":[` + alice + `,` + xu + `]}`},
+		{"user|local|25|ALICE CHEN", `{"total":1,"collected":1,"display_names":true,"entries":[` + alice + `]}`},
+		{"user|local|25|王小明", `{"total":1,"collected":1,"display_names":true,"entries":[` + wang + `]}`},
+		{"user|local|25|小明", `{"total":1,"collected":1,"display_names":true,"entries":[` + wang + `]}`},
+		{"user|local|25|service", `{"total":0,"collected":0,"display_names":true,"entries":[]}`},
+		// Four name matches (one not confirmed) and one full-name match.
+		{"user|local|25|a", `{"total":5,"collected":5,"display_names":true,"entries":[` + alice + `,` + carol + `,` + wang + `,` + xu + `]}`},
+		{"user|local|2|a", `{"total":5,"collected":2,"display_names":true,"entries":[` + alice + `,` + carol + `]}`},
+		// A failed expiry check is unknown; a too-long name is left out.
+		{"user|local|25|odd", `{"total":1,"collected":1,"display_names":true,"entries":[` + localEntry("oddexp", 1032, "Odd", "null") + `]}`},
+		{"user|local|25|long", `{"total":1,"collected":1,"display_names":true,"entries":[]}`},
+		{"user|domain|25|e", `{"total":3,"collected":3,"display_names":false,"entries":[` +
+			`{"name":"EXAMPLE\\dave","id":2969567732,"source":"domain","display":"Dave Example","sid":"S-1-5-21-1-2-3-1145","disabled":null,"members":null},` +
+			`{"name":"EXAMPLE\\plain","id":2969567734,"source":"domain","display":"plain","sid":"S-1-5-21-1-2-3-1146","disabled":null,"members":null}]}`},
+		{"user|ldap|25|erin", `{"total":1,"collected":1,"display_names":false,"entries":[{"name":"erin","id":50001,"source":"ldap","display":"Erin","sid":null,"disabled":null,"members":null}]}`},
+		{"group|local|25|s", `{"total":2,"collected":2,"display_names":false,"entries":[` +
+			`{"name":"staff","id":1001,"source":"local","display":"","sid":null,"disabled":null,"members":3},` +
+			`{"name":"users","id":100,"source":"local","display":"","sid":null,"disabled":null,"members":4}]}`},
+		{"group|domain|25|team", `{"total":1,"collected":1,"display_names":false,"entries":[{"name":"EXAMPLE\\team","id":2969567800,"source":"domain","display":"","sid":"S-1-5-21-1-2-3-1147","disabled":null,"members":null}]}`},
+	} {
+		out, err := run(strings.Split(tc.args, "|")...)
+		if err != nil || out != tc.want+"\n" {
+			t.Fatalf("%s: %v\n got %s\nwant %s", tc.args, err, out, tc.want)
+		}
 	}
 	for _, args := range [][]string{
 		{"user", "local", "2", "flood"}, {"user", "local", "25", "fail"}, {"user", "nis", "25", "x"},
-		{"user", "local,local", "25", "x"}, {"user", "local", "26", "x"}, {"user", "local", "0", "x"},
+		{"user", "local,domain", "25", "x"}, {"user", "local", "26", "x"}, {"user", "local", "0", "x"},
 		{"person", "local", "25", "x"}, {"user", "local", "25", ""}, {"user", "local", "25", "a\tb"},
 		{"user", "local", "25", strings.Repeat("a", 65)}, {"user", "local", "25"},
 	} {
@@ -99,7 +164,9 @@ func TestNativeDirectoryBridgeFixture(t *testing.T) {
 			t.Fatalf("%q: %v %q", args, err, out)
 		}
 	}
-	// End to end through the sealed bridge transport.
+
+	// End to end through the sealed bridge transport: one run per source,
+	// merged in source order with one limit.
 	payload, err := os.ReadFile(binary)
 	if err != nil {
 		t.Fatal(err)
@@ -107,9 +174,27 @@ func TestNativeDirectoryBridgeFixture(t *testing.T) {
 	saved := directoryBridges
 	t.Cleanup(func() { directoryBridges = saved })
 	directoryBridges = map[string][]byte{runtime.GOARCH: payload}
-	r, err := SearchDirectory(context.Background(), DirectoryQuery{Kind: PrincipalUser, Text: "x"})
-	if err != nil {
-		t.Fatal(err)
+	r, err := SearchDirectory(context.Background(), DirectoryQuery{Kind: PrincipalUser, Text: "a"})
+	names := func(r DirectoryResult) (out []string) {
+		for _, e := range r.Entries {
+			out = append(out, e.Name)
+		}
+		return out
 	}
-	checkDirectoryFixtureUsers(t, r)
+	// Local: 5 matches, 1 unconfirmed. Domain: 3 matches, 1 unconfirmed. LDAP: none.
+	if err != nil || !slices.Equal(names(r), []string{"alice", "carol", "wang", "xu", `EXAMPLE\dave`, `EXAMPLE\plain`}) ||
+		r.More || r.Omitted != 2 || len(r.Unsearched()) != 0 || !r.Sources[0].DisplayNames || r.Sources[1].DisplayNames {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if r.Entries[3].DisplayName != "Xu Alice" || r.Entries[4].SID != "S-1-5-21-1-2-3-1145" || r.Entries[5].DisplayName != "" {
+		t.Fatalf("%+v", r.Entries)
+	}
+	r, err = SearchDirectory(context.Background(), DirectoryQuery{Kind: PrincipalUser, Text: "a", Limit: 5})
+	if err != nil || !slices.Equal(names(r), []string{"alice", "carol", "wang", "xu"}) || !r.More || r.Omitted != 1 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	r, err = SearchDirectory(context.Background(), DirectoryQuery{Kind: PrincipalUser, Text: "odd", Sources: []AccountSource{AccountSourceLocal}})
+	if err != nil || len(r.Entries) != 1 || r.Entries[0].Disabled != nil {
+		t.Fatalf("%+v %v", r, err)
+	}
 }

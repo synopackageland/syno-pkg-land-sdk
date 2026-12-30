@@ -6,11 +6,16 @@
 // and, for domain accounts, winbind. No passwords or SDK structs cross the
 // channel.
 //
+// One run searches one source. For local accounts it also matches the full
+// name in the root-owned local passwd file, limited to the accounts DSM's own
+// list contains; DSM's search itself matches names only.
+//
 // ABI measured on DSM 7.4 (x86_64) and DSM 7.3.1 (armv7):
 //   int search(int source, int zero, int offset, int limit, const char *query,
 //              int one, int (*each)(void *entry, int index, void *ctx), void *ctx)
 // source is one of 1 (local), 2 (domain) or 8 (LDAP); the result is the total
-// number of matches, or negative on failure; limit 0 only counts. Only the
+// number of matches, or negative on failure; limit 0 only counts; an empty
+// query matches every name. Only the
 // first member of an entry, its name pointer, is read: the rest of the layout
 // differs between 32-bit and 64-bit builds.
 #define _GNU_SOURCE
@@ -45,6 +50,7 @@
 #define MAX_NAME 512
 #define MAX_QUERY 64
 #define MAX_LOCAL_MEMBERS 4096
+#define MAX_LOCAL_ACCOUNTS 4096
 #define SOURCE_LOCAL 1
 #define SOURCE_DOMAIN 2
 #define SOURCE_LDAP 8
@@ -64,14 +70,17 @@ struct collect { struct entry *entries; int count, room, source, overflow; };
 
 static char line_buffer[1 << 20];
 
+// Copies each name DSM returns. A name too long to copy keeps its place as an
+// empty entry: it is left out later and counted as omitted.
 static int each(void *item, int index, void *ctx) {
     (void)index;
     struct collect *c = ctx;
     const char *name = item ? *(const char **)item : NULL;
-    if (c->count >= c->room || !name || !name[0] || strlen(name) >= MAX_NAME) { c->overflow = 1; return 0; }
-    strcpy(c->entries[c->count].name, name);
-    c->entries[c->count].source = c->source;
-    c->count++;
+    if (c->count >= c->room) { c->overflow = 1; return 0; }
+    struct entry *e = &c->entries[c->count++];
+    e->source = c->source;
+    e->name[0] = '\0';
+    if (name && name[0] && strlen(name) < MAX_NAME) strcpy(e->name, name);
     return 0;
 }
 
@@ -190,34 +199,56 @@ static int domain_sid(void *wb, const char *name, int group, uint32_t id, char *
     return length > 0 && length < size && !strncmp(sid, "S-1-", 4);
 }
 
-static int parse_sources(const char *text) {
-    int mask = 0;
-    char copy[64];
-    if (strlen(text) >= sizeof copy) return 0;
-    strcpy(copy, text);
-    for (char *save = NULL, *part = strtok_r(copy, ",", &save); part; part = strtok_r(NULL, ",", &save)) {
-        int bit = !strcmp(part, "local") ? SOURCE_LOCAL : !strcmp(part, "domain") ? SOURCE_DOMAIN : !strcmp(part, "ldap") ? SOURCE_LDAP : 0;
-        if (!bit || (mask & bit)) return 0;
-        mask |= bit;
-    }
-    return mask;
+static int parse_source(const char *text) {
+    return !strcmp(text, "local") ? SOURCE_LOCAL : !strcmp(text, "domain") ? SOURCE_DOMAIN : !strcmp(text, "ldap") ? SOURCE_LDAP : 0;
 }
 
 static const char *source_name(int source) {
     return source == SOURCE_LOCAL ? "local" : source == SOURCE_DOMAIN ? "domain" : "ldap";
 }
 
-// argv: user|group, sources (comma list of local, domain, ldap), limit 1-25, query.
+// Local accounts whose full name contains query but whose name does not, among
+// the accounts in DSM's own list (which leaves out package service accounts).
+// Appends them after DSM's name matches while there is room and returns how
+// many there are, or -1 when the full names could not be searched.
+static long local_display_matches(search_fn search, const char *query, struct collect *c, int name_matches) {
+    static struct entry known[MAX_LOCAL_ACCOUNTS];
+    struct collect all = { known, 0, MAX_LOCAL_ACCOUNTS, SOURCE_LOCAL, 0 };
+    int listed = search(SOURCE_LOCAL, 0, 0, MAX_LOCAL_ACCOUNTS, "", 1, each, &all);
+    if (listed < 0 || listed > MAX_LOCAL_ACCOUNTS || all.overflow || listed != all.count) return -1;
+    FILE *file = open_local(DSM_PASSWD_FILE);
+    if (!file) return -1;
+    struct passwd account, *pw = NULL;
+    long found = 0;
+    int rc;
+    while ((rc = fgetpwent_r(file, &account, line_buffer, sizeof line_buffer, &pw)) == 0 && pw) {
+        // ASCII letters compare without case; other bytes must match exactly.
+        if (!account.pw_gecos || !account.pw_gecos[0] || !strcasestr(account.pw_gecos, query) || strcasestr(account.pw_name, query)) continue;
+        int dsm = 0, duplicate = 0;
+        for (int i = 0; i < all.count && !dsm; i++) dsm = !strcmp(known[i].name, account.pw_name);
+        for (int i = 0; i < name_matches && !duplicate; i++) duplicate = !strcmp(c->entries[i].name, account.pw_name);
+        if (!dsm || duplicate || strlen(account.pw_name) >= MAX_NAME) continue;
+        found++;
+        if (c->count < c->room) {
+            strcpy(c->entries[c->count].name, account.pw_name);
+            c->entries[c->count++].source = SOURCE_LOCAL;
+        }
+    }
+    fclose(file);
+    return rc == ENOENT ? found : -1;
+}
+
+// argv: user|group, source (local, domain or ldap), limit 1-25, query.
 // Exit 2 means no trustworthy result; nothing is printed then.
 int main(int argc, char **argv) {
     if (argc != 5) return 2;
     int group = !strcmp(argv[1], "group");
     if (!group && strcmp(argv[1], "user")) return 2;
-    int sources = parse_sources(argv[2]);
+    int source = parse_source(argv[2]);
     char *end = NULL;
     long limit = strtol(argv[3], &end, 10);
     size_t query_length = strlen(argv[4]);
-    if (!sources || !end || *end || end == argv[3] || limit < 1 || limit > MAX_RESULTS ||
+    if (!source || !end || *end || end == argv[3] || limit < 1 || limit > MAX_RESULTS ||
         query_length < 1 || query_length > MAX_QUERY || !valid_utf8((const unsigned char *)argv[4])) return 2;
     for (const unsigned char *p = (const unsigned char *)argv[4]; *p; ++p) if (*p < 32 || *p == 127) return 2;
 
@@ -228,27 +259,23 @@ int main(int argc, char **argv) {
     if (!search || (!group && !expired)) { dlclose(library); return 2; }
 
     static struct entry entries[MAX_RESULTS];
-    struct collect c = { entries, 0, 0, 0, 0 };
-    long total = 0;
-    static const int order[] = { SOURCE_LOCAL, SOURCE_DOMAIN, SOURCE_LDAP };
-    for (int i = 0; i < 3; i++) {
-        if (!(sources & order[i])) continue;
-        int before = c.count;
-        c.source = order[i];
-        c.room = (int)limit;
-        int remaining = (int)limit - before;
-        int rc = search(order[i], 0, 0, remaining, argv[4], 1, each, &c);
-        if (rc < 0 || c.overflow || rc < c.count - before) { dlclose(library); return 2; }
-        total += rc;
+    struct collect c = { entries, 0, (int)limit, source, 0 };
+    int rc = search(source, 0, 0, (int)limit, argv[4], 1, each, &c);
+    if (rc < 0 || c.overflow || rc < c.count) { dlclose(library); return 2; }
+    long total = rc;
+    int display_names = 0;
+    if (!group && source == SOURCE_LOCAL) {
+        long more = local_display_matches(search, argv[4], &c, c.count);
+        if (more >= 0) { total += more; display_names = 1; }
     }
 
-    void *wb = (sources & SOURCE_DOMAIN) ? dlopen(DSM_WB_LIBRARY, RTLD_NOW | RTLD_LOCAL) : NULL;
-    printf("{\"total\":%ld,\"collected\":%d,\"entries\":[", total, c.count);
+    void *wb = source == SOURCE_DOMAIN ? dlopen(DSM_WB_LIBRARY, RTLD_NOW | RTLD_LOCAL) : NULL;
+    printf("{\"total\":%ld,\"collected\":%d,\"display_names\":%s,\"entries\":[", total, c.count, display_names ? "true" : "false");
     int printed = 0;
     for (int i = 0; i < c.count; i++) {
         struct entry *e = &entries[i];
         char buffer[65536], sid[256] = "";
-        if (!valid_utf8((const unsigned char *)e->name)) continue;
+        if (!e->name[0] || !valid_utf8((const unsigned char *)e->name)) continue;
         uint32_t id;
         const char *display = "";
         int disabled = -1;
@@ -256,10 +283,10 @@ int main(int argc, char **argv) {
         if (group) {
             struct group gr, *out = NULL;
             if (getgrnam_r(e->name, &gr, buffer, sizeof buffer, &out) || !out || gr.gr_gid == (gid_t)-1) continue;
-            if (e->source == SOURCE_LOCAL ? strcmp(gr.gr_name, e->name) : strcasecmp(gr.gr_name, e->name)) continue;
+            if (source == SOURCE_LOCAL ? strcmp(gr.gr_name, e->name) : strcasecmp(gr.gr_name, e->name)) continue;
             id = gr.gr_gid;
             long local = local_group_members(e->name, gr.gr_gid);
-            if (e->source == SOURCE_LOCAL) {
+            if (source == SOURCE_LOCAL) {
                 if (local < 0) continue;
                 members = local;
             } else if (local != -2) {
@@ -268,22 +295,23 @@ int main(int argc, char **argv) {
         } else {
             struct passwd pw, *out = NULL;
             if (getpwnam_r(e->name, &pw, buffer, sizeof buffer, &out) || !out || pw.pw_uid < 1024 || pw.pw_uid == (uid_t)-1) continue;
-            if (e->source == SOURCE_LOCAL ? strcmp(pw.pw_name, e->name) : strcasecmp(pw.pw_name, e->name)) continue;
+            if (source == SOURCE_LOCAL ? strcmp(pw.pw_name, e->name) : strcasecmp(pw.pw_name, e->name)) continue;
             id = pw.pw_uid;
             int local = local_user(e->name, pw.pw_uid);
-            if (local < 0 || local != (e->source == SOURCE_LOCAL)) continue;
+            if (local < 0 || local != (source == SOURCE_LOCAL)) continue;
             if (pw.pw_gecos && strlen(pw.pw_gecos) < MAX_NAME && valid_utf8((const unsigned char *)pw.pw_gecos)) display = pw.pw_gecos;
             // Only local accounts: a domain account's state was observed on a
             // domain controller but not on a member server, so it stays unknown.
-            if (e->source == SOURCE_LOCAL) {
+            // A failed check is unknown too.
+            if (source == SOURCE_LOCAL) {
                 int state = expired(e->name);
                 disabled = state == 0 || state == 1 ? state : -1;
             }
         }
-        if (e->source == SOURCE_DOMAIN && !domain_sid(wb, e->name, group, id, sid, sizeof sid)) continue;
+        if (source == SOURCE_DOMAIN && !domain_sid(wb, e->name, group, id, sid, sizeof sid)) continue;
         printf("%s{\"name\":", printed++ ? "," : "");
         json_string(e->name);
-        printf(",\"id\":%lu,\"source\":\"%s\",\"display\":", (unsigned long)id, source_name(e->source));
+        printf(",\"id\":%lu,\"source\":\"%s\",\"display\":", (unsigned long)id, source_name(source));
         json_string(display);
         printf(",\"sid\":");
         if (sid[0]) json_string(sid); else printf("null");
