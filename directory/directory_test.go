@@ -931,3 +931,60 @@ func TestGroupsKeepRoomBesideManyUsers(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+func TestOneAllowancePerAccountWhateverTheSpelling(t *testing.T) {
+	s, f := newFake(t)
+	f.search = localSearch(aliceEntry)
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return now }
+	f.groups[100] = dsm.DirectoryEntry{Kind: dsm.PrincipalGroup, Name: "users", ID: 100, Source: dsm.AccountSourceLocal, Members: ip(2)}
+	// DSM accepts several spellings of one account and echoes the one asked.
+	for _, name := range []string{"alice", "Alice", "ALICE"} {
+		f.accounts[name] = dsm.AccountInfo{Exists: true, Username: name, UID: 1026, GID: 100, Expired: "normal", Groups: []uint32{100}, Source: dsm.AccountSourceLocal}
+		f.priv[name+"|SYNO.SDS.Recorder.Instance"] = true
+	}
+	search := func(c api.Caller) error {
+		_, err := s.Search(context.Background(), c, addr, SearchQuery{Text: "al"})
+		return err
+	}
+	lower, upper := callerFor(t, "alice", false), callerFor(t, "ALICE", false)
+	for i := 0; i < SearchesPerMinute; i++ {
+		c := lower
+		if i%2 == 1 {
+			c = upper
+		}
+		if err := search(c); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	for _, c := range []api.Caller{lower, upper, callerFor(t, "Alice", false)} {
+		if err := search(c); err != ErrRateLimited {
+			t.Fatal(c.User(), err)
+		}
+	}
+	if err := search(callerFor(t, "admin", true)); err != nil {
+		t.Fatal("another account:", err)
+	}
+	// A caller DSM cannot verify is limited by the case-folded name.
+	for i := 0; i < SearchesPerMinute; i++ {
+		name := "carol"
+		if i%2 == 1 {
+			name = "Carol"
+		}
+		if err := search(callerFor(t, name, false)); err != ErrUnavailable {
+			t.Fatal(i, err)
+		}
+	}
+	if err := search(callerFor(t, "CAROL", false)); err != ErrRateLimited {
+		t.Fatal("unverifiable:", err)
+	}
+	// Memberships names the caller with DSM's spelling, not the session's.
+	self := localRef(t, s, dsm.PrincipalUser, 1026, "alice")
+	m, err := s.Memberships(context.Background(), upper)
+	if err != nil || m.State != CallerOK || m.Self.Name != "alice" || !m.Self.Is(self) {
+		t.Fatalf("%+v %v", m, err)
+	}
+	if ok, err := s.MayAccess(context.Background(), upper, []Ref{self}); err != nil || !ok {
+		t.Fatal("may access own ref:", ok, err)
+	}
+}

@@ -58,7 +58,11 @@ search asks for users and groups and groups match, at least 5 places are kept
 for groups.
 
 Each search logs the caller, the number of results and the query length, never
-the query or the names. The rate limit stores only a hash of the account name.
+the query or the names. The rate limit counts per account, by its source and
+DSM id once DSM knows it, so signing in with another spelling or case of the
+same name gives no second allowance; a caller DSM cannot verify is counted by
+the case-folded name. It stores only a hash of that key. `Memberships` names
+the caller with DSM's own spelling, whatever case the session used.
 
 ## References
 
