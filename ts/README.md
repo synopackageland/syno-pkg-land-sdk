@@ -382,7 +382,9 @@ label (pages with the same label sit together), a `badge`, a `component` to
 render while it is the current page, `hidden` (reachable through `v-model`
 but not in the sidebar), `placement: 'bottom'` for a page the sidebar lists
 last, after every group (an App's settings), `navItem`, `header`, `fill`, `hideOnScroll` and `phoneTitle`. The built-in
-`'status'` and `'background'` may sit in the same list.
+`'status'` and `'background'` may sit in the same list. Any other field of a
+page is its sidebar row's, passed to the UI kit's `AppSidebar` as it is (see
+[Sidebar rows, sections and a narrow sidebar](#sidebar-rows-sections-and-a-narrow-sidebar)).
 
 `navItem` is the id of the page whose navigation item is selected while this
 page is current; omitted, the page's own item is. The sidebar, the top
@@ -402,6 +404,161 @@ const pages = computed<AppShellPage[]>(() => [
   {id: 'live', title: 'Meeting in progress', icon: Radio, component: LivePage,
     ...(ended.value ? {navItem: 'meetings', hidden: true} : {})},
 ])
+```
+
+### Sidebar rows, sections and a narrow sidebar
+
+With the UI release the SDK is built against (`ui.builtAgainst` in the SDK's
+release record under `release/`), `AppShell` passes on what the UI kit's
+`AppSidebar` and `AppLayout` offer for a list such as the user's folders:
+
+- **A page's row.** Every field of an `AppShellPage` the shell does not use
+  itself goes to its sidebar row unchanged (`AppShellPageItem`, the kit's
+  `AppSidebarItem` without the fields the page names): `mark` (short text,
+  or an icon with a name), `menu` (DropdownMenu entries behind the row's "…",
+  also on a right click), `busy`, `disabled`, `attrs`, and whatever a later
+  UI adds, without a new SDK. A pick in `menu` emits
+  `itemAction(page, key)` with the page as the App listed it.
+- **A declared section.** `groups` lists sections by `key`; a page whose
+  `group` is that key sits in it. Every other field is the kit's
+  `AppSidebarGroup`'s: `label`, `actions` (up to two heading buttons, such
+  as "New folder"; a press emits `groupAction(group, key)`), `scroll` (this
+  section alone scrolls, while it has room for three rows) and `narrow`
+  (`icons`, `initials` or `hide` in the narrow sidebar). A declared section
+  is drawn even while no page is in it, so "New folder" stays when there is
+  no folder yet. Sections keep the order of their first page; one without a
+  page follows the declared section before it. A `group` that is no
+  declared key is a label, as before.
+- **A narrow sidebar in a DSM window.** `sidebar-collapsible` puts AppLayout's
+  narrow-sidebar button at the sidebar's foot, `sidebar-collapse-below` (px)
+  starts a smaller window narrow, `sidebar-storage-key` remembers the choice
+  and `v-model:sidebar-collapsed` lets the App decide. Narrow, rows show
+  their icon (or initials) with the label as a tooltip; marks, menus and
+  heading buttons are left out there. Without these props a DSM window's
+  sidebar is unchanged.
+- **On a phone** the navigation drawer draws the same rows and sections:
+  the "…" of a row is always shown there (a coarse pointer) and a pick
+  emits `itemAction` as on a desktop, and the drawer stays open for the
+  dialog the App opens; the heading buttons are there too. The bottom tab
+  bar lists the pages as before, with their icon and count only: no menu,
+  mark or heading button. Pages it cannot hold are under More; a page
+  without an icon shows its title there, so give folders an icon (`Folder`)
+  and keep `narrow: 'initials'` for the narrow sidebar, or use
+  `phone-tabs="none"`.
+
+A folder is a page: its id stays the same when the user renames it, and the
+App lists the folders in `pages` as they change. Adding, renaming and
+removing folders at run time keeps the current page mounted (a renamed
+current folder is named anew in the sidebar, the hidden title and the phone
+bar). Pages may share one `component`; it reads which page it is with
+`useAppShellPage()`, and each folder is a page of its own, so moving to
+another folder mounts it afresh for that folder. (An App that keeps one view
+mounted across folders renders it in the default slot instead, by the
+slot's `page`.) When the current folder is deleted, the App moves `v-model`
+to another page.
+
+```vue
+<script setup lang="ts">
+import {computed, ref} from 'vue'
+import {Folder as FolderIcon, FolderPlus, Inbox, Pin, Settings} from '@lucide/vue'
+import type {DropdownMenuEntry} from '@synopackageland/ui'
+import type {Context} from '@synopackageland/sdk'
+import {AppShell, type AppShellGroup, type AppShellPage} from '@synopackageland/sdk/vue'
+import FolderPage from './FolderPage.vue'
+import SettingsPage from './SettingsPage.vue'
+import {openCreate, openRename, confirmDelete} from './folder-dialogs'   // the App's own
+
+defineProps<{ctx: Context}>()
+interface Folder {id: string; name: string; pinned: boolean; unread: number}
+const folders = ref<Folder[]>([])   // loaded and kept by the App
+const page = ref('inbox')
+
+const folderMenu: DropdownMenuEntry[] = [
+  {key: 'rename', label: 'Rename'},
+  {key: 'pin', label: 'Pin to top'},
+  {type: 'separator', key: 'sep'},
+  {key: 'delete', label: 'Delete', danger: true},
+]
+const groups: AppShellGroup[] = [{
+  key: 'folders', label: 'Folders', scroll: true, narrow: 'initials',
+  actions: [{key: 'new', label: 'New folder', icon: FolderPlus}],
+}]
+const pages = computed<AppShellPage[]>(() => [
+  {id: 'inbox', title: 'Inbox', icon: Inbox},
+  ...folders.value.map(folder => ({
+    id: `folder:${folder.id}`, title: folder.name, icon: FolderIcon, group: 'folders', component: FolderPage,
+    badge: folder.unread || undefined,
+    mark: folder.pinned ? {icon: Pin, label: 'Pinned'} : undefined,
+    menu: folderMenu,
+  })),
+  {id: 'settings', title: 'Settings', icon: Settings, placement: 'bottom', component: SettingsPage},
+])
+
+function onItemAction(target: AppShellPage, key: string) {
+  const folder = folders.value.find(each => `folder:${each.id}` === target.id)
+  if(!folder) return
+  if(key === 'rename') openRename(folder)
+  else if(key === 'pin') folder.pinned = !folder.pinned
+  else if(key === 'delete') confirmDelete(folder, () => {
+    folders.value = folders.value.filter(each => each !== folder)
+    if(page.value === target.id) page.value = 'inbox'
+  })
+}
+function onGroupAction(group: AppShellGroup, key: string) {
+  if(group.key === 'folders' && key === 'new') openCreate()
+}
+</script>
+
+<template>
+  <AppShell v-model="page" :ctx="ctx" :locale="ctx.locale" :pages="pages" :groups="groups"
+    sidebar-collapsible :sidebar-collapse-below="1100" sidebar-storage-key="MyApp"
+    @item-action="onItemAction" @group-action="onGroupAction" />
+</template>
+```
+
+```vue
+<!-- FolderPage.vue: one component for every folder -->
+<script setup lang="ts">
+import {computed} from 'vue'
+import {useAppShellPage} from '@synopackageland/sdk/vue'
+const page = useAppShellPage()
+const folderId = computed(() => page.value?.id.slice('folder:'.length))
+</script>
+```
+
+The minimum UI kit stays as `peerDependencies` says. With an older UI that
+lacks them, these fields and props are not drawn: rows have no mark or menu,
+sections no heading buttons or own scroll, a DSM window's sidebar does not
+narrow, and the sidebar is otherwise as before. The console says once which
+feature needs a newer UI. An App that relies on them requires at least the
+UI release the SDK is built against in its own `package.json`.
+
+#### Main action at the top of the sidebar
+
+`#sidebar-header="{collapsed, phone}"` is AppLayout's slot of the same name:
+the App's main action below the brand and above the navigation, outside the
+list's scrolling. The UI kit's `AppSidebarButton` (`icon`, `label`,
+`variant`, `disabled`, `loading`, `@click`) shows only its icon in the narrow
+sidebar, with its label as the tooltip and accessible name. `phone` is the top
+of the phone drawer, where it is drawn at full width. The drawer is there
+with the tab bar too, behind its More tab: an App whose phone action sits
+elsewhere (a page's FAB) draws nothing for `phone`, as below, and leaves no
+room. Without the slot nothing changes; a UI release without it (older than
+the one the SDK is built against) draws nothing there.
+
+```vue
+<script setup lang="ts">
+import {Plus} from '@lucide/vue'
+import {AppSidebarButton} from '@synopackageland/ui'
+</script>
+
+<template>
+  <AppShell v-model="page" :ctx="ctx" :locale="ctx.locale" :pages="pages" sidebar-collapsible>
+    <template #sidebar-header="{phone}">
+      <AppSidebarButton v-if="!phone" :icon="Plus" label="New meeting" @click="createMeeting" />
+    </template>
+  </AppShell>
+</template>
 ```
 
 ### Page title and actions
@@ -661,8 +818,9 @@ const phoneActions: DropdownMenuEntry[] = [
 On a phone outside a DSM window the shell draws a bottom `AppTabBar` by
 default. Its tabs are the sidebar's pages in the sidebar's order, so a
 `hidden` page is not a tab and a `placement: 'bottom'` page comes last. Each
-tab shows the page's `icon` only (the `title` is its accessible name and long
-press label); a page without an icon shows its title. A numeric `badge` is a
+tab shows the page's `icon` over its `title`, which is also the tab's
+accessible name (the UI kit's labelled bar); a page without an icon shows its
+title alone. A numeric `badge` is a
 count and any other badge text a dot. The current tab follows `v-model`, and
 a tab press emits `update:modelValue` as the sidebar does. The More tab opens
 the navigation drawer in place of the phone bar's menu button; pages the bar

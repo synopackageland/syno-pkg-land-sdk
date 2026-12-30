@@ -7,9 +7,9 @@
 // mounted (v-show) so provider leases and job polling keep running while the
 // user moves between pages; a page's own component is rendered only while it
 // is the current page.
-import {computed, provide, ref, shallowRef, useTemplateRef, watch, watchEffect, type FunctionalComponent} from 'vue'
+import {computed, getCurrentInstance, provide, ref, shallowRef, useTemplateRef, watch, watchEffect, type FunctionalComponent} from 'vue'
 import {CircleUser, LogOut} from '@lucide/vue'
-import {AppLayout, AppRoot, AppSidebar, AppSidebarUser, AppTabBar, AppToolbar, Button, Callout, Dialog, IconButton, ConfigProvider, LoadingArea, PageContent, PageHeader, ensureDeviceViewport, type DropdownMenuEntry, type WideLayout} from '@synopackageland/ui'
+import {AppLayout, AppRoot, AppSidebar, AppSidebarUser, AppTabBar, AppToolbar, Button, Callout, Dialog, IconButton, ConfigProvider, LoadingArea, PageContent, PageHeader, ensureDeviceViewport, type AppSidebarItem, type DropdownMenuEntry, type WideLayout} from '@synopackageland/ui'
 import {isFullPage, type ShellContext} from '../context'
 import {appRefusal} from '../authorization/refusal'
 import {shellCopy} from './i18n'
@@ -17,18 +17,26 @@ import {collapsePortalHeader, fitPortalHeader, readPortalChrome, watchPortalName
 import {uiLocale} from '../i18n'
 import {hasContent, rendersContent, rendersOwnContent, watchContent} from './slot-content'
 import type {ShellPage} from './pages'
-import {phoneTabItems, resolvePages, sidebarGroups, type AppShellDenied, type AppShellPageEntry, type AppShellPageSurface} from './app-pages'
+import {phoneTabItems, resolvePages, sidebarGroups, type AppShellDenied, type AppShellGroup, type AppShellPage, type AppShellPageEntry, type AppShellPageSurface} from './app-pages'
 import ExecutorNotice from '../delegate/ExecutorNotice.vue'
 import UiUpdateNotice from './UiUpdateNotice.vue'
 import ShellPhone from './ShellPhone.vue'
 import {PageActionsTarget} from './page-actions'
 import {PageInfoTarget, ShellLocale} from './page-info'
 import {entryKeys, PageMetaMenu, PageMetaTarget} from './page-meta'
+import {ShellPageKey} from './shell-page'
+import {narrowSidebarSupported, sidebarExtrasSupported, warnUnsupported} from './ui-support'
 
 const props = withDefaults(defineProps<{
   locale: string
   modelValue: string
   pages: readonly AppShellPageEntry[]
+  /**
+   * Sidebar sections the App declares: a page whose `group` is one's key sits
+   * in it. Its other fields (label, actions, scroll, narrow with UI 0.25.77)
+   * reach AppSidebar unchanged; a declared section is drawn even without a page.
+   */
+  groups?: readonly AppShellGroup[]
   // A full page (Portal/standalone) takes the web layout, a device-width
   // viewport and the account from it; a DSM window keeps its own. Both take
   // the brand: a window narrowed to the mobile layout shows it in the phone
@@ -46,6 +54,16 @@ const props = withDefaults(defineProps<{
   /** Phone bar actions, forwarded to AppLayout; emits headerAction on selection. */
   headerActions?: DropdownMenuEntry[]
   sidebarStorageKey?: string
+  /**
+   * Forwarded to AppLayout (UI 0.25.77 or later; an older UI keeps its
+   * sidebar): a DSM window's sidebar can narrow to icons, with its button at
+   * the sidebar's foot. sidebarStorageKey remembers the choice.
+   */
+  sidebarCollapsible?: boolean
+  /** Forwarded to AppLayout: a DSM window narrower than this (px) starts with the narrow sidebar. */
+  sidebarCollapseBelow?: number
+  /** Forwarded to AppLayout (v-model:sidebar-collapsed); unbound, AppLayout keeps it itself. */
+  sidebarCollapsed?: boolean
   brandName?: string
   brandIcon?: string
   // An App's own pages start at the top; this keeps the scroll position instead.
@@ -69,7 +87,7 @@ const props = withDefaults(defineProps<{
   accessoryDesktop?: 'bottom' | 'notices'
   /**
    * 'auto' (default): on a phone outside a DSM window, a bottom tab bar lists
-   * the sidebar's pages (icon only; More opens the drawer). 'none': no tab bar,
+   * the sidebar's pages (icon and title; More opens the drawer). 'none': no tab bar,
    * the drawer is the navigation. A tabbar slot the App fills always wins.
    */
   phoneTabs?: 'auto' | 'none'
@@ -79,14 +97,21 @@ const props = withDefaults(defineProps<{
    * later); omitted keeps the UI default, docking in the web layout only.
    */
   asideDock?: 'web' | 'wide'
-}>(), {hideOnScroll: undefined, phoneTabs: 'auto', asideDock: undefined})
+}>(), {hideOnScroll: undefined, phoneTabs: 'auto', asideDock: undefined, sidebarCollapsible: undefined, sidebarCollapsed: undefined})
 /**
  * The #aside region's state and open width (AppLayout's v-model:aside and
  * v-model:aside-width); bind them to useAsidePreference to keep them.
  */
 const asideState = defineModel<'open' | 'collapsed' | 'expanded'>('aside', {default: 'collapsed'})
 const asideWidth = defineModel<number>('asideWidth', {default: 380})
-const emit = defineEmits<{'update:modelValue': [value: string]; brand: [event: MouseEvent]; headerAction: [key: string]}>()
+const emit = defineEmits<{
+  'update:modelValue': [value: string]; brand: [event: MouseEvent]; headerAction: [key: string]
+  /** An entry of a page's sidebar `menu` was picked (UI 0.25.77 or later). */
+  itemAction: [page: AppShellPage, key: string]
+  /** A heading button (`actions`) of a declared section was pressed (UI 0.25.77 or later). */
+  groupAction: [group: AppShellGroup, key: string]
+  'update:sidebarCollapsed': [value: boolean]
+}>()
 // Apps can use @brand.prevent to replace the default home selection.
 function onBrand(event: MouseEvent) {
   emit('brand', event)
@@ -95,7 +120,37 @@ function onBrand(event: MouseEvent) {
 }
 const copy = computed(() => shellCopy(props.locale))
 const pages = computed(() => resolvePages(props.pages, copy.value))
-const groups = computed(() => sidebarGroups(pages.value))
+const groups = computed(() => sidebarGroups(pages.value, props.groups))
+function onItemAction(item: AppSidebarItem, key: string) {
+  const target = pages.value.find(page => page.id === item.key)
+  if(target) emit('itemAction', target, key)
+}
+function onGroupAction(id: string, key: string) {
+  const group = props.groups?.find(group => group.key === id)
+  if(group) emit('groupAction', group, key)
+}
+// The narrow sidebar's props reach AppLayout only when the App sets one (or
+// listens), so a shell that uses none passes AppLayout what it always did, and
+// only to an AppLayout that has them: an older UI says so once instead.
+const instance = getCurrentInstance()
+const narrowSupported = narrowSidebarSupported()
+// Read on each render: a listener is a vnode prop, not reactive.
+function sidebarLayout() {
+  const forwarded: Record<string, unknown> = {}
+  if(props.sidebarCollapsible !== undefined) forwarded.sidebarCollapsible = props.sidebarCollapsible
+  if(props.sidebarCollapseBelow !== undefined) forwarded.sidebarCollapseBelow = props.sidebarCollapseBelow
+  if(props.sidebarCollapsed !== undefined) forwarded.sidebarCollapsed = props.sidebarCollapsed
+  if(Object.keys(forwarded).length || instance?.vnode.props?.['onUpdate:sidebarCollapsed']) forwarded['onUpdate:sidebarCollapsed'] = (value: boolean) => emit('update:sidebarCollapsed', value)
+  if(narrowSupported || !Object.keys(forwarded).length) return forwarded
+  warnUnsupported('a narrow sidebar (sidebar-collapsible, sidebar-collapse-below, v-model:sidebar-collapsed)')
+  return {}
+}
+// Row menus, marks and heading buttons an older AppSidebar ignores (it still
+// draws the rows): the App is told once.
+if(!sidebarExtrasSupported()) watchEffect(() => {
+  if(pages.value.some(page => page.menu !== undefined || page.mark !== undefined) || props.groups?.some(group => group.actions?.length || group.scroll || group.narrow))
+    warnUnsupported('sidebar row menus and marks, and section actions, scroll and narrow')
+})
 const current = computed(() => pages.value.find(page => page.id === props.modelValue))
 // The tab bar a phone shows when the App fills no tabbar slot: the sidebar's
 // pages, at least two of them (one page needs no navigation).
@@ -148,6 +203,13 @@ const slots = defineSlots<{
   /** The right side region forwarded to AppLayout (an AsidePanel), on every page; its scope is AppLayout's. */
   aside?: (scope: {state: 'open' | 'collapsed' | 'expanded'; overlay: boolean; width: number; presentation: 'mobile' | 'window' | 'web'}) => unknown
   'sidebar-footer'?: (scope: {phone: boolean}) => unknown
+  /**
+   * The App's main action ("New meeting", an AppSidebarButton) at the top of
+   * the sidebar, forwarded to AppLayout's slot of the same name with its
+   * scope: `collapsed` in the narrow column, `phone` at the top of the phone
+   * drawer. Needs a UI with that slot; without the slot nothing changes.
+   */
+  'sidebar-header'?: (scope: {collapsed: boolean; phone: boolean}) => unknown
   denied?: (scope: {phone: boolean}) => unknown
 }>()
 const denied = computed<AppShellDenied | undefined>(() => props.denied === true ? {} : props.denied || undefined)
@@ -345,6 +407,7 @@ provide(PageMetaMenu, {
   },
 })
 provide(ShellLocale, computed(() => props.locale))
+provide(ShellPageKey, current)
 // The notices block shows by what its slot renders: a notice component that
 // renders nothing passes the slot a vnode all the same.
 const noticesBlock = useTemplateRef<HTMLElement>('notices')
@@ -383,12 +446,13 @@ watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
     <PageHeader v-if="denied.header !== false" :title="denied.title ?? refusal?.title ?? copy.deniedTitle" />
     <slot name="denied" :phone="phone"><Callout tone="danger"><span role="alert">{{ denied.message ?? refusal?.message ?? copy.deniedMessage }}</span></Callout></slot>
   </PageContent>
-  <AppLayout v-else ref="layoutEl" :class="['app-shell', {'app-shell-fill': fill, 'app-shell-portal-brand': portalChrome.brand}]" min-height="0" :wide-layout="wideLayout ?? (fullPage ? 'web' : 'window')" :sidebar-storage-key="sidebarStorageKey"
+  <AppLayout v-else ref="layoutEl" :class="['app-shell', {'app-shell-fill': fill, 'app-shell-portal-brand': portalChrome.brand}]" min-height="0" :wide-layout="wideLayout ?? (fullPage ? 'web' : 'window')" :sidebar-storage-key="sidebarStorageKey" v-bind="sidebarLayout()"
     :navigation="navigation" :hide-on-scroll="hideOnScroll" :title="props.title ?? barTitle" :phone-bar-title="untitledTab ? 'none' : 'auto'" :header-actions="barActions" @header-action="onHeaderAction" :brand-name="brandName ?? ctx?.displayName" :brand-icon="brandIcon ?? ctx?.appIcon" @brand="onBrand"
     :aside-dock="asideDock" v-model:aside="asideState" v-model:aside-width="asideWidth">
     <template #sidebar>
-      <AppSidebar :model-value="navKey" :groups="groups" @update:model-value="emit('update:modelValue', $event)" />
+      <AppSidebar :model-value="navKey" :groups="groups" @update:model-value="emit('update:modelValue', $event)" @item-action="onItemAction" @group-action="onGroupAction" />
     </template>
+    <template v-if="slots['sidebar-header']" #sidebar-header="scope"><slot name="sidebar-header" v-bind="scope" /></template>
     <template v-if="slots['sidebar-footer'] || user" #sidebar-footer>
       <slot name="sidebar-footer" :phone="phone"><div v-if="user" class="app-shell-account"><AppSidebarUser :name="user.name" :detail="user.isAdmin ? copy.administrator : copy.dsmUser" /><IconButton v-if="canSignOut" class="app-shell-sign-out" variant="ghost" :label="copy.signOut" @click="signOut"><LogOut :size="16" aria-hidden="true" /></IconButton></div></slot>
     </template>
@@ -547,8 +611,9 @@ watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
    page's height from where DSM's header starts, and the header lies over its
    top: nothing is laid out again while the header comes and goes, so a
    momentum scroll keeps going. The header moves by transform and opacity
-   only, with the UI's bars and at their speed (--synopkgland-portal-motion,
-   the UI's --ui-bars-motion); the App's column moves up into the header's
+   only, with the UI's bars, at their speed and on their curve
+   (--synopkgland-portal-motion and --synopkgland-portal-ease, the UI's
+   --ui-bars-motion and --ui-motion-sheet-ease); the App's column moves up into the header's
    room by translate, as the UI moves it under its own top bar. Where the
    App's own top bar takes the header's place ("bar") the header is hidden
    and the App has no room. DSM stacks its window rows (.x-window-tl and
@@ -557,7 +622,7 @@ watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
    over the App's room, and it slides out over the App's content. */
 .sds-standalone-main-window[data-synopkgland-portal-overlay] > .x-window-tl {
   position: relative; z-index: 2;
-  transition: transform var(--synopkgland-portal-motion, 200ms) cubic-bezier(0.32, 0.72, 0, 1), opacity var(--synopkgland-portal-motion, 200ms) cubic-bezier(0.32, 0.72, 0, 1);
+  transition: transform var(--synopkgland-portal-motion, 200ms) var(--synopkgland-portal-ease, cubic-bezier(0.32, 0.72, 0, 1)), opacity var(--synopkgland-portal-motion, 200ms) var(--synopkgland-portal-ease, cubic-bezier(0.32, 0.72, 0, 1));
 }
 .sds-standalone-main-window[data-synopkgland-portal-overlay] > .x-window-bwrap { margin-top: calc(-1 * var(--synopkgland-portal-header, 0px)); }
 .sds-standalone-main-window[data-synopkgland-portal-overlay] > .x-window-bwrap .x-window-body { height: var(--synopkgland-portal-body) !important; }
