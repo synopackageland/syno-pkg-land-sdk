@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.53.99 (2026-12-30)
 
 - `AppShell` passes on the sidebar of UI 0.25.77. Every field of an `AppShellPage` the shell does not use itself goes to its sidebar row unchanged (`AppShellPageItem`): `mark`, `menu` (a pick emits `itemAction(page, key)`), `busy`, `disabled`, `attrs`, and fields a later UI adds, with no SDK release. The new `groups` prop declares sections by `key` for pages whose `group` names it, with the kit's group fields passed on: `actions` (heading buttons such as "New folder"; a press emits `groupAction(group, key)`), `scroll` (only this section scrolls) and `narrow`. A declared section is drawn even without a page, so "New folder" stays with no folder yet. `sidebar-collapsible`, `sidebar-collapse-below` and `v-model:sidebar-collapsed` are forwarded to AppLayout next to `sidebar-storage-key`. The phone drawer shows a row's menu (always visible on touch) and the heading buttons; the tab bar stays as it was, without menus. Pages added, renamed and removed at run time keep the current page mounted; pages that share one `component` read which page they are with the new `useAppShellPage()`. Apps that use none of this pass the UI what they did before. With a UI older than 0.25.77 the new fields are not drawn, the sidebar is otherwise as before and the console says once which feature needs a newer UI; the peer range is unchanged. A main button at the top of the sidebar needs a slot the UI kit does not have yet. See [Sidebar rows, sections and a narrow sidebar](ts/README.md#sidebar-rows-sections-and-a-narrow-sidebar).
 - Development: the SDK's own tests and types build against UI 0.25.77 (was 0.25.10).
+- Reuse the existing executor release and digests.
 
 ## 0.53.98 (2026-12-30)
 
