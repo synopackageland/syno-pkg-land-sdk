@@ -15,38 +15,47 @@ manifest permission. Every call runs as the package account.
 
 ## Who may search
 
-Searching, and looking up an exact name, follows DSM's own rule for its user
-list:
+Every account that may use the App may search, and look up an exact name. The
+search checks this itself on each call (`mayList` in the `directory` package),
+not the frontend:
 
-- a DSM administrator may;
-- any other account only when the administrator shares the DSM user list with
-  non-administrators (File Station > Settings, "Share the DSM user list with
-  non-admin users"), and DSM's Application Privileges let that account use File
-  Station from its current address.
+- DSM must verify the account now: it exists, is enabled and has no expiry
+  date. A disabled, expired or deleted account, or one DSM cannot verify now,
+  gets no results. LDAP accounts cannot be verified yet, so they cannot search.
+- The App's entry mode must admit it: for `admin-only` an account DSM reports
+  as an administrator; for `app-privilege` an administrator, or an account
+  DSM's Application Privileges allow for this App from the caller's address.
 
-A setting that cannot be read, or that reads anything but yes, counts as not
-shared. When the list is not shared, search and exact lookup both answer
-`directory_not_shared`, the same for every name, existing or not.
+The SDK's entry gate also checks the entry mode for every request, including
+this route, but it keeps its decision for up to 30 seconds; the search asks DSM
+again. A refused caller gets `directory_not_allowed`, the same for every name,
+existing or not.
+
+**Know what this shows.** An App that offers this route shows every one of its
+users the account names and display names of the NAS's accounts and groups,
+and of its domain when the NAS has joined one. DSM's own setting for sharing its
+user list (File Station > Settings) does not limit it. Add the route only when
+the App's users should be able to see them.
 
 `Resolve`, `Memberships`, `MayAccess` and `Access` work on references the App
 stored itself. They are not a lookup by the user and need no such permission.
 Call them only from the App's own backend logic.
-
-What we observed: on DSM 7.4 and 7.3.1, File Station's user list refuses an
-ordinary user unless the setting is `yes`; the setting is absent by default,
-which DSM reads as `no`. How DSM writes the setting when an administrator turns
-it on was not observed (no test NAS setting was changed). The SDK accepts only
-the line `enable_list_usergrp="yes"` in `/etc/synoinfo.conf`.
 
 ## Limits
 
 | Limit | Value |
 | --- | --- |
 | Shortest search | 2 characters (counted as characters: one Chinese character is not enough) |
-| Results | at most 25, no offset |
+| Results | at most 25, no offset; exact matches always included |
 | Searches and exact lookups | 20 per minute per caller, across the App's processes; refused ones count |
 | `Resolve`, `MayAccess` | at most 256 references per call |
 | `Access` | at most 64 references per call |
+
+Results are ordered: a whole name (or, for a local account, a whole full name)
+first, even when DSM has more than 25 matches, then names that begin with the
+text, then names that contain it, as far as the bounded results allow. When a
+search asks for users and groups and groups match, at least 5 places are kept
+for groups.
 
 Each search logs the caller, the number of results and the query length, never
 the query or the names. The rate limit stores only a hash of the account name.
@@ -74,9 +83,20 @@ of those files while a long-running process runs it.
 
 The one limit: if an account is deleted and created again with the same name
 and the same uid between two comparisons (no call and no `Watch` in between),
-the SDK cannot tell them apart. If the ledger is missing or damaged, it starts
-over; local references from before then resolve as `unknown`, never as valid.
-Processes of one App share the ledger under a file lock.
+the SDK cannot tell them apart.
+
+The ledger reads DSM's files under its lock, so processes of one App never
+overwrite a newer ledger with an older read. An account that leaves a file
+counts as deleted only when the file was read completely (it ends with a line
+end, and did not change during the read) and a second read a moment later
+agrees. Until then the account keeps its generation and resolves as `unknown`.
+New accounts count at once.
+
+**Keep the ledger.** If the ledger is missing or damaged, it starts over: every
+local reference stored before resolves as `unknown`, never as valid, and the
+people and groups it named have to be added again. Keep `<data dir>/directory`
+together with the App's own data in backup and restore, and restore them
+together. Domain references (SIDs) do not depend on the ledger.
 
 `Resolve` answers, per reference:
 
@@ -98,7 +118,8 @@ not measured.
 `MayAccess(ctx, caller, refs)` answers "may this caller see something shared
 with these refs": yes when one of them is the caller, or one of the caller's
 groups, now. A disabled caller, or one DSM cannot verify now (an unreachable
-domain controller, an LDAP account), gets no.
+domain controller), gets no. LDAP users cannot see shared things yet: the SDK
+cannot verify LDAP accounts, so `MayAccess` answers no for them.
 
 `Access(ctx, refs, addr)` tells, per user, whether that person may open the
 App, by the App's entry mode and DSM's Application Privileges. The address
@@ -227,20 +248,20 @@ const ctx = useAppContext()
 const directory = createDirectoryProvider(ctx, {access: true})
 const chosen = ref<DirectoryOption[]>([])
 const last = ref<DirectoryAnswer>()
-const notShared = ref(false)
+const notAllowed = ref(false)
 
 async function search(query: string, signal: AbortSignal) {
   try {
     last.value = await directory.search(query, signal)
-    notShared.value = false
+    notAllowed.value = false
     return last.value
   } catch (error) {
-    if ((error as {code?: string}).code === 'directory_not_shared') notShared.value = true
+    if ((error as {code?: string}).code === 'directory_not_allowed') notAllowed.value = true
     throw error
   }
 }
 const hint = computed(() => {
-  if (notShared.value) return 'Your administrator has not shared the DSM user list with your account.'
+  if (notAllowed.value) return 'Your account cannot search for people right now.'
   if (last.value?.unsearched.includes('domain')) return 'Domain accounts could not be searched right now.'
   return last.value?.displayNames.local ? 'Search by name or account' : 'Search by account name'
 })
@@ -261,5 +282,5 @@ The answer's `options` are the UI kit's `PeopleOption`: `key`, `kind`, `name`,
 `unsearched` lists sources that did not answer, and `displayNames` says per
 source whether full names were searched (local accounts only).
 
-Errors reject with `{code}`: `directory_not_shared`, `directory_rate_limited`,
+Errors reject with `{code}`: `directory_not_allowed`, `directory_rate_limited`,
 `directory_query_too_short`, `directory_unavailable`, or `bad_request`.

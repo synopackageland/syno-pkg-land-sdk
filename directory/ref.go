@@ -3,9 +3,9 @@
 // later ask who the signed-in caller is and whether something shared with
 // those references is theirs.
 //
-// Searching follows DSM's own rule for who may see the user list (see
-// mayList). Resolve, Memberships, MayAccess and Access work on references the
-// App stored itself and need no such permission. See docs/directory.md.
+// Every account that may use the App may search (see mayList). Resolve,
+// Memberships, MayAccess and Access work on references the App stored itself
+// and need no such permission. See docs/directory.md.
 package directory
 
 import (
@@ -24,9 +24,10 @@ import (
 
 // Errors an App's frontend may see; their codes are stable.
 var (
-	// ErrNotShared: DSM does not show its user list to this caller. The same
-	// answer for every name, existing or not.
-	ErrNotShared = &api.Error{Code: "directory_not_shared", Message: "DSM does not share its user list with this account"}
+	// ErrNotAllowed: the caller may not use the App now (disabled, expired,
+	// not verifiable, or refused by the App's entry mode). The same answer for
+	// every name, existing or not.
+	ErrNotAllowed = &api.Error{Code: "directory_not_allowed", Message: "this account may not search the directory now"}
 	// ErrRateLimited: more than SearchesPerMinute searches by one caller.
 	ErrRateLimited = &api.Error{Code: "directory_rate_limited", Message: "too many searches; try again in a minute"}
 	// ErrQueryTooShort: fewer than MinQueryChars characters.

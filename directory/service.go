@@ -5,12 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"io"
+	"errors"
 	"log"
 	"os"
 	"path/filepath"
-	"strings"
-	"syscall"
 	"time"
 
 	"github.com/synopackageland/syno-pkg-land-sdk/api"
@@ -37,10 +35,14 @@ type Service struct {
 	dir       string
 	passwd    string
 	group     string
-	synoinfo  string
 	fileOwner uint32
 	now       func() time.Time
-	logf      func(format string, args ...any)
+	// confirmDelay spaces the re-read before a deletion is accepted;
+	// afterRead and beforeConfirm are test hooks.
+	confirmDelay  time.Duration
+	afterRead     func()
+	beforeConfirm func()
+	logf          func(format string, args ...any)
 
 	// DSM boundaries; tests replace them.
 	search       func(context.Context, dsm.DirectoryQuery) (dsm.DirectoryResult, error)
@@ -62,72 +64,57 @@ func New(cfg Config) (*Service, error) {
 	}
 	return &Service{
 		cfg: cfg, dir: filepath.Join(cfg.DataDir, "directory"),
-		passwd: "/etc/passwd", group: "/etc/group", synoinfo: "/etc/synoinfo.conf",
-		now: time.Now, logf: log.Printf,
+		passwd: "/etc/passwd", group: "/etc/group",
+		now: time.Now, logf: log.Printf, confirmDelay: deletionConfirmDelay,
 		search: dsm.SearchDirectory, lookupName: dsm.LookupDirectoryName, groupsByID: dsm.DirectoryGroups,
 		account: dsm.LookupAccount, appPrivilege: dsm.AppPrivilege,
 	}, nil
 }
 
-// fileStationApp is DSM's application id of File Station.
-const fileStationApp = "SYNO.SDS.App.FileStation3.Instance"
-
 // mayList is the one rule for who may search the directory or look up a
-// name, DSM's own for its user list: an administrator may; anyone else only
-// when the administrator shares the DSM user list with non-administrators
-// (File Station > Settings) and DSM's Application Privileges let that person
-// use File Station from addr. A setting that cannot be read, or reads
-// anything but "yes", means not shared.
+// name: every account that may use the App, checked fresh on each call. DSM
+// must verify the account now, enabled and without an expiry (an LDAP account
+// cannot be verified yet), and the App's entry mode must admit it: an
+// administrator for admin-only, an administrator or an account DSM's
+// Application Privileges allow from addr for app-privilege. This does not
+// rely on the frontend, nor on the entry gate's short cache.
 func (s *Service) mayList(ctx context.Context, c api.Caller, addr string) error {
 	if !c.Authenticated() || c.User() == "" {
-		return ErrNotShared
+		return ErrNotAllowed
 	}
-	if c.Admin() {
-		return nil
-	}
-	if !s.listShared() {
-		return ErrNotShared
-	}
-	allowed, err := s.appPrivilege(ctx, c.User(), fileStationApp, addr)
-	if err != nil {
+	account, err := s.account(ctx, c.User())
+	switch {
+	case errors.Is(err, context.Canceled):
+		return err
+	case errors.Is(err, dsm.ErrAccountNotFound):
+		return ErrNotAllowed
+	case err != nil:
 		return ErrUnavailable
+	case !account.Exists || account.Username != c.User() || account.Expired != "normal":
+		return ErrNotAllowed
 	}
-	if !allowed {
-		return ErrNotShared
+	switch s.cfg.EntryMode {
+	case dsm.EntryAdminOnly:
+		if !account.Admin {
+			return ErrNotAllowed
+		}
+	case dsm.EntryAppPrivilege:
+		if account.Admin {
+			return nil
+		}
+		allowed, err := s.appPrivilege(ctx, c.User(), s.appID(), addr)
+		if err != nil {
+			return ErrUnavailable
+		}
+		if !allowed {
+			return ErrNotAllowed
+		}
 	}
 	return nil
 }
 
-// listShared reads File Station's "share the DSM user list" setting: the key
-// enable_list_usergrp in DSM's settings file, "no" when absent. Only exactly
-// one line enable_list_usergrp="yes" counts as shared.
-func (s *Service) listShared() bool {
-	f, err := os.Open(s.synoinfo)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return false
-	}
-	sys, ok := st.Sys().(*syscall.Stat_t)
-	if !ok || sys.Uid != s.fileOwner || !st.Mode().IsRegular() || st.Mode().Perm()&0o022 != 0 || st.Size() > 4<<20 {
-		return false
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, 4<<20))
-	if err != nil {
-		return false
-	}
-	values := []string{}
-	for _, line := range strings.Split(string(raw), "\n") {
-		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if ok && strings.TrimSpace(key) == "enable_list_usergrp" {
-			values = append(values, strings.TrimSpace(value))
-		}
-	}
-	return len(values) == 1 && values[0] == `"yes"`
-}
+// appID is the App's DSM application id.
+func (s *Service) appID() string { return "SYNO.SDS." + s.cfg.PackageID + ".Instance" }
 
 const rateFile = "rate.json"
 

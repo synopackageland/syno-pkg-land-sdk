@@ -30,5 +30,5 @@ func TestDeviceLocalAccountFiles(t *testing.T) {
 			t.Fatal("generation changed without an account change")
 		}
 	}
-	t.Logf("users=%d groups=%d shared=%v", len(st.users), len(st.groups), s.listShared())
+	t.Logf("users=%d groups=%d", len(st.users), len(st.groups))
 }

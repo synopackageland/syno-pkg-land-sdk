@@ -43,8 +43,8 @@ func newFake(t *testing.T) (*Service, *fakeDSM) {
 		groups: map[uint32]dsm.DirectoryEntry{}, accounts: map[string]dsm.AccountInfo{}, priv: map[string]bool{}}
 	f.write("passwd", "root:x:0:0::/root:/bin/sh\nalice:x:1026:100:Alice Chen:/home/alice:/sbin/nologin\nbob:x:1027:100::/home/bob:/sbin/nologin\n")
 	f.write("group", "users:x:100:\nstaff:x:1001:alice\n")
-	f.write("synoinfo.conf", "company_title=\"Synology\"\n")
 	s := f.service(t)
+	f.verified("admin", 1024, true)
 	return s, f
 }
 
@@ -53,7 +53,8 @@ func (f *fakeDSM) service(t *testing.T) *Service {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.passwd, s.group, s.synoinfo = filepath.Join(f.dir, "passwd"), filepath.Join(f.dir, "group"), filepath.Join(f.dir, "synoinfo.conf")
+	s.passwd, s.group = filepath.Join(f.dir, "passwd"), filepath.Join(f.dir, "group")
+	s.confirmDelay = time.Millisecond
 	s.fileOwner = uint32(os.Getuid())
 	s.logf = func(format string, args ...any) {
 		f.mu.Lock()
@@ -115,12 +116,9 @@ func (f *fakeDSM) write(name, content string) {
 	}
 }
 
-func (f *fakeDSM) share(on bool) {
-	value := "no"
-	if on {
-		value = "yes"
-	}
-	f.write("synoinfo.conf", "company_title=\"Synology\"\nenable_list_usergrp=\""+value+"\"\n")
+// verified gives name a fresh DSM account: enabled, local, admin as asked.
+func (f *fakeDSM) verified(name string, uid uint32, admin bool) {
+	f.accounts[name] = dsm.AccountInfo{Exists: true, Username: name, UID: uid, GID: 100, Admin: admin, Expired: "normal", Groups: []uint32{100}, Source: dsm.AccountSourceLocal}
 }
 
 type testAuth struct{ id api.Identity }
@@ -214,69 +212,86 @@ func TestRefTextIsStableVersionedAndCompared(t *testing.T) {
 	}
 }
 
-func TestOnlyDSMsOwnRuleMaySearch(t *testing.T) {
+func TestEveryVerifiedAppUserMaySearch(t *testing.T) {
 	s, f := newFake(t)
 	f.search = localSearch(aliceEntry)
-	bob, admin := callerFor(t, "bob", false), callerFor(t, "root-admin", true)
-	f.priv["bob|"+fileStationApp] = true
+	bob := callerFor(t, "bob", false)
 	q := SearchQuery{Text: "al", Kinds: []dsm.PrincipalKind{dsm.PrincipalUser}}
-
-	// An administrator may, whatever the setting.
-	if r, err := s.Search(context.Background(), admin, addr, q); err != nil || len(r.Entries) != 1 {
-		t.Fatal(r, err)
+	search := func(c api.Caller) error {
+		_, err := s.Search(context.Background(), c, addr, q)
+		return err
 	}
-	for name, content := range map[string]string{
-		"absent":     "company_title=\"Synology\"\n",
-		"off":        "enable_list_usergrp=\"no\"\n",
-		"unquoted":   "enable_list_usergrp=yes\n",
-		"duplicated": "enable_list_usergrp=\"yes\"\nenable_list_usergrp=\"yes\"\n",
-		"other":      "enable_list_usergrp=\"YES\"\n",
-	} {
-		f.write("synoinfo.conf", content)
-		if _, err := s.Search(context.Background(), bob, addr, q); err != ErrNotShared {
-			t.Errorf("%s: %v", name, err)
-		}
+	// App-privilege mode: the App's own privilege, asked fresh; DSM's
+	// File Station setting plays no part.
+	f.verified("bob", 1027, false)
+	if err := search(bob); err != ErrNotAllowed {
+		t.Fatal("not allowed by Application Privileges:", err)
 	}
-	// Unreadable or untrusted: not shared.
-	os.Remove(filepath.Join(f.dir, "synoinfo.conf"))
-	if _, err := s.Search(context.Background(), bob, addr, q); err != ErrNotShared {
-		t.Fatal(err)
-	}
-	f.share(true)
-	os.Chmod(filepath.Join(f.dir, "synoinfo.conf"), 0o666)
-	if _, err := s.Search(context.Background(), bob, addr, q); err != ErrNotShared {
-		t.Fatal("a file others can write is not DSM's setting:", err)
-	}
-	f.share(true)
-	if r, err := s.Search(context.Background(), bob, addr, q); err != nil || len(r.Entries) != 1 {
-		t.Fatal("shared and File Station allowed:", r, err)
-	}
-	// Shared, but not allowed to use File Station.
-	f.priv["bob|"+fileStationApp] = false
-	if _, err := s.Search(context.Background(), bob, addr, q); err != ErrNotShared {
+	f.priv["bob|SYNO.SDS.Recorder.Instance"] = true
+	if err := search(bob); err != nil {
 		t.Fatal(err)
 	}
 	f.privErr = errors.New("bridge")
-	if _, err := s.Search(context.Background(), bob, addr, q); err != ErrUnavailable {
+	if err := search(bob); err != ErrUnavailable {
 		t.Fatal(err)
 	}
-
-	// Not shared: an exact lookup gets the same answer for an existing and a
-	// missing name, and DSM is never asked.
 	f.privErr = nil
-	f.share(false)
+	// An administrator needs no privilege; the admin bit is DSM's answer now,
+	// not the session's.
+	if err := search(callerFor(t, "admin", true)); err != nil {
+		t.Fatal(err)
+	}
+	asks := f.privAsks
+	if err := search(callerFor(t, "admin", false)); err != nil || f.privAsks != asks {
+		t.Fatal("DSM says administrator:", err)
+	}
+	// Disabled or expired, deleted, or not verifiable: no results.
+	f.accounts["bob"] = dsm.AccountInfo{Exists: true, Username: "bob", UID: 1027, Expired: "now", Source: dsm.AccountSourceLocal}
+	if err := search(bob); err != ErrNotAllowed {
+		t.Fatal("disabled:", err)
+	}
+	delete(f.accounts, "bob")
+	if err := search(bob); err != ErrUnavailable {
+		t.Fatal("unverifiable:", err)
+	}
+	s.account = func(context.Context, string) (dsm.AccountInfo, error) {
+		return dsm.AccountInfo{}, dsm.ErrAccountNotFound
+	}
+	if err := search(bob); err != ErrNotAllowed {
+		t.Fatal("deleted:", err)
+	}
+	if err := search(api.Caller{}); err != ErrNotAllowed {
+		t.Fatal("no caller:", err)
+	}
+	// Refused: the same answer for an existing and a missing exact name, and
+	// DSM's directory is never asked.
 	f.names["user|local|alice"] = aliceEntry
 	before := f.lookups
 	for _, name := range []string{"alice", "nobody"} {
-		if _, err := s.Search(context.Background(), bob, addr, SearchQuery{Text: name, Exact: true}); err != ErrNotShared {
+		if _, err := s.Search(context.Background(), bob, addr, SearchQuery{Text: name, Exact: true}); err != ErrNotAllowed {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
 	if f.lookups != before {
 		t.Fatal("a refused lookup asked DSM")
 	}
-	if _, err := s.Search(context.Background(), api.Caller{}, addr, q); err != ErrNotShared {
-		t.Fatal("no caller:", err)
+
+	// Admin-only App: only administrators, by DSM's answer.
+	s2, f2 := newFake(t)
+	f2.search = localSearch(aliceEntry)
+	s2.cfg.EntryMode = dsm.EntryAdminOnly
+	f2.verified("bob", 1027, false)
+	f2.priv["bob|SYNO.SDS.Recorder.Instance"] = true
+	if _, err := s2.Search(context.Background(), bob, addr, q); err != ErrNotAllowed {
+		t.Fatal("admin-only:", err)
+	}
+	if _, err := s2.Search(context.Background(), callerFor(t, "admin", false), addr, q); err != nil {
+		t.Fatal(err)
+	}
+	// No entry mode: every verified account.
+	s2.cfg.EntryMode = ""
+	if _, err := s2.Search(context.Background(), bob, addr, q); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -322,7 +337,7 @@ func TestTwentySearchesPerMinutePerCaller(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Another caller has their own count; refused searches count too.
-	if _, err := s.Search(context.Background(), bob, addr, SearchQuery{Text: "al"}); err != ErrNotShared {
+	if _, err := s.Search(context.Background(), bob, addr, SearchQuery{Text: "al"}); err != ErrUnavailable {
 		t.Fatal(err)
 	}
 	now = now.Add(time.Minute)
@@ -349,8 +364,8 @@ func TestSearchAnswerForThePeoplePicker(t *testing.T) {
 	}
 	f.accounts["alice"] = dsm.AccountInfo{Exists: true, Username: "alice", UID: 1026, Expired: "normal", Source: dsm.AccountSourceLocal}
 	f.priv["alice|SYNO.SDS.Recorder.Instance"] = true
-	f.share(true)
-	f.priv["bob|"+fileStationApp] = true
+	f.verified("bob", 1027, false)
+	f.priv["bob|SYNO.SDS.Recorder.Instance"] = true
 	route := s.Routes()[0]
 	srv, err := api.NewServerWithPermissions(testAuth{api.Identity{User: "bob"}}, []byte(`{"schema":1,"default":"administrators","methods":{}}`), route)
 	if err != nil {
@@ -731,5 +746,188 @@ func TestWatchComparesAtStartAndOnChange(t *testing.T) {
 	<-done
 	if got := states(t, s, alice); fmt.Sprint(got) != "[changed]" {
 		t.Fatal(got)
+	}
+}
+
+// A process that read the account files must not write a ledger over one a
+// later process wrote from newer files: the files are read under the lock.
+func TestLedgerReadsTheFilesUnderItsLock(t *testing.T) {
+	s, f := newFake(t)
+	other := f.service(t)
+	paused, resume := make(chan struct{}), make(chan struct{})
+	s.afterRead = func() {
+		s.afterRead = nil
+		close(paused)
+		<-resume
+	}
+	aDone := make(chan error, 1)
+	go func() { _, err := s.local(); aDone <- err }()
+	<-paused // A read the old files (no carol) and holds the lock.
+	f.write("passwd", "root:x:0:0::/root:/bin/sh\nalice:x:1026:100:Alice Chen:/h:/s\nbob:x:1027:100::/h:/s\ncarol:x:1028:100::/h:/s\n")
+	bDone := make(chan *localState, 1)
+	go func() {
+		st, err := other.local()
+		if err != nil {
+			t.Error(err)
+		}
+		bDone <- st
+	}()
+	select {
+	case <-bDone:
+		t.Fatal("the second process did not wait for the lock")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(resume)
+	if err := <-aDone; err != nil {
+		t.Fatal(err)
+	}
+	st := <-bDone
+	carol, ok := st.user(1028)
+	if !ok {
+		t.Fatal("carol missing")
+	}
+	ref := Ref{Kind: dsm.PrincipalUser, Source: dsm.AccountSourceLocal, ID: 1028, Name: "carol", Generation: st.generation(carol)}
+	for i := 0; i < 2; i++ {
+		if got := states(t, s, ref); fmt.Sprint(got) != "[same]" {
+			t.Fatal("a just-added account lost its generation:", got)
+		}
+	}
+}
+
+func TestCutAccountFileIsNeverADeletion(t *testing.T) {
+	s, f := newFake(t)
+	full := "root:x:0:0::/root:/bin/sh\nalice:x:1026:100:Alice Chen:/h:/s\nbob:x:1027:100::/h:/s\ncarol:x:1028:100::/h:/s\n"
+	f.write("passwd", full)
+	bob, carol := localRef(t, s, dsm.PrincipalUser, 1027, "bob"), localRef(t, s, dsm.PrincipalUser, 1028, "carol")
+
+	// Cut at a line end while DSM writes in place; the write ends before
+	// the second read. A new account in the cut file counts at once.
+	f.write("passwd", "root:x:0:0::/root:/bin/sh\nalice:x:1026:100:Alice Chen:/h:/s\ndave:x:1029:100::/h:/s\n")
+	s.beforeConfirm = func() {
+		s.beforeConfirm = nil
+		f.write("passwd", full+"dave:x:1029:100::/h:/s\n")
+	}
+	if got := states(t, s, bob, carol); fmt.Sprint(got) != "[unknown unknown]" {
+		t.Fatal("cut at a line end:", got)
+	}
+	dave := localRef(t, s, dsm.PrincipalUser, 1029, "dave")
+	if got := states(t, s, bob, carol, dave); fmt.Sprint(got) != "[same same same]" {
+		t.Fatal("after the write:", got)
+	}
+
+	// Cut inside a line: the partial line is no account, and nothing is
+	// deleted, also without a second read.
+	f.write("passwd", "root:x:0:0::/root:/bin/sh\nalice:x:1026:100:Alice Chen:/h:/s\nbob:x:10")
+	if got := states(t, s, bob, carol, dave); fmt.Sprint(got) != "[unknown unknown unknown]" {
+		t.Fatal("cut inside a line:", got)
+	}
+	st, err := s.local()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := st.users[10]; ok {
+		t.Fatal("a partial line became an account")
+	}
+	f.write("passwd", full+"dave:x:1029:100::/h:/s\n")
+	if got := states(t, s, bob, carol, dave); fmt.Sprint(got) != "[same same same]" {
+		t.Fatal(got)
+	}
+
+	// A real deletion: complete, and the second read agrees.
+	f.write("passwd", "root:x:0:0::/root:/bin/sh\nalice:x:1026:100:Alice Chen:/h:/s\nbob:x:1027:100::/h:/s\ndave:x:1029:100::/h:/s\n")
+	if got := states(t, s, bob, carol); fmt.Sprint(got) != "[same gone]" {
+		t.Fatal("deleted:", got)
+	}
+}
+
+func userEntry(name, display string, id uint32) dsm.DirectoryEntry {
+	return dsm.DirectoryEntry{Kind: dsm.PrincipalUser, Name: name, DisplayName: display, ID: id, Source: dsm.AccountSourceLocal, Disabled: bp(false)}
+}
+
+func names(r SearchResult) (out []string) {
+	for _, e := range r.Entries {
+		out = append(out, e.Ref.Name)
+	}
+	return out
+}
+
+func TestExactAndLeadingMatchesComeFirst(t *testing.T) {
+	s, f := newFake(t)
+	passwd := "root:x:0:0::/root:/bin/sh\nalice:x:1026:100:Alice Chen:/h:/s\nan:x:1030:100::/h:/s\nanna:x:1031:100::/h:/s\n"
+	var dsmOrder []dsm.DirectoryEntry
+	for i := 1; i <= 30; i++ {
+		name := fmt.Sprintf("dan%02d", i)
+		passwd += fmt.Sprintf("%s:x:%d:100::/h:/s\n", name, 1100+i)
+		dsmOrder = append(dsmOrder, userEntry(name, "", uint32(1100+i)))
+	}
+	f.write("passwd", passwd)
+	// DSM's 25 names contain "an" but neither the exact "an" nor "anna".
+	f.search = func(q dsm.DirectoryQuery) (dsm.DirectoryResult, error) {
+		r := dsm.DirectoryResult{More: true, Sources: []dsm.DirectorySource{{Source: dsm.AccountSourceLocal, Searched: true, DisplayNames: true}}}
+		if q.Kind == dsm.PrincipalUser {
+			r.Entries = append(append([]dsm.DirectoryEntry{}, dsmOrder[:24]...), userEntry("anna", "", 1031))
+		}
+		return r, nil
+	}
+	f.names["user|local|an"] = userEntry("an", "", 1030)
+	f.names["user|local|alice"] = userEntry("alice", "Alice Chen", 1026)
+	admin := callerFor(t, "admin", true)
+	q := SearchQuery{Text: "an", Kinds: []dsm.PrincipalKind{dsm.PrincipalUser}, Sources: []dsm.AccountSource{dsm.AccountSourceLocal}}
+	r, err := s.Search(context.Background(), admin, addr, q)
+	if err != nil || len(r.Entries) != 25 || !r.Truncated {
+		t.Fatal(r, err)
+	}
+	if got := names(r); got[0] != "an" || got[1] != "anna" || got[2] != "dan01" {
+		t.Fatal("exact, then leading, then the rest:", got)
+	}
+	// A whole full name is an exact match too, beyond DSM's results.
+	q.Text = "alice chen"
+	if r, err := s.Search(context.Background(), admin, addr, q); err != nil || names(r)[0] != "alice" {
+		t.Fatal("whole full name:", names(r), err)
+	}
+}
+
+func TestGroupsKeepRoomBesideManyUsers(t *testing.T) {
+	s, f := newFake(t)
+	passwd, group := "root:x:0:0::/root:/bin/sh\n", "users:x:100:\n"
+	var users, groups []dsm.DirectoryEntry
+	for i := 1; i <= 30; i++ {
+		name := fmt.Sprintf("salesrep%02d", i)
+		passwd += fmt.Sprintf("%s:x:%d:100::/h:/s\n", name, 1100+i)
+		users = append(users, userEntry(name, "", uint32(1100+i)))
+	}
+	for i, name := range []string{"presales", "salesteam", "sales"} {
+		group += fmt.Sprintf("%s:x:%d:\n", name, 2000+i)
+		groups = append(groups, dsm.DirectoryEntry{Kind: dsm.PrincipalGroup, Name: name, ID: uint32(2000 + i), Source: dsm.AccountSourceLocal, Members: ip(0)})
+	}
+	f.write("passwd", passwd)
+	f.write("group", group)
+	f.search = func(q dsm.DirectoryQuery) (dsm.DirectoryResult, error) {
+		r := dsm.DirectoryResult{Sources: []dsm.DirectorySource{{Source: dsm.AccountSourceLocal, Searched: true}}}
+		if q.Kind == dsm.PrincipalUser {
+			r.Entries, r.More = users[:25], true
+		} else {
+			r.Entries = groups
+		}
+		return r, nil
+	}
+	r, err := s.Search(context.Background(), callerFor(t, "admin", true), addr, SearchQuery{Text: "sales", Sources: []dsm.AccountSource{dsm.AccountSourceLocal}})
+	if err != nil || len(r.Entries) != 25 || !r.Truncated {
+		t.Fatal(r, err)
+	}
+	got := names(r)
+	groupCount := 0
+	for _, e := range r.Entries {
+		if e.Ref.Kind == dsm.PrincipalGroup {
+			groupCount++
+		}
+	}
+	if got[0] != "sales" || groupCount != 3 {
+		t.Fatal("the exact group first and room for all three groups:", got)
+	}
+	// Users only: all places are theirs.
+	r, err = s.Search(context.Background(), callerFor(t, "admin", true), addr, SearchQuery{Text: "sales", Kinds: []dsm.PrincipalKind{dsm.PrincipalUser}, Sources: []dsm.AccountSource{dsm.AccountSourceLocal}})
+	if err != nil || len(r.Entries) != 25 {
+		t.Fatal(r, err)
 	}
 }

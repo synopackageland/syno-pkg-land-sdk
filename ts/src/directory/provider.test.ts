@@ -32,8 +32,8 @@ test('two characters at least, counted as characters; nothing is sent before',as
 
 test('route errors pass through; a malformed answer is refused',async()=>{
  const signal=new AbortController().signal
- const refused=createDirectoryProvider({call:vi.fn(async()=>{throw {code:'directory_not_shared'}})} as any)
- await expect(refused.search('alice',signal)).rejects.toEqual({code:'directory_not_shared'})
+ const refused=createDirectoryProvider({call:vi.fn(async()=>{throw {code:'directory_not_allowed'}})} as any)
+ await expect(refused.search('alice',signal)).rejects.toEqual({code:'directory_not_allowed'})
  for(const bad of [
   {...reply,options:[{...reply.options[0],key:'alice'}]},
   {...reply,options:[{...reply.options[0],disabled:'no'}]},

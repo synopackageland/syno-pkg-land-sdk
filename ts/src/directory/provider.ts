@@ -49,8 +49,8 @@ export interface DirectoryProviderOptions {
 }
 
 /**
- * The App's DSM directory search. Errors reject with `{code}`: `directory_not_shared` (DSM does not
- * share its user list with this account), `directory_rate_limited`, `directory_query_too_short`
+ * The App's DSM directory search. Errors reject with `{code}`: `directory_not_allowed` (this account
+ * may not use the App now), `directory_rate_limited`, `directory_query_too_short`
  * (fewer than 2 characters), `directory_unavailable`, `canceled`, or a transport code.
  */
 export interface DirectoryProvider {

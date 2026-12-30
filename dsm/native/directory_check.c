@@ -52,6 +52,9 @@
 #define MAX_QUERY 64
 #define MAX_LOCAL_MEMBERS 4096
 #define MAX_LOCAL_ACCOUNTS 4096
+// DSM is asked for at most this many names per search, so that exact and
+// leading matches can come first; at most MAX_RESULTS are returned.
+#define MAX_WINDOW 200
 #define SOURCE_LOCAL 1
 #define SOURCE_DOMAIN 2
 #define SOURCE_LDAP 8
@@ -66,7 +69,7 @@ typedef int (*wb_lookup_fn)(const char *, const char *, struct wb_sid *, int *);
 typedef int (*wb_to_id_fn)(const struct wb_sid *, uint32_t *);
 typedef int (*wb_string_fn)(const struct wb_sid *, char *, int);
 
-struct entry { char name[MAX_NAME]; int source; };
+struct entry { char name[MAX_NAME]; int source; int rank; int order; };
 struct collect { struct entry *entries; int count, room, source, overflow; };
 
 static char line_buffer[1 << 20];
@@ -208,10 +211,38 @@ static const char *source_name(int source) {
     return source == SOURCE_LOCAL ? "local" : source == SOURCE_DOMAIN ? "domain" : "ldap";
 }
 
+// How well a name matches: 0 the whole name (or, for DOMAIN\name, the part
+// after the domain), 1 the whole full name, 2 the start of the name, 3 the
+// start of the full name, 4 anywhere. ASCII letters compare without case.
+static int rank_of(const char *name, const char *display, const char *query) {
+    size_t n = strlen(query);
+    const char *separator = strchr(name, '\\');
+    const char *bare = separator ? separator + 1 : name;
+    if (!strcasecmp(name, query) || !strcasecmp(bare, query)) return 0;
+    if (display && display[0] && !strcasecmp(display, query)) return 1;
+    if (!strncasecmp(name, query, n) || !strncasecmp(bare, query, n)) return 2;
+    if (display && display[0] && !strncasecmp(display, query, n)) return 3;
+    return 4;
+}
+
+// Stable: equal ranks keep DSM's order.
+static void sort_by_rank(struct entry *entries, int count) {
+    for (int i = 1; i < count; i++) {
+        struct entry moving = entries[i];
+        int j = i - 1;
+        while (j >= 0 && (entries[j].rank > moving.rank || (entries[j].rank == moving.rank && entries[j].order > moving.order))) {
+            entries[j + 1] = entries[j];
+            j--;
+        }
+        entries[j + 1] = moving;
+    }
+}
+
 // Local accounts whose full name contains query but whose name does not, among
 // the accounts in DSM's own list (which leaves out package service accounts).
-// Appends them after DSM's name matches while there is room and returns how
-// many there are, or -1 when the full names could not be searched.
+// It also ranks DSM's name matches by full name. Full name matches are kept
+// while the window has room; a whole full-name match always is. Returns how
+// many full name matches there are, or -1 when they could not be searched.
 static long local_display_matches(search_fn search, const char *query, struct collect *c, int name_matches) {
     static struct entry known[MAX_LOCAL_ACCOUNTS];
     struct collect all = { known, 0, MAX_LOCAL_ACCOUNTS, SOURCE_LOCAL, 0 };
@@ -223,20 +254,38 @@ static long local_display_matches(search_fn search, const char *query, struct co
     long found = 0;
     int rc;
     while ((rc = fgetpwent_r(file, &account, line_buffer, sizeof line_buffer, &pw)) == 0 && pw) {
+        const char *gecos = account.pw_gecos ? account.pw_gecos : "";
+        int named = -1;
+        for (int i = 0; i < name_matches && named < 0; i++) if (!strcmp(c->entries[i].name, account.pw_name)) named = i;
+        if (named >= 0) { c->entries[named].rank = rank_of(account.pw_name, gecos, query); continue; }
         // ASCII letters compare without case; other bytes must match exactly.
-        if (!account.pw_gecos || !account.pw_gecos[0] || !strcasestr(account.pw_gecos, query) || strcasestr(account.pw_name, query)) continue;
-        int dsm = 0, duplicate = 0;
+        if (!gecos[0] || !strcasestr(gecos, query) || strcasestr(account.pw_name, query)) continue;
+        int dsm = 0;
         for (int i = 0; i < all.count && !dsm; i++) dsm = !strcmp(known[i].name, account.pw_name);
-        for (int i = 0; i < name_matches && !duplicate; i++) duplicate = !strcmp(c->entries[i].name, account.pw_name);
-        if (!dsm || duplicate || strlen(account.pw_name) >= MAX_NAME) continue;
+        if (!dsm || strlen(account.pw_name) >= MAX_NAME) continue;
         found++;
-        if (c->count < c->room) {
-            strcpy(c->entries[c->count].name, account.pw_name);
-            c->entries[c->count++].source = SOURCE_LOCAL;
+        int rank = rank_of(account.pw_name, gecos, query);
+        if (c->count < MAX_WINDOW || (rank == 1 && c->count < MAX_WINDOW + MAX_RESULTS)) {
+            struct entry *e = &c->entries[c->count];
+            strcpy(e->name, account.pw_name);
+            e->source = SOURCE_LOCAL;
+            e->rank = rank;
+            e->order = c->count++;
         }
     }
     fclose(file);
     return rc == ENOENT ? found : -1;
+}
+
+// Whether name is in DSM's own list of one source (local lists leave out
+// package service accounts and groups).
+static int dsm_lists(search_fn search, int source, const char *name) {
+    static struct entry found[MAX_WINDOW];
+    struct collect c = { found, 0, MAX_WINDOW, source, 0 };
+    int rc = search(source, 0, 0, MAX_WINDOW, name, 1, each, &c);
+    if (rc < 0 || c.overflow) return -1;
+    for (int i = 0; i < c.count; i++) if (!strcmp(found[i].name, name)) return 1;
+    return 0;
 }
 
 struct confirmed { uint32_t id; char display[MAX_NAME]; char sid[256]; int disabled; long members; };
@@ -359,7 +408,8 @@ int main(int argc, char **argv) {
 
     if (exact) {
         struct confirmed c;
-        int found = confirm(argv[4], group, source, wb, expired, &c);
+        int listed = source == SOURCE_LOCAL ? dsm_lists(search, source, argv[4]) : 1;
+        int found = listed < 0 ? -1 : listed ? confirm(argv[4], group, source, wb, expired, &c) : 0;
         if (found < 0) { if (wb) dlclose(wb); dlclose(library); return 2; }
         int printed = 0;
         printf("{\"total\":%d,\"collected\":%d,\"display_names\":false,\"entries\":[", found, found);
@@ -367,21 +417,29 @@ int main(int argc, char **argv) {
         return finish(library, wb);
     }
 
-    static struct entry entries[MAX_RESULTS];
-    struct collect c = { entries, 0, (int)limit, source, 0 };
-    int rc = search(source, 0, 0, (int)limit, argv[4], 1, each, &c);
+    static struct entry entries[MAX_WINDOW + MAX_RESULTS];
+    struct collect c = { entries, 0, MAX_WINDOW, source, 0 };
+    int rc = search(source, 0, 0, MAX_WINDOW, argv[4], 1, each, &c);
     if (rc < 0 || c.overflow || rc < c.count) { if (wb) dlclose(wb); dlclose(library); return 2; }
+    for (int i = 0; i < c.count; i++) { entries[i].rank = rank_of(entries[i].name, "", argv[4]); entries[i].order = i; }
     long total = rc;
     int display_names = 0;
     if (!group && source == SOURCE_LOCAL) {
         long more = local_display_matches(search, argv[4], &c, c.count);
         if (more >= 0) { total += more; display_names = 1; }
     }
-    printf("{\"total\":%ld,\"collected\":%d,\"display_names\":%s,\"entries\":[", total, c.count, display_names ? "true" : "false");
-    int printed = 0;
-    for (int i = 0; i < c.count; i++) {
-        struct confirmed confirmed;
-        if (confirm(entries[i].name, group, source, wb, expired, &confirmed) == 1) print_entry(&printed, entries[i].name, source, &confirmed);
+    sort_by_rank(entries, c.count);
+    // Confirm in rank order until limit entries are confirmed; every name
+    // looked at counts as collected, confirmed or not.
+    int printed = 0, collected = 0;
+    struct confirmed confirmed[MAX_RESULTS];
+    int picked[MAX_RESULTS];
+    for (int i = 0; i < c.count && printed < limit; i++) {
+        collected++;
+        if (confirm(entries[i].name, group, source, wb, expired, &confirmed[printed]) == 1) picked[printed++] = i;
     }
+    printf("{\"total\":%ld,\"collected\":%d,\"display_names\":%s,\"entries\":[", total, collected, display_names ? "true" : "false");
+    int shown = 0;
+    for (int i = 0; i < printed; i++) print_entry(&shown, entries[picked[i]].name, source, &confirmed[i]);
     return finish(library, wb);
 }

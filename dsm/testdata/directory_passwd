@@ -6,3 +6,4 @@ wang:x:1029:100:王小明:/home/wang:/sbin/nologin
 xu:x:1031:100:Xu Alice:/home/xu:/sbin/nologin
 oddexp:x:1032:100:Odd:/home/oddexp:/sbin/nologin
 pkgsvc:x:1040:1040:Alice Service:/var/packages/svc:/sbin/nologin
+qq:x:1050:1050::/home/qq:/sbin/nologin

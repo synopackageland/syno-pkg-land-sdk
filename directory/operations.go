@@ -78,7 +78,7 @@ func (s *Service) Search(ctx context.Context, c api.Caller, addr string, q Searc
 	result := SearchResult{Entries: []Entry{}, DisplayNames: map[dsm.AccountSource]bool{}}
 	unsearched := map[dsm.AccountSource]bool{}
 	searched := map[dsm.AccountSource]bool{}
-	var found []dsm.DirectoryEntry
+	perKind := map[dsm.PrincipalKind][]dsm.DirectoryEntry{}
 	for _, kind := range kinds {
 		if q.Exact {
 			for _, source := range sources {
@@ -89,7 +89,7 @@ func (s *Service) Search(ctx context.Context, c api.Caller, addr string, q Searc
 				}
 				searched[source] = true
 				if ok {
-					found = append(found, e)
+					perKind[kind] = append(perKind[kind], e)
 				}
 			}
 			continue
@@ -104,18 +104,26 @@ func (s *Service) Search(ctx context.Context, c api.Caller, addr string, q Searc
 			}
 			continue
 		}
-		found = append(found, r.Entries...)
 		result.Truncated = result.Truncated || r.More
+		answered := []dsm.AccountSource{}
 		for _, src := range r.Sources {
 			if !src.Searched {
 				unsearched[src.Source] = true
 				continue
 			}
 			searched[src.Source] = true
+			answered = append(answered, src.Source)
 			if kind == dsm.PrincipalUser {
 				result.DisplayNames[src.Source] = src.DisplayNames
 			}
 		}
+		found := r.Entries
+		if r.More {
+			// DSM had more matches than it returned: an exact match may be
+			// among them, so ask for it by name.
+			found = append(s.exactMatches(ctx, kind, q.Text, answered, r.Entries), found...)
+		}
+		perKind[kind] = rank(found, q.Text)
 	}
 	for _, source := range sources {
 		if unsearched[source] {
@@ -127,9 +135,15 @@ func (s *Service) Search(ctx context.Context, c api.Caller, addr string, q Searc
 	if len(searched) == 0 {
 		return SearchResult{}, ErrUnavailable
 	}
-	if len(found) > limit {
-		found, result.Truncated = found[:limit], true
+	users, groups := perKind[dsm.PrincipalUser], perKind[dsm.PrincipalGroup]
+	// Keep room for groups when both kinds are asked for and groups match.
+	userRoom := limit - min(GroupRoom, len(groups), limit)
+	takeUsers := min(len(users), userRoom)
+	takeGroups := min(len(groups), limit-takeUsers)
+	if takeUsers < len(users) || takeGroups < len(groups) {
+		result.Truncated = true
 	}
+	found := rank(append(append([]dsm.DirectoryEntry{}, users[:takeUsers]...), groups[:takeGroups]...), q.Text)
 	entries, err := s.entries(found)
 	if err != nil {
 		// The local ledger is unavailable: local results cannot carry a
@@ -153,6 +167,72 @@ func (s *Service) Search(ctx context.Context, c api.Caller, addr string, q Searc
 	}
 	s.logf("directory search: caller=%q results=%d query_chars=%d", c.User(), len(result.Entries), utf8.RuneCountInString(q.Text))
 	return result, nil
+}
+
+// GroupRoom is how many places a search for users and groups keeps for
+// matching groups.
+const GroupRoom = 5
+
+// rank orders entries: whole name, whole display name, start of the name,
+// start of the display name, then the rest; equal ranks keep their order.
+func rank(entries []dsm.DirectoryEntry, text string) []dsm.DirectoryEntry {
+	slices.SortStableFunc(entries, func(a, b dsm.DirectoryEntry) int {
+		return dsm.DirectoryMatchRank(a.Name, a.DisplayName, text) - dsm.DirectoryMatchRank(b.Name, b.DisplayName, text)
+	})
+	return entries
+}
+
+// exactMatches looks up the names that match text exactly in the answered
+// sources and are not in have yet: the name itself (and, for domain
+// accounts, DOMAIN\text for each domain seen), and for local accounts the
+// accounts whose full name is text. At most a few lookups.
+func (s *Service) exactMatches(ctx context.Context, kind dsm.PrincipalKind, text string, sources []dsm.AccountSource, have []dsm.DirectoryEntry) []dsm.DirectoryEntry {
+	type ask struct {
+		source dsm.AccountSource
+		name   string
+	}
+	var asks []ask
+	for _, source := range sources {
+		switch source {
+		case dsm.AccountSourceDomain:
+			if strings.Contains(text, `\`) {
+				asks = append(asks, ask{source, text})
+				continue
+			}
+			domains := []string{}
+			for _, e := range have {
+				if domain, _, ok := strings.Cut(e.Name, `\`); ok && e.Source == source && !slices.Contains(domains, domain) && len(domains) < 5 {
+					domains = append(domains, domain)
+				}
+			}
+			for _, domain := range domains {
+				asks = append(asks, ask{source, domain + `\` + text})
+			}
+		default:
+			asks = append(asks, ask{source, text})
+		}
+		if source == dsm.AccountSourceLocal && kind == dsm.PrincipalUser {
+			if st, err := s.local(); err == nil {
+				for id, gecos := range st.gecos {
+					e, ok := st.user(id)
+					if ok && gecos != "" && strings.EqualFold(gecos, text) && len(asks) < 16 {
+						asks = append(asks, ask{source, e.Name})
+					}
+				}
+			}
+		}
+	}
+	var out []dsm.DirectoryEntry
+	for _, a := range asks {
+		if slices.ContainsFunc(have, func(e dsm.DirectoryEntry) bool { return e.Source == a.source && strings.EqualFold(e.Name, a.name) }) ||
+			slices.ContainsFunc(out, func(e dsm.DirectoryEntry) bool { return e.Source == a.source && strings.EqualFold(e.Name, a.name) }) {
+			continue
+		}
+		if e, ok, err := s.lookupName(ctx, kind, a.source, a.name); err == nil && ok {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 func appendSource(list []dsm.AccountSource, source dsm.AccountSource) []dsm.AccountSource {
@@ -228,11 +308,10 @@ func (s *Service) entries(found []dsm.DirectoryEntry) ([]Entry, error) {
 			if localErr != nil {
 				continue
 			}
-			table := st.users
+			current, ok := st.user(e.ID)
 			if e.Kind == dsm.PrincipalGroup {
-				table = st.groups
+				current, ok = st.group(e.ID)
 			}
-			current, ok := table[e.ID]
 			if !ok || current.Name != e.Name {
 				continue
 			}
@@ -316,12 +395,16 @@ func resolveLocal(st *localState, r Ref) (State, Ref) {
 	if !ok || epoch != st.epoch {
 		return StateUnknown, Ref{}
 	}
-	table, names := st.users, st.byName
+	table, present, names := st.users, st.present, st.byName
 	if r.Kind == dsm.PrincipalGroup {
-		table, names = st.groups, st.gNames
+		table, present, names = st.groups, st.gPresent, st.gNames
 	}
-	current, ok := table[r.ID]
-	if ok {
+	current, known := table[r.ID]
+	switch {
+	case known && !present[r.ID]:
+		// Left the file, but the deletion is not confirmed yet.
+		return StateUnknown, Ref{}
+	case known:
 		now := Ref{Kind: r.Kind, Source: r.Source, ID: r.ID, Name: current.Name, Generation: st.generation(current)}
 		if now.Is(r) {
 			return StateSame, now
@@ -387,7 +470,7 @@ func (s *Service) Memberships(ctx context.Context, c api.Caller) (Membership, er
 	}
 	switch account.Source {
 	case dsm.AccountSourceLocal:
-		current, ok := st.users[account.UID]
+		current, ok := st.user(account.UID)
 		if !ok || current.Name != account.Username {
 			return unknown, nil
 		}
@@ -404,7 +487,7 @@ func (s *Service) Memberships(ctx context.Context, c api.Caller) (Membership, er
 	for _, g := range groups {
 		ref := Ref{Kind: dsm.PrincipalGroup, Source: g.Source, ID: g.ID, SID: g.SID, Name: g.Name}
 		if g.Source == dsm.AccountSourceLocal {
-			current, ok := st.groups[g.ID]
+			current, ok := st.group(g.ID)
 			if !ok || current.Name != g.Name {
 				continue
 			}
@@ -468,7 +551,7 @@ func (s *Service) Access(ctx context.Context, refs []Ref, addr string) ([]Access
 	if err != nil {
 		return nil, err
 	}
-	app := "SYNO.SDS." + s.cfg.PackageID + ".Instance"
+	app := s.appID()
 	for j, res := range resolved {
 		if res.State != StateSame {
 			continue

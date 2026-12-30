@@ -14,7 +14,7 @@ struct account { const char *name; uid_t id; gid_t gid; const char *gecos; };
 static const struct account users[] = {
     {"alice", 1026, 100, "Alice Chen"}, {"bob", 1027, 1001, ""}, {"carol", 1028, 1001, "Carol"},
     {"wang", 1029, 100, "\xe7\x8e\x8b\xe5\xb0\x8f\xe6\x98\x8e"}, {"xu", 1031, 100, "Xu Alice"}, {"oddexp", 1032, 100, "Odd"},
-    {"pkgsvc", 1040, 1040, "Alice Service"}, {"mallory", 1030, 100, "Not local"},
+    {"pkgsvc", 1040, 1040, "Alice Service"}, {"mallory", 1030, 100, "Not local"}, {"qq", 1050, 1050, ""},
     {"EXAMPLE\\dave", 2969567732U, 2969567745U, "Dave Example"}, {"EXAMPLE\\ghost", 2969567733U, 2969567745U, "Ghost"},
     {"EXAMPLE\\plain", 2969567734U, 2969567745U, "plain"}, {"erin", 50001, 50000, "Erin"},
 };
@@ -47,7 +47,10 @@ int fixture_getgrnam_r(const char *name, struct group *gr, char *buffer, size_t 
 
 // DSM's lists: its own accounts only (no package account), in DSM's order.
 static char long_name[700];
-static const char *local_users[] = {"alice", "bob", "carol", "wang", "xu", "mallory", "oddexp", long_name};
+// "qq": 100 names that start with it come first in DSM's order, then the
+// account named exactly "qq".
+static char decoys[100][16];
+static const char *local_users[8 + 100 + 1] = {"alice", "bob", "carol", "wang", "xu", "mallory", "oddexp", long_name};
 static const char *domain_users[] = {"EXAMPLE\\dave", "EXAMPLE\\ghost", "EXAMPLE\\plain"}, *ldap_users[] = {"erin"};
 static const char *local_groups[] = {"staff", "users"}, *domain_groups[] = {"EXAMPLE\\team"};
 
@@ -66,7 +69,11 @@ int fixture_getgrgid_r(gid_t gid, struct group *gr, char *buffer, size_t size, s
 struct item { const char *name; };
 static int search(int source, int zero, int offset, int limit, const char *query, int one, each_fn fn, void *ctx, int group) {
     if (zero != 0 || one != 1 || offset != 0 || limit < 0 || !strcmp(query, "fail")) return -1;
-    if (!long_name[0]) { memset(long_name, 'l', sizeof long_name - 1); memcpy(long_name, "long", 4); }
+    if (!long_name[0]) {
+        memset(long_name, 'l', sizeof long_name - 1); memcpy(long_name, "long", 4);
+        for (int i = 0; i < 100; i++) { snprintf(decoys[i], sizeof decoys[i], "qq%03d", i); local_users[8 + i] = decoys[i]; }
+        local_users[108] = "qq";
+    }
     const char **names; size_t count;
 #define LIST(a) (names = a, count = sizeof a / sizeof *a)
     if (source == 1) group ? LIST(local_groups) : LIST(local_users);
@@ -75,7 +82,10 @@ static int search(int source, int zero, int offset, int limit, const char *query
     else if (source == 8) return 0;
     else return -1;
     int total = 0;
-    if (!strcmp(query, "flood")) { limit++; query = ""; }
+    if (!strcmp(query, "flood")) {
+        for (int i = 0; i <= limit; i++) { struct item it = { names[(size_t)i % count] }; fn(&it, i, ctx); }
+        return limit + 1;
+    }
     for (size_t i = 0; i < count; i++) {
         if (!strcasestr(names[i], query)) continue;
         struct item it = { names[i] };
