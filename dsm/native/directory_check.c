@@ -6,7 +6,8 @@
 // and, for domain accounts, winbind. No passwords or SDK structs cross the
 // channel.
 //
-// One run searches one source. For local accounts it also matches the full
+// One run searches one source, looks up one exact name, or names a list of
+// group ids. For local accounts it also matches the full
 // name in the root-owned local passwd file, limited to the accounts DSM's own
 // list contains; DSM's search itself matches names only.
 //
@@ -238,18 +239,115 @@ static long local_display_matches(search_fn search, const char *query, struct co
     return rc == ENOENT ? found : -1;
 }
 
-// argv: user|group, source (local, domain or ldap), limit 1-25, query.
+struct confirmed { uint32_t id; char display[MAX_NAME]; char sid[256]; int disabled; long members; };
+
+// Confirms one name from one source through NSS, the root-owned local files,
+// DSM's expiry check and winbind. 1 when confirmed, 0 when not, -1 when NSS
+// itself failed (as opposed to reporting no such name).
+static int confirm(const char *name, int group, int source, void *wb, check_fn expired, struct confirmed *out) {
+    char buffer[65536];
+    memset(out, 0, sizeof *out);
+    out->disabled = -1;
+    out->members = -1;
+    if (!name[0] || !valid_utf8((const unsigned char *)name)) return 0;
+    if (group) {
+        struct group gr, *found = NULL;
+        int rc = getgrnam_r(name, &gr, buffer, sizeof buffer, &found);
+        if (rc && rc != ENOENT && rc != ESRCH) return -1;
+        if (!found || gr.gr_gid == (gid_t)-1) return 0;
+        if (source == SOURCE_LOCAL ? strcmp(gr.gr_name, name) : strcasecmp(gr.gr_name, name)) return 0;
+        out->id = gr.gr_gid;
+        long local = local_group_members(name, gr.gr_gid);
+        if (source == SOURCE_LOCAL) {
+            if (local < 0) return 0;
+            out->members = local;
+        } else if (local != -2) {
+            return 0;
+        }
+    } else {
+        struct passwd pw, *found = NULL;
+        int rc = getpwnam_r(name, &pw, buffer, sizeof buffer, &found);
+        if (rc && rc != ENOENT && rc != ESRCH) return -1;
+        if (!found || pw.pw_uid < 1024 || pw.pw_uid == (uid_t)-1) return 0;
+        if (source == SOURCE_LOCAL ? strcmp(pw.pw_name, name) : strcasecmp(pw.pw_name, name)) return 0;
+        out->id = pw.pw_uid;
+        int local = local_user(name, pw.pw_uid);
+        if (local < 0 || local != (source == SOURCE_LOCAL)) return 0;
+        if (pw.pw_gecos && strlen(pw.pw_gecos) < MAX_NAME && valid_utf8((const unsigned char *)pw.pw_gecos)) strcpy(out->display, pw.pw_gecos);
+        // Only local accounts: a domain account's state was observed on a
+        // domain controller but not on a member server, so it stays unknown.
+        // A failed check is unknown too.
+        if (source == SOURCE_LOCAL) {
+            int state = expired(name);
+            out->disabled = state == 0 || state == 1 ? state : -1;
+        }
+    }
+    if (source == SOURCE_DOMAIN && !domain_sid(wb, name, group, out->id, out->sid, sizeof out->sid)) return 0;
+    return 1;
+}
+
+static void print_entry(int *printed, const char *name, int source, const struct confirmed *c) {
+    printf("%s{\"name\":", (*printed)++ ? "," : "");
+    json_string(name);
+    printf(",\"id\":%lu,\"source\":\"%s\",\"display\":", (unsigned long)c->id, source_name(source));
+    json_string(c->display);
+    printf(",\"sid\":");
+    if (c->sid[0]) json_string(c->sid); else printf("null");
+    printf(",\"disabled\":%s", c->disabled < 0 ? "null" : c->disabled ? "true" : "false");
+    if (c->members >= 0) printf(",\"members\":%ld}", c->members); else printf(",\"members\":null}");
+}
+
+static int finish(void *library, void *wb) {
+    if (wb) dlclose(wb);
+    if (library) dlclose(library);
+    return printf("]}\n") > 0 && !ferror(stdout) ? 0 : 2;
+}
+
+// gids <gid>...: names a caller's groups. Each is local (in the root-owned
+// group file) or a domain group bound to its SID through winbind; any other
+// group, including LDAP, is left out.
+static int name_groups(int argc, char **argv) {
+    if (argc < 3 || argc > 2 + 1024) return 2;
+    static gid_t gids[1024];
+    for (int i = 2; i < argc; i++) {
+        char *end = NULL;
+        unsigned long value = strtoul(argv[i], &end, 10);
+        if (!end || *end || end == argv[i] || argv[i][0] == '-' || value >= 0xFFFFFFFFUL) return 2;
+        gids[i - 2] = (gid_t)value;
+    }
+    void *wb = dlopen(DSM_WB_LIBRARY, RTLD_NOW | RTLD_LOCAL);
+    int count = argc - 2, printed = 0;
+    printf("{\"total\":%d,\"collected\":%d,\"display_names\":false,\"entries\":[", count, count);
+    for (int i = 0; i < count; i++) {
+        char buffer[65536], name[MAX_NAME];
+        struct group gr, *found = NULL;
+        if (getgrgid_r(gids[i], &gr, buffer, sizeof buffer, &found) || !found || strlen(gr.gr_name) >= MAX_NAME) continue;
+        strcpy(name, gr.gr_name);
+        long local = local_group_members(name, gids[i]);
+        int source = local >= 0 ? SOURCE_LOCAL : local == -2 && strchr(name, '\\') ? SOURCE_DOMAIN : 0;
+        struct confirmed c;
+        if (!source || confirm(name, 1, source, wb, NULL, &c) != 1 || c.id != gids[i]) continue;
+        print_entry(&printed, name, source, &c);
+    }
+    return finish(NULL, wb);
+}
+
+// argv: user|group, source (local, domain or ldap), limit 1-25, query: a search.
+// argv: user|group, source, exact, name: one exact name (total 1 when found).
+// argv: gids, gid...: see name_groups.
 // Exit 2 means no trustworthy result; nothing is printed then.
 int main(int argc, char **argv) {
+    if (argc >= 2 && !strcmp(argv[1], "gids")) return name_groups(argc, argv);
     if (argc != 5) return 2;
     int group = !strcmp(argv[1], "group");
     if (!group && strcmp(argv[1], "user")) return 2;
     int source = parse_source(argv[2]);
+    int exact = !strcmp(argv[3], "exact");
     char *end = NULL;
-    long limit = strtol(argv[3], &end, 10);
+    long limit = exact ? 1 : strtol(argv[3], &end, 10);
     size_t query_length = strlen(argv[4]);
-    if (!source || !end || *end || end == argv[3] || limit < 1 || limit > MAX_RESULTS ||
-        query_length < 1 || query_length > MAX_QUERY || !valid_utf8((const unsigned char *)argv[4])) return 2;
+    if (!source || (!exact && (!end || *end || end == argv[3])) || limit < 1 || limit > MAX_RESULTS ||
+        query_length < 1 || query_length > (exact ? MAX_NAME - 1 : MAX_QUERY) || !valid_utf8((const unsigned char *)argv[4])) return 2;
     for (const unsigned char *p = (const unsigned char *)argv[4]; *p; ++p) if (*p < 32 || *p == 127) return 2;
 
     void *library = dlopen(DSM_SDK_LIBRARY, RTLD_NOW | RTLD_LOCAL);
@@ -257,68 +355,33 @@ int main(int argc, char **argv) {
     search_fn search = (search_fn)dlsym(library, group ? "SLIBGroupInfoEnumBySubstr" : "SLIBUserInfoEnumBySubstr");
     check_fn expired = group ? NULL : (check_fn)dlsym(library, "SYNOUserCheckExpired");
     if (!search || (!group && !expired)) { dlclose(library); return 2; }
+    void *wb = source == SOURCE_DOMAIN ? dlopen(DSM_WB_LIBRARY, RTLD_NOW | RTLD_LOCAL) : NULL;
+
+    if (exact) {
+        struct confirmed c;
+        int found = confirm(argv[4], group, source, wb, expired, &c);
+        if (found < 0) { if (wb) dlclose(wb); dlclose(library); return 2; }
+        int printed = 0;
+        printf("{\"total\":%d,\"collected\":%d,\"display_names\":false,\"entries\":[", found, found);
+        if (found) print_entry(&printed, argv[4], source, &c);
+        return finish(library, wb);
+    }
 
     static struct entry entries[MAX_RESULTS];
     struct collect c = { entries, 0, (int)limit, source, 0 };
     int rc = search(source, 0, 0, (int)limit, argv[4], 1, each, &c);
-    if (rc < 0 || c.overflow || rc < c.count) { dlclose(library); return 2; }
+    if (rc < 0 || c.overflow || rc < c.count) { if (wb) dlclose(wb); dlclose(library); return 2; }
     long total = rc;
     int display_names = 0;
     if (!group && source == SOURCE_LOCAL) {
         long more = local_display_matches(search, argv[4], &c, c.count);
         if (more >= 0) { total += more; display_names = 1; }
     }
-
-    void *wb = source == SOURCE_DOMAIN ? dlopen(DSM_WB_LIBRARY, RTLD_NOW | RTLD_LOCAL) : NULL;
     printf("{\"total\":%ld,\"collected\":%d,\"display_names\":%s,\"entries\":[", total, c.count, display_names ? "true" : "false");
     int printed = 0;
     for (int i = 0; i < c.count; i++) {
-        struct entry *e = &entries[i];
-        char buffer[65536], sid[256] = "";
-        if (!e->name[0] || !valid_utf8((const unsigned char *)e->name)) continue;
-        uint32_t id;
-        const char *display = "";
-        int disabled = -1;
-        long members = -1;
-        if (group) {
-            struct group gr, *out = NULL;
-            if (getgrnam_r(e->name, &gr, buffer, sizeof buffer, &out) || !out || gr.gr_gid == (gid_t)-1) continue;
-            if (source == SOURCE_LOCAL ? strcmp(gr.gr_name, e->name) : strcasecmp(gr.gr_name, e->name)) continue;
-            id = gr.gr_gid;
-            long local = local_group_members(e->name, gr.gr_gid);
-            if (source == SOURCE_LOCAL) {
-                if (local < 0) continue;
-                members = local;
-            } else if (local != -2) {
-                continue;
-            }
-        } else {
-            struct passwd pw, *out = NULL;
-            if (getpwnam_r(e->name, &pw, buffer, sizeof buffer, &out) || !out || pw.pw_uid < 1024 || pw.pw_uid == (uid_t)-1) continue;
-            if (source == SOURCE_LOCAL ? strcmp(pw.pw_name, e->name) : strcasecmp(pw.pw_name, e->name)) continue;
-            id = pw.pw_uid;
-            int local = local_user(e->name, pw.pw_uid);
-            if (local < 0 || local != (source == SOURCE_LOCAL)) continue;
-            if (pw.pw_gecos && strlen(pw.pw_gecos) < MAX_NAME && valid_utf8((const unsigned char *)pw.pw_gecos)) display = pw.pw_gecos;
-            // Only local accounts: a domain account's state was observed on a
-            // domain controller but not on a member server, so it stays unknown.
-            // A failed check is unknown too.
-            if (source == SOURCE_LOCAL) {
-                int state = expired(e->name);
-                disabled = state == 0 || state == 1 ? state : -1;
-            }
-        }
-        if (source == SOURCE_DOMAIN && !domain_sid(wb, e->name, group, id, sid, sizeof sid)) continue;
-        printf("%s{\"name\":", printed++ ? "," : "");
-        json_string(e->name);
-        printf(",\"id\":%lu,\"source\":\"%s\",\"display\":", (unsigned long)id, source_name(source));
-        json_string(display);
-        printf(",\"sid\":");
-        if (sid[0]) json_string(sid); else printf("null");
-        printf(",\"disabled\":%s", disabled < 0 ? "null" : disabled ? "true" : "false");
-        if (members >= 0) printf(",\"members\":%ld}", members); else printf(",\"members\":null}");
+        struct confirmed confirmed;
+        if (confirm(entries[i].name, group, source, wb, expired, &confirmed) == 1) print_entry(&printed, entries[i].name, source, &confirmed);
     }
-    if (wb) dlclose(wb);
-    dlclose(library);
-    return printf("]}\n") > 0 && !ferror(stdout) ? 0 : 2;
+    return finish(library, wb);
 }

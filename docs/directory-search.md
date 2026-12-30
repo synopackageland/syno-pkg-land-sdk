@@ -7,9 +7,9 @@ grant, no executor and no manifest permission.
 
 It only searches. It does not decide who may see the result. DSM shows its user
 list to non-administrators only when an administrator allows it, so an App
-must not show results to a caller that DSM would not show them to. A later SDK
-service adds that check. Until then, do not expose `SearchDirectory` directly to
-ordinary users.
+must not show results to a caller that DSM would not show them to. The
+[`directory`](directory.md) service applies that rule; Apps use it rather than
+calling `SearchDirectory` for a user.
 
 ```go
 result, err := dsm.SearchDirectory(ctx, dsm.DirectoryQuery{
@@ -147,3 +147,8 @@ member server):
 The bridge source is `dsm/native/directory_check.c`. It reads only the name of
 each entry DSM's search returns, and then confirms it through NSS, the
 root-owned local files, DSM's expiry check and winbind.
+
+`dsm.LookupDirectoryName` confirms one exact name in one source the same way,
+and `dsm.DirectoryGroups` names group ids (such as an account's groups): local
+groups and domain groups bound to their SID; other ids, including LDAP groups,
+are left out.

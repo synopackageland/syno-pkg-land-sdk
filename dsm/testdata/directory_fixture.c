@@ -1,6 +1,7 @@
 // Synthetic NSS, SDK and winbind boundaries; no DSM headers, libraries or source.
 #define getpwnam_r fixture_getpwnam_r
 #define getgrnam_r fixture_getgrnam_r
+#define getgrgid_r fixture_getgrgid_r
 #define dlopen fixture_dlopen
 #define dlsym fixture_dlsym
 #define dlclose fixture_dlclose
@@ -22,6 +23,7 @@ static const struct account groups[] = { {"users", 100, 0, ""}, {"staff", 1001, 
 int fixture_getpwnam_r(const char *name, struct passwd *pw, char *buffer, size_t size, struct passwd **result) {
     (void)buffer; (void)size;
     *result = NULL;
+    if (!strcmp(name, "EXAMPLE\\unreachable")) return EIO;
     for (size_t i = 0; i < sizeof users / sizeof *users; i++) {
         if (strcasecmp(users[i].name, name)) continue;
         pw->pw_name = (char *)users[i].name; pw->pw_uid = users[i].id; pw->pw_gid = users[i].gid;
@@ -48,6 +50,18 @@ static char long_name[700];
 static const char *local_users[] = {"alice", "bob", "carol", "wang", "xu", "mallory", "oddexp", long_name};
 static const char *domain_users[] = {"EXAMPLE\\dave", "EXAMPLE\\ghost", "EXAMPLE\\plain"}, *ldap_users[] = {"erin"};
 static const char *local_groups[] = {"staff", "users"}, *domain_groups[] = {"EXAMPLE\\team"};
+
+int fixture_getgrgid_r(gid_t gid, struct group *gr, char *buffer, size_t size, struct group **result) {
+    (void)buffer; (void)size;
+    static char *none[] = { NULL };
+    *result = NULL;
+    for (size_t i = 0; i < sizeof groups / sizeof *groups; i++) {
+        if (groups[i].id != gid) continue;
+        gr->gr_name = (char *)groups[i].name; gr->gr_gid = groups[i].id; gr->gr_mem = none;
+        *result = gr;
+    }
+    return 0;
+}
 
 struct item { const char *name; };
 static int search(int source, int zero, int offset, int limit, const char *query, int one, each_fn fn, void *ctx, int group) {

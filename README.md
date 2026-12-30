@@ -178,7 +178,8 @@ and the non-blocking frontend `EntryGuard`.
 Use [`dsm.LookupAccount`](docs/native-account.md) for a complete single-account
 snapshot, provider source, numeric groups and distinct lookup errors.
 Use [`dsm.SearchDirectory`](docs/directory-search.md) for a bounded search of
-DSM account and group names.
+DSM account and group names, and the [`directory`](docs/directory.md) service to
+let users pick people and groups and to share with them by stable reference.
 
 ## Identity gateway
 
