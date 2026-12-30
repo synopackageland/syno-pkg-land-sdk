@@ -70,8 +70,8 @@ type DirectoryEntry struct {
 	// SID is the directory SID of a domain account or group, bound to ID
 	// through winbind. Empty for local and LDAP results.
 	SID string
-	// Disabled reports whether DSM refuses the account now (disabled or
-	// expired). Nil for groups and LDAP accounts.
+	// Disabled reports whether DSM refuses a local account now (disabled or
+	// expired). Nil for groups and for domain and LDAP accounts.
 	Disabled *bool
 	// Members is a local group's member count: listed members plus accounts
 	// whose primary group it is. Nil for users and domain or LDAP groups.
@@ -95,7 +95,8 @@ var directorySID = regexp.MustCompile(`^S-1-[0-9]{1,12}(-[0-9]{1,10}){1,14}$`)
 // search and the total number of matches. It does not decide whether the
 // caller may see the result; that is the caller's permission check.
 //
-// LDAP results are unverified on a real directory: see docs/directory-search.md.
+// LDAP results and domain member servers are unverified: see
+// docs/directory-search.md.
 func SearchDirectory(ctx context.Context, q DirectoryQuery) (DirectoryResult, error) {
 	sources, limit, err := checkDirectoryQuery(q)
 	if err != nil {
@@ -197,7 +198,7 @@ func parseDirectoryResult(out []byte, kind PrincipalKind, sources []string, limi
 		case domain != qualified,
 			domain != (w.SID != nil),
 			w.SID != nil && !directorySID.MatchString(*w.SID),
-			kind == PrincipalUser && (e.ID < 1024 || w.Members != nil || (e.Source == AccountSourceLDAP) != (w.Disabled == nil)),
+			kind == PrincipalUser && (e.ID < 1024 || w.Members != nil || (e.Source == AccountSourceLocal) == (w.Disabled == nil)),
 			kind == PrincipalGroup && (w.Disabled != nil || *w.Display != "" || (e.Source == AccountSourceLocal) != (w.Members != nil)),
 			w.Members != nil && *w.Members < 0:
 			return bad, ErrDirectoryUnavailable

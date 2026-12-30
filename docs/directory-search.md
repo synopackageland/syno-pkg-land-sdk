@@ -43,7 +43,7 @@ default:
 | `ID` | The uid or gid. |
 | `Source` | `local`, `domain` or `ldap`: the DSM search that found it, confirmed through NSS (local accounts must be in the root-owned local files, domain accounts in winbind). |
 | `SID` | Domain results only: the directory SID that winbind maps back to the same uid or gid. |
-| `Disabled` | Whether DSM refuses the account now: disabled, or expired. `nil` for groups and LDAP accounts. |
+| `Disabled` | Local accounts only: whether DSM refuses the account now (disabled, or expired). `nil` for groups and for domain and LDAP accounts. Use [`dsm.LookupAccount`](native-account.md) for one domain account's state; it also checks that the domain controller answers. |
 | `Members` | Local groups only: listed members plus the accounts whose primary group it is, each counted once. `nil` for domain and LDAP groups. |
 
 Email addresses and avatars are not returned. The package account cannot read
@@ -58,33 +58,45 @@ SID.
 
 ## How the search behaves
 
-These are observations on DSM 7.4 (x86_64) and DSM 7.3.1 (armv7):
+These are observations on DSM 7.4 (x86_64) and DSM 7.3.1 (armv7). Every
+domain observation was made on a NAS that is itself the domain controller
+(Synology Directory Server). None was made on a NAS that joined a domain (a
+member server):
 
 - The text is a case-insensitive substring of the account or group name. The
   display name is not searched. `_`, `%` and `*` are ordinary characters, not
   wildcards.
 - Local results are DSM's own accounts and groups. Package service accounts
   are not listed.
-- A domain search answered in a few milliseconds from DSM's account database,
-  without listing the domain. The bridge asks for at most the requested number
+- On the domain controller, a domain search answered in a few milliseconds
+  from DSM's account database, without listing the domain. The bridge asks for at most the requested number
   of names. Each further source is only counted.
 - On a domain controller running Synology Directory Server, NSS gave the
   directory display name as the account's full name. A domain account without a
   display name came back with its account name, which `SearchDirectory` reports
   as no display name.
-- NSS listed a domain group's direct members, but not the accounts whose
-  primary group it is. A domain group's member count is therefore not reported.
-- On that domain controller, disabling a domain account and removing an account
+- On the domain controller, winbind returned the directory SID for a domain
+  name, and the SID mapped back to the same uid or gid.
+- On the domain controller, NSS listed a domain group's direct members, but
+  not the accounts whose primary group it is. A domain group's member count is
+  therefore not reported.
+- On the domain controller, disabling a domain account and removing an account
   from a domain group both took about 50 seconds to show to the package account
-  (one sample each).
+  (one sample each). DSM's expiry check then reported the account as disabled.
+  A member server may cache differently, so `SearchDirectory` reports no
+  disabled state for domain accounts.
 
 ## Limits
 
 - **LDAP is unverified.** No test NAS was bound to an LDAP directory. The bridge
   passes DSM's LDAP search through, and NSS must resolve each name. Disabled
   state and member count stay unknown.
-- **Domain member servers.** A NAS joined to a domain could not be measured
-  for this release. The observations above are from the domain controller.
+- **Domain member servers are not measured yet.** Search results, display
+  names, SIDs, disabled state and the delay before a removed group membership
+  disappears were measured only on a domain controller. On a member server the
+  bridge still confirms every name through NSS and binds every SID through
+  winbind, and leaves out what it cannot confirm. Disabled state stays unknown
+  for domain accounts.
 - **Platforms.** The bridge ships for x86_64, aarch64 and armv7. aarch64 was
   built but not run on a NAS. On other platforms, and outside Linux, every
   search returns `ErrDirectoryUnavailable`.

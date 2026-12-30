@@ -33,8 +33,8 @@ func TestDirectorySearchRefusesInvalidQueriesBeforeDSM(t *testing.T) {
 const directoryFixtureJSON = `{"total":8,"collected":7,"entries":[` +
 	`{"name":"alice","id":1026,"source":"local","display":"Alice Example","sid":null,"disabled":false,"members":null},` +
 	`{"name":"carol","id":1028,"source":"local","display":"Carol","sid":null,"disabled":true,"members":null},` +
-	`{"name":"EXAMPLE\\dave","id":2969567732,"source":"domain","display":"Dave Example","sid":"S-1-5-21-1-2-3-1145","disabled":false,"members":null},` +
-	`{"name":"EXAMPLE\\plain","id":2969567734,"source":"domain","display":"plain","sid":"S-1-5-21-1-2-3-1146","disabled":false,"members":null},` +
+	`{"name":"EXAMPLE\\dave","id":2969567732,"source":"domain","display":"Dave Example","sid":"S-1-5-21-1-2-3-1145","disabled":null,"members":null},` +
+	`{"name":"EXAMPLE\\plain","id":2969567734,"source":"domain","display":"plain","sid":"S-1-5-21-1-2-3-1146","disabled":null,"members":null},` +
 	`{"name":"erin","id":50001,"source":"ldap","display":"Erin","sid":null,"disabled":null,"members":null}]}` + "\n"
 
 func checkDirectoryFixtureUsers(t *testing.T, r DirectoryResult) {
@@ -50,7 +50,7 @@ func checkDirectoryFixtureUsers(t *testing.T, r DirectoryResult) {
 	if carol.Disabled == nil || !*carol.Disabled {
 		t.Fatalf("carol %+v", carol)
 	}
-	if dave.Source != AccountSourceDomain || dave.SID != "S-1-5-21-1-2-3-1145" || dave.DisplayName != "Dave Example" {
+	if dave.Source != AccountSourceDomain || dave.SID != "S-1-5-21-1-2-3-1145" || dave.DisplayName != "Dave Example" || dave.Disabled != nil {
 		t.Fatalf("dave %+v", dave)
 	}
 	if plain.DisplayName != "" {
@@ -97,11 +97,12 @@ func TestParseDirectoryResult(t *testing.T) {
 		"source not asked":   {user(local), PrincipalUser, []string{"domain"}, 25},
 		"system uid":         {user(strings.Replace(local, "1026", "999", 1)), PrincipalUser, all, 25},
 		"sid on local":       {user(strings.Replace(local, `"sid":null`, `"sid":"S-1-5-21-1-2-3-4"`, 1)), PrincipalUser, all, 25},
-		"domain no sid":      {user(`"name":"EXAMPLE\\dave","id":2969567732,"source":"domain","display":"","sid":null,"disabled":false,"members":null`), PrincipalUser, all, 25},
-		"domain bad sid":     {user(`"name":"EXAMPLE\\dave","id":2969567732,"source":"domain","display":"","sid":"S-1-5-x","disabled":false,"members":null`), PrincipalUser, all, 25},
-		"domain unqualified": {user(`"name":"dave","id":2969567732,"source":"domain","display":"","sid":"S-1-5-21-1","disabled":false,"members":null`), PrincipalUser, all, 25},
+		"domain no sid":      {user(`"name":"EXAMPLE\\dave","id":2969567732,"source":"domain","display":"","sid":null,"disabled":null,"members":null`), PrincipalUser, all, 25},
+		"domain bad sid":     {user(`"name":"EXAMPLE\\dave","id":2969567732,"source":"domain","display":"","sid":"S-1-5-x","disabled":null,"members":null`), PrincipalUser, all, 25},
+		"domain unqualified": {user(`"name":"dave","id":2969567732,"source":"domain","display":"","sid":"S-1-5-21-1","disabled":null,"members":null`), PrincipalUser, all, 25},
 		"user members":       {user(strings.Replace(local, `"members":null`, `"members":2`, 1)), PrincipalUser, all, 25},
 		"ldap disabled":      {user(`"name":"erin","id":50001,"source":"ldap","display":"","sid":null,"disabled":false,"members":null`), PrincipalUser, all, 25},
+		"domain disabled":    {user(`"name":"EXAMPLE\\dave","id":2969567732,"source":"domain","display":"","sid":"S-1-5-21-1","disabled":false,"members":null`), PrincipalUser, all, 25},
 		"local unknown":      {user(strings.Replace(local, `"disabled":false`, `"disabled":null`, 1)), PrincipalUser, all, 25},
 		"group disabled":     {user(`"name":"staff","id":1001,"source":"local","display":"","sid":null,"disabled":true,"members":1`), PrincipalGroup, all, 25},
 		"group display":      {user(`"name":"staff","id":1001,"source":"local","display":"Staff","sid":null,"disabled":null,"members":1`), PrincipalGroup, all, 25},

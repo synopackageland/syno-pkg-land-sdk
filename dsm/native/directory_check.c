@@ -273,7 +273,9 @@ int main(int argc, char **argv) {
             int local = local_user(e->name, pw.pw_uid);
             if (local < 0 || local != (e->source == SOURCE_LOCAL)) continue;
             if (pw.pw_gecos && strlen(pw.pw_gecos) < MAX_NAME && valid_utf8((const unsigned char *)pw.pw_gecos)) display = pw.pw_gecos;
-            if (e->source != SOURCE_LDAP) {
+            // Only local accounts: a domain account's state was observed on a
+            // domain controller but not on a member server, so it stays unknown.
+            if (e->source == SOURCE_LOCAL) {
                 int state = expired(e->name);
                 disabled = state == 0 || state == 1 ? state : -1;
             }
