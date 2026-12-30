@@ -53,8 +53,14 @@ test('loading inserts no text row: the blocks stay and one spinner overlays the 
  expect(g.pending).toBe(1)
  const loading=blocks()
  expect(visibleText(dialog())).not.toContain(nasCopy('en').loading)
- expect(dialog().querySelectorAll('[role=dialog] [role=status]:not(:empty), [role=dialog] [data-loading-overlay]').length).toBeGreaterThan(0)
+ // The list says it is busy at once; the UI's mask (UI 0.25.32 and later)
+ // waits 300 ms, so a quick answer flashes nothing, and then one spinner over
+ // the list names itself for a screen reader.
+ expect(dialog().querySelector('.file-browser')?.getAttribute('aria-busy')).toBe('true')
+ await new Promise(resolve=>setTimeout(resolve,350));await settle()
  expect(dialog().querySelectorAll('.file-content [data-loading-overlay]')).toHaveLength(1)
+ expect(dialog().querySelector('.file-content [data-loading-overlay] [role=status]')?.getAttribute('aria-label')).toBe('Loading')
+ expect(visibleText(dialog())).not.toContain(nasCopy('en').loading)
  g.hold(false);await settle()
  expect(row('/projects')).not.toBeNull()
  expect(blocks()).toEqual(loading)

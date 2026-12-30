@@ -28,9 +28,9 @@
     "validation": "AppShell tests in jsdom, the whole TypeScript suite, type check, build and the browser checks of the shell; no NAS run, since only the frontend shell changed."
   },
   "ui": {
-    "builtAgainst": "0.25.10",
+    "builtAgainst": "0.25.77",
     "peer": ">=0.23.5 <0.26.0",
-    "source": "https://registry.npmjs.org/@synopackageland/ui/-/ui-0.25.10.tgz"
+    "source": "https://registry.npmjs.org/@synopackageland/ui/-/ui-0.25.77.tgz"
   },
   "node": {
     "build": "22.22.0",

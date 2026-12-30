@@ -160,8 +160,8 @@ export function watchPortalName(root: HTMLElement): () => void {
  * 'shown': the header is shown over the body; the App keeps its room
  * (portalRoom, the header's height) above its content. 'scroll': the App's
  * bars are hidden on scroll (the UI's own decision, data-ui-bars-hidden) and
- * the header slides out with them, in the same motion (portalMotion, from the
- * UI's --ui-bars-motion); the App's content moves up into the room by
+ * the header slides out with them, in the same motion (portalMotion and
+ * portalEase, from the UI's --ui-bars-motion and --ui-motion-sheet-ease); the App's content moves up into the room by
  * transform, as the UI moves it under its own top bar. 'bar': the App draws
  * its own phone bar (a sub-page with Back, a page with actions or the menu),
  * which takes the header's place: the header is hidden and the App has no
@@ -176,8 +176,10 @@ export const portalHeaderHeight='--synopkgland-portal-header'
 export const portalBodyHeight='--synopkgland-portal-body'
 export const portalRoom='--synopkgland-portal-room'
 export const portalMotion='--synopkgland-portal-motion'
+/** The UI's easing for its bars (--ui-motion-sheet-ease): DSM's header is outside the App root, so it gets the value itself. */
+export const portalEase='--synopkgland-portal-ease'
 export type PortalHeaderMode=false|'shown'|'scroll'|'bar'
-const portalProperties=[portalHeaderHeight,portalBodyHeight,portalRoom,portalMotion]
+const portalProperties=[portalHeaderHeight,portalBodyHeight,portalRoom,portalMotion,portalEase]
 export function collapsePortalHeader(root: HTMLElement, mode: PortalHeaderMode): () => void {
  const doc=root.ownerDocument
  const clear=()=>{
@@ -218,6 +220,7 @@ export function collapsePortalHeader(root: HTMLElement, mode: PortalHeaderMode):
   // change would start the header's transition at the old speed.
   const style=view?.getComputedStyle(root)
   const motion=style?.getPropertyValue('--ui-bars-motion').trim() || style?.getPropertyValue('--ui-motion-bars').trim()
+  const ease=style?.getPropertyValue('--ui-motion-sheet-ease').trim()
   const set=(name: string, value: string|undefined)=>{
    if(value===undefined) {if(main.style.getPropertyValue(name)) main.style.removeProperty(name)}
    else if(main.style.getPropertyValue(name)!==value) main.style.setProperty(name,value)
@@ -229,6 +232,7 @@ export function collapsePortalHeader(root: HTMLElement, mode: PortalHeaderMode):
   set(portalBodyHeight,`${height}px`)
   set(portalRoom,mode==='bar' ? undefined : `${header}px`)
   set(portalMotion,motion || undefined)
+  set(portalEase,ease || undefined)
  } catch {clear();return ()=>{}}
  return clear
 }

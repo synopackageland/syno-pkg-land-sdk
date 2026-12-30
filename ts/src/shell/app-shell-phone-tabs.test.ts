@@ -31,7 +31,7 @@ const pages:AppShellPage[]=[
  {id:'plain',title:'Plain'},
 ]
 
-test('a phone shows the sidebar pages as icon-only tabs that follow and set the page',async()=>{
+test('a phone shows the sidebar pages as labelled tabs that follow and set the page',async()=>{
  viewport(390,true)
  const {root,page,updates,unmount}=mount({pages})
  try{
@@ -41,9 +41,17 @@ test('a phone shows the sidebar pages as icon-only tabs that follow and set the 
   // The sidebar's order and pages: groups first, bottom placement last, hidden left out.
   expect(tabs(root).map(tab=>tab.getAttribute('data-ui-tab-bar-item'))).toEqual(['home','plain','logs','settings'])
   expect(tabs(root).map(tab=>tab.textContent?.trim())).toEqual(['Home','Plain','Logs','Settings'])
-  expect(root.querySelector('[data-ui-tab-bar-item="home"]')?.hasAttribute('data-icon-only')).toBe(true)
-  // A page without an icon shows its label, as AppTabBar does.
-  expect(root.querySelector('[data-ui-tab-bar-item="plain"]')?.hasAttribute('data-icon-only')).toBe(false)
+  // The UI's labelled bar (its default since 0.25.40): an icon over the page's
+  // title, which is also the tab's accessible name.
+  expect(bar!.hasAttribute('data-ui-tab-bar-labelled')).toBe(true)
+  const home=root.querySelector('[data-ui-tab-bar-item="home"]')!
+  expect(home.querySelector('[data-ui-tab-bar-glyph] svg')).not.toBeNull()
+  expect(home.querySelector('[data-ui-tab-bar-label]')?.classList.contains('sr-only')).toBe(false)
+  expect(home.hasAttribute('data-icon-only')).toBe(false)
+  // A page without an icon shows its title alone, as AppTabBar does.
+  const plain=root.querySelector('[data-ui-tab-bar-item="plain"]')!
+  expect(plain.querySelector('[data-ui-tab-bar-glyph]')).toBeNull()
+  expect(plain.querySelector('[data-ui-tab-bar-label]')?.textContent).toBe('Plain')
   expect(root.querySelector('[data-ui-tab-bar-item="home"]')?.getAttribute('aria-current')).toBe('page')
   root.querySelector<HTMLButtonElement>('[data-ui-tab-bar-item="logs"]')!.click();await settle()
   expect(updates).toEqual(['logs'])

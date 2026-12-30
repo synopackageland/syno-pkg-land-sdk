@@ -108,14 +108,15 @@ try{
   }
   if(!baseline){
    // Without #tabbar the shell's default tab bar lists the sidebar's pages,
-   // icon only, on a phone; desktop and a DSM window draw none.
+   // each an icon over its title (the UI's labelled bar), on a phone; desktop
+   // and a DSM window draw none.
    await page.setViewportSize({width,height:width===390?844:800})
    await page.goto(`${server.resolvedUrls.local[0]}phone.html?window=${fullPage?'0':'1'}&tabs=auto&accessory=1`)
    await page.waitForSelector('[data-phone]')
    await page.waitForTimeout(400)
    assert.equal(await page.locator('[data-ui-tab-bar]').count(),width===390?1:0)
    if(width===390){
-    assert.deepEqual(await page.locator('[data-ui-tab-bar-item]').evaluateAll(items=>items.map(item=>[item.getAttribute('data-ui-tab-bar-item'),item.hasAttribute('data-icon-only')])),[['home',true],['books',true],['settings',true]])
+    assert.deepEqual(await page.locator('[data-ui-tab-bar-item]').evaluateAll(items=>items.map(item=>[item.getAttribute('data-ui-tab-bar-item'),item.querySelector('[data-ui-tab-bar-label]')?.checkVisibility()])),[['home',true],['books',true],['settings',true]])
     assert.equal(await page.locator('[data-ui-tab-bar-more]').count(),1)
     assert.equal(await page.locator('[data-ui-mobile-menu]').count(),0,'More takes the menu button')
     assert.equal(await page.locator('[data-ui-mobile-navigation]').getAttribute('data-ui-mobile-bar-title'),'none')

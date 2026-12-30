@@ -87,7 +87,7 @@ const props = withDefaults(defineProps<{
   accessoryDesktop?: 'bottom' | 'notices'
   /**
    * 'auto' (default): on a phone outside a DSM window, a bottom tab bar lists
-   * the sidebar's pages (icon only; More opens the drawer). 'none': no tab bar,
+   * the sidebar's pages (icon and title; More opens the drawer). 'none': no tab bar,
    * the drawer is the navigation. A tabbar slot the App fills always wins.
    */
   phoneTabs?: 'auto' | 'none'
@@ -603,8 +603,9 @@ watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
    page's height from where DSM's header starts, and the header lies over its
    top: nothing is laid out again while the header comes and goes, so a
    momentum scroll keeps going. The header moves by transform and opacity
-   only, with the UI's bars and at their speed (--synopkgland-portal-motion,
-   the UI's --ui-bars-motion); the App's column moves up into the header's
+   only, with the UI's bars, at their speed and on their curve
+   (--synopkgland-portal-motion and --synopkgland-portal-ease, the UI's
+   --ui-bars-motion and --ui-motion-sheet-ease); the App's column moves up into the header's
    room by translate, as the UI moves it under its own top bar. Where the
    App's own top bar takes the header's place ("bar") the header is hidden
    and the App has no room. DSM stacks its window rows (.x-window-tl and
@@ -613,7 +614,7 @@ watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
    over the App's room, and it slides out over the App's content. */
 .sds-standalone-main-window[data-synopkgland-portal-overlay] > .x-window-tl {
   position: relative; z-index: 2;
-  transition: transform var(--synopkgland-portal-motion, 200ms) cubic-bezier(0.32, 0.72, 0, 1), opacity var(--synopkgland-portal-motion, 200ms) cubic-bezier(0.32, 0.72, 0, 1);
+  transition: transform var(--synopkgland-portal-motion, 200ms) var(--synopkgland-portal-ease, cubic-bezier(0.32, 0.72, 0, 1)), opacity var(--synopkgland-portal-motion, 200ms) var(--synopkgland-portal-ease, cubic-bezier(0.32, 0.72, 0, 1));
 }
 .sds-standalone-main-window[data-synopkgland-portal-overlay] > .x-window-bwrap { margin-top: calc(-1 * var(--synopkgland-portal-header, 0px)); }
 .sds-standalone-main-window[data-synopkgland-portal-overlay] > .x-window-bwrap .x-window-body { height: var(--synopkgland-portal-body) !important; }

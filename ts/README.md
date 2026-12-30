@@ -408,8 +408,9 @@ const pages = computed<AppShellPage[]>(() => [
 
 ### Sidebar rows, sections and a narrow sidebar
 
-With UI 0.25.77 or later, `AppShell` passes on what the UI kit's `AppSidebar`
-and `AppLayout` offer for a list such as the user's folders:
+With the UI release the SDK is built against (`ui.builtAgainst` in the SDK's
+release record under `release/`), `AppShell` passes on what the UI kit's
+`AppSidebar` and `AppLayout` offer for a list such as the user's folders:
 
 - **A page's row.** Every field of an `AppShellPage` the shell does not use
   itself goes to its sidebar row unchanged (`AppShellPageItem`, the kit's
@@ -525,12 +526,12 @@ const folderId = computed(() => page.value?.id.slice('folder:'.length))
 </script>
 ```
 
-The minimum UI kit stays as `peerDependencies` says. With a UI older than
-0.25.77 these fields and props are not drawn: rows have no mark or menu,
+The minimum UI kit stays as `peerDependencies` says. With an older UI that
+lacks them, these fields and props are not drawn: rows have no mark or menu,
 sections no heading buttons or own scroll, a DSM window's sidebar does not
 narrow, and the sidebar is otherwise as before. The console says once which
-feature needs a newer UI. An App that relies on them
-requires `@synopackageland/ui` 0.25.77 or later itself.
+feature needs a newer UI. An App that relies on them requires at least the
+UI release the SDK is built against in its own `package.json`.
 
 There is no place yet for an App's main button ("New message") at the top of
 the sidebar: AppLayout has no slot there that stays outside the scrolling
@@ -794,8 +795,9 @@ const phoneActions: DropdownMenuEntry[] = [
 On a phone outside a DSM window the shell draws a bottom `AppTabBar` by
 default. Its tabs are the sidebar's pages in the sidebar's order, so a
 `hidden` page is not a tab and a `placement: 'bottom'` page comes last. Each
-tab shows the page's `icon` only (the `title` is its accessible name and long
-press label); a page without an icon shows its title. A numeric `badge` is a
+tab shows the page's `icon` over its `title`, which is also the tab's
+accessible name (the UI kit's labelled bar); a page without an icon shows its
+title alone. A numeric `badge` is a
 count and any other badge text a dot. The current tab follows `v-model`, and
 a tab press emits `update:modelValue` as the sidebar does. The More tab opens
 the navigation drawer in place of the phone bar's menu button; pages the bar
