@@ -123,11 +123,14 @@ try{
     const docked=await page.evaluate(()=>{
      const accessory=document.querySelector('[data-ui-bottom-accessory]').getBoundingClientRect()
      const tabs=document.querySelector('[data-ui-tab-bar]').getBoundingClientRect()
-     return {gap:Math.abs(accessory.bottom-tabs.top),tabBottom:tabs.bottom,viewport:innerHeight,height:tabs.height}
+     // The UI's own tab height: --ui-tab-bar-height (56px for its labelled bar).
+     const item=document.querySelector('[data-ui-tab-bar-item]')
+     const token=parseFloat(getComputedStyle(item).getPropertyValue('--ui-tab-bar-height'))
+     return {gap:Math.abs(accessory.bottom-tabs.top),tabBottom:tabs.bottom,viewport:innerHeight,item:item.getBoundingClientRect().height,token}
     })
     assert.ok(docked.gap<=1,'the accessory docks above the default tabs')
     assert.ok(Math.abs(docked.tabBottom-docked.viewport)<=1,'the default tabs sit at the bottom')
-    assert.ok(docked.height<=56,'the tab bar keeps the UI height')
+    assert.ok(Number.isFinite(docked.token)&&Math.abs(docked.item-docked.token)<=1,`the tabs keep the UI height (${docked.item} vs ${docked.token})`)
     if(shots)await page.screenshot({path:join(shots,`${label}-auto-tabs.png`)})
     await page.locator('[data-ui-tab-bar-item="books"]').tap()
     assert.equal(await page.locator('h1.app-page-title').innerText(),'Books')
