@@ -16,14 +16,14 @@ import (
 var bridgeFallbackCache struct {
 	sync.Mutex
 	dir   string
-	files [3]*os.File
+	files [4]*os.File
 }
 
-func bridgePayloads() [3][]byte {
-	return [3][]byte{adminBridges[runtime.GOARCH], appPrivBridges[runtime.GOARCH], accountBridges[runtime.GOARCH]}
+func bridgePayloads() [4][]byte {
+	return [4][]byte{adminBridges[runtime.GOARCH], appPrivBridges[runtime.GOARCH], accountBridges[runtime.GOARCH], directoryBridges[runtime.GOARCH]}
 }
 
-// SetBridgeFallbackDir is startup-only. Cache at most the three embedded native
+// SetBridgeFallbackDir is startup-only. Cache at most the four embedded native
 // bridges before serving requests. Failed preparation never writes on a later
 // check; account/role/privilege verification still fails closed.
 func prepareBridgeFallback(dir string) {

@@ -13,5 +13,8 @@ func nativeAppPrivilege(context.Context, string, string, string) (bool, error) {
 	return false, errNativeAppPriv
 }
 func nativeAccountLookup(context.Context, string) ([]byte, error) { return nil, errNativeAccount }
-func configureCommand(*exec.Cmd)                                  {}
-func prepareBridgeFallback(string)                                {}
+func nativeDirectorySearch(context.Context, string, string, string, string) ([]byte, error) {
+	return nil, ErrDirectoryUnavailable
+}
+func configureCommand(*exec.Cmd)   {}
+func prepareBridgeFallback(string) {}

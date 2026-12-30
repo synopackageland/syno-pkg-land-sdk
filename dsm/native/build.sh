@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 build() { # <arch> <zig target> [compiler flags]
   arch=$1 target=$2
   shift 2
-  for bridge in admin apppriv account; do
+  for bridge in admin apppriv account directory; do
     zig cc "${bridge}_check.c" -target "$target" "$@" -std=c11 -O2 -Wall -Wextra -Werror -fPIE -pie -fstack-protector-strong -D_FORTIFY_SOURCE=2 -Wl,-z,relro,-z,now -Wl,--build-id=none -s -ldl -o "$bridge-$arch.elf"
   done
 }

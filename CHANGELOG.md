@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `dsm.SearchDirectory`: a bounded search of DSM account or group names (local, domain, LDAP) by part of the name, as the package account. It returns at most 25 entries with name, display name, kind, uid or gid, source, the SID of a domain result, whether the account is disabled and a local group's member count, unknown values as nil, and whether more matches exist. It is a new native bridge in `dsm/native`. It only searches: who may see the results is decided later. LDAP is unverified. See [Directory search](docs/directory-search.md).
 - `scripts/check-timeout-policy.mjs` is green again: the background schedule sentinel, the spool wait's poll floor, the compose availability probe cadence and jitter, the delegate worker's retry spacing, the notice page's button re-enable timer and the gateway sign-in's 1.5-second bound on its DSM language read are reviewed non-failure clocks in `scripts/timeout-allowlist.json`. A bootstrap test covers a language read that never answers: sign-in still goes on, without the language.
 
 ## 0.53.97 (2026-12-29)

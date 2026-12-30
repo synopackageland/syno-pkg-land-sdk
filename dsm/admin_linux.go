@@ -44,11 +44,21 @@ var accountARM64 []byte
 //go:embed native/account-armv7.elf
 var accountARMv7 []byte
 
+//go:embed native/directory-x86_64.elf
+var directoryAMD64 []byte
+
+//go:embed native/directory-aarch64.elf
+var directoryARM64 []byte
+
+//go:embed native/directory-armv7.elf
+var directoryARMv7 []byte
+
 // Bridges per runtime.GOARCH; an architecture without one is refused.
 var (
-	adminBridges   = map[string][]byte{"amd64": adminAMD64, "arm64": adminARM64, "arm": adminARMv7}
-	appPrivBridges = map[string][]byte{"amd64": appPrivAMD64, "arm64": appPrivARM64, "arm": appPrivARMv7}
-	accountBridges = map[string][]byte{"amd64": accountAMD64, "arm64": accountARM64, "arm": accountARMv7}
+	adminBridges     = map[string][]byte{"amd64": adminAMD64, "arm64": adminARM64, "arm": adminARMv7}
+	appPrivBridges   = map[string][]byte{"amd64": appPrivAMD64, "arm64": appPrivARM64, "arm": appPrivARMv7}
+	accountBridges   = map[string][]byte{"amd64": accountAMD64, "arm64": accountARM64, "arm": accountARMv7}
+	directoryBridges = map[string][]byte{"amd64": directoryAMD64, "arm64": directoryARM64, "arm": directoryARMv7}
 )
 
 func nativeAdministrator(ctx context.Context, principal string) (bool, error) {
@@ -63,6 +73,10 @@ func nativeAppPrivilege(ctx context.Context, principal, app, addr string) (bool,
 
 func nativeAccountLookup(ctx context.Context, principal string) ([]byte, error) {
 	return runBridgeLimit(ctx, accountBridges, 32768, principal)
+}
+
+func nativeDirectorySearch(ctx context.Context, kind, sources, limit, query string) ([]byte, error) {
+	return runBridgeLimit(ctx, directoryBridges, maxDirectoryOutput, kind, sources, limit, query)
 }
 
 // runBridge executes the sealed bridge for this architecture with fixed

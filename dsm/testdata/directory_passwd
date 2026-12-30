@@ -1,0 +1,4 @@
+root:x:0:0::/root:/bin/sh
+alice:x:1026:100:Alice Example:/home/alice:/sbin/nologin
+bob:x:1027:1001::/home/bob:/sbin/nologin
+carol:x:1028:1001:Carol:/home/carol:/sbin/nologin

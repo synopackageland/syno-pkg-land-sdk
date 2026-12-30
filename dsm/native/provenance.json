@@ -4,7 +4,7 @@
   "files": {
     "admin_check.c": "87dbc9be7742f52bdde6ed3bf73ea79facc6f0708b317696eff03624b4c3276b",
     "apppriv_check.c": "08249e0a7d3e03fbb02da43f8c7323af11b914448d4a5928f99d39bb430a553c",
-    "build.sh": "64f90741c989a48bf334a3bb837fbcaab3496b84d52cbe814e81a4d01e979c1d",
+    "build.sh": "52dcb0141d1a485812a01cf9cb21d4600e3e7d1bf96f7f5de0e533dfb049e72b",
     "admin-x86_64.elf": "cb14c60b74a59847f14d27e9361f874f82d99f6416407df861655b742c3a976c",
     "admin-aarch64.elf": "2a8f33a8c31837bfc498a486baf78ac9b0549f743a9adf89de6d094db61e8baa",
     "apppriv-x86_64.elf": "62b62a00d2b7bb725d4e10a3aecfd59005f943f98355a129cb418213a4595363",
@@ -14,7 +14,11 @@
     "account_check.c": "22841d90848d53b5a38cc545b71df1d284c1d6ecf45ef29a50d8f9c932762f96",
     "account-x86_64.elf": "adf96c4016358ae028fa51838cdae6ecbe887ef33ad0b8add9eea43c50d08104",
     "account-aarch64.elf": "1209cd1ff7d338a6d17aed13c7a23e6b38567fef0b4e51d00c9cc7b24c16e3dd",
-    "account-armv7.elf": "47698de956c7a2e4555bdb59e78162711a6e470d1d2f912b1f0797161ef349df"
+    "account-armv7.elf": "47698de956c7a2e4555bdb59e78162711a6e470d1d2f912b1f0797161ef349df",
+    "directory_check.c": "8704203ce28a496cbe69da78a8c6e510dcaaadd15cbb733b8a0371a3d29296e9",
+    "directory-x86_64.elf": "2ca2252af4d5825cb0f4a02193b430897fdad4d4ec675c42b36d446e8a5e8557",
+    "directory-aarch64.elf": "6b06f4956afd129899a6e95abfd7b1d0667031aedf4ba0e75d1e5c7b0158797c",
+    "directory-armv7.elf": "18b1c7de06610d26e66fb36a3b05d49ac801456365558fed4f9908dd2b7bfa1d"
   },
   "sdkSymbol": "SLIBGroupIsAdminGroupMem",
   "sdkRealtime": true,
@@ -25,5 +29,14 @@
     "SLIBGroupIsAdminGroupMem",
     "wbcPingDc",
     "wbcGetpwnam"
+  ],
+  "directorySymbols": [
+    "SLIBUserInfoEnumBySubstr",
+    "SLIBGroupInfoEnumBySubstr",
+    "SYNOUserCheckExpired",
+    "wbcLookupName",
+    "wbcSidToUid",
+    "wbcSidToGid",
+    "wbcSidToStringBuf"
   ]
 }
