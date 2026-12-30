@@ -4,7 +4,8 @@
 // window sidebar, the phone drawer and tab bar, and run-time changes.
 import {afterEach,expect,test,vi} from 'vitest'
 import {createApp,defineComponent,h,nextTick,onMounted,ref} from 'vue'
-import {Folder,FolderPlus,Inbox,Pin,Settings,Star} from '@lucide/vue'
+import {Folder,FolderPlus,Inbox,Pin,Plus,Settings,Star} from '@lucide/vue'
+import {AppSidebarButton} from '@synopackageland/ui'
 import AppShell from './AppShell.vue'
 import {phoneTabItems,sidebarGroups,type AppShellGroup,type AppShellPage} from './app-pages'
 import {useAppShellPage} from './shell-page'
@@ -226,4 +227,43 @@ test("an older UI's AppLayout and AppSidebar are recognised, and the App is told
  warnUnsupported('a test feature');warnUnsupported('a test feature')
  expect(warn).toHaveBeenCalledTimes(1)
  expect(warn.mock.calls[0][0]).toContain('@synopackageland/ui 0.25.77 or later')
+})
+
+test('the sidebar-header slot reaches AppLayout with its scope: wide, narrow, the phone drawer, and nothing without it',async()=>{
+ const scopes:string[]=[]
+ const clicks:string[]=[]
+ const slots={'sidebar-header':({collapsed,phone}:{collapsed:boolean;phone:boolean})=>{scopes.push(`${collapsed}/${phone}`);return h(AppSidebarButton,{icon:Plus,label:'New meeting',onClick:()=>clicks.push('new')})}}
+ const header=(root:ParentNode)=>root.querySelector<HTMLElement>('[data-ui-sidebar-header]')
+ viewport(1024,false)
+ const wide=mount({pages:[...library,settings],slots})
+ const narrow=mount({pages:[...library,settings],slots,props:{sidebarCollapsible:true,sidebarCollapsed:true}})
+ const plain=mount({pages:[...library,settings]})
+ try{
+  await settle()
+  const button=header(wide.root)!.querySelector<HTMLButtonElement>('button')!
+  expect(button.textContent?.trim()).toBe('New meeting')
+  // Above the navigation, outside its scrolling.
+  expect(header(wide.root)!.closest('[data-ui-sidebar-body]')).toBeNull()
+  expect(header(wide.root)!.compareDocumentPosition(sidebar(wide.root)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  button.click()
+  expect(clicks).toEqual(['new'])
+  // Narrow: the button is its icon, named by its label.
+  const icon=header(narrow.root)!.querySelector<HTMLButtonElement>('button')!
+  expect(icon.getAttribute('aria-label') ?? icon.textContent?.trim()).toBe('New meeting')
+  expect(scopes).toContain('false/false')
+  expect(scopes).toContain('true/false')
+  expect(header(plain.root)).toBeNull()
+  expect(plain.root.querySelector('[data-ui-sidebar-has-header]')).toBeNull()
+ }finally{wide.unmount();narrow.unmount();plain.unmount()}
+ vi.restoreAllMocks();viewport(390,true)
+ scopes.length=0
+ const phone=mount({pages:[library[0],settings],slots})
+ try{
+  await settle()
+  phone.root.querySelector<HTMLButtonElement>('[data-ui-tab-bar-more]')!.click();await settle()
+  const drawer=document.querySelector<HTMLElement>('[data-ui-nav-drawer]')!
+  expect(drawer.getAttribute('data-state')).toBe('open')
+  expect(header(drawer)?.textContent?.trim()).toBe('New meeting')
+  expect(scopes).toContain('false/true')
+ }finally{phone.unmount()}
 })

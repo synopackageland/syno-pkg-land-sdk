@@ -533,10 +533,33 @@ narrow, and the sidebar is otherwise as before. The console says once which
 feature needs a newer UI. An App that relies on them requires at least the
 UI release the SDK is built against in its own `package.json`.
 
-There is no place yet for an App's main button ("New message") at the top of
-the sidebar: AppLayout has no slot there that stays outside the scrolling
-list, in the narrow sidebar and in the phone drawer. The SDK adds it once the
-UI kit has one.
+#### Main action at the top of the sidebar
+
+`#sidebar-header="{collapsed, phone}"` is AppLayout's slot of the same name:
+the App's main action below the brand and above the navigation, outside the
+list's scrolling. The UI kit's `AppSidebarButton` (`icon`, `label`,
+`variant`, `disabled`, `loading`, `@click`) shows only its icon in the narrow
+sidebar, with its label as the tooltip and accessible name. `phone` is the top
+of the phone drawer, where it is drawn at full width. The drawer is there
+with the tab bar too, behind its More tab: an App whose phone action sits
+elsewhere (a page's FAB) draws nothing for `phone`, as below, and leaves no
+room. Without the slot nothing changes; a UI release without it (older than
+the one the SDK is built against) draws nothing there.
+
+```vue
+<script setup lang="ts">
+import {Plus} from '@lucide/vue'
+import {AppSidebarButton} from '@synopackageland/ui'
+</script>
+
+<template>
+  <AppShell v-model="page" :ctx="ctx" :locale="ctx.locale" :pages="pages" sidebar-collapsible>
+    <template #sidebar-header="{phone}">
+      <AppSidebarButton v-if="!phone" :icon="Plus" label="New meeting" @click="createMeeting" />
+    </template>
+  </AppShell>
+</template>
+```
 
 ### Page title and actions
 

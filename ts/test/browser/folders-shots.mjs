@@ -1,5 +1,6 @@
 // Real-browser check and screenshots of AppShell's folder sidebar (UI 0.25.77):
-// a DSM window at 1024px, wide and narrow, and a phone, light and dark. Checks
+// a DSM window at 1024px, wide and narrow, the web layout, and a phone, light
+// and dark, with a main button in the sidebar-header slot. Checks
 // that only the folder section scrolls in the window, that the narrow sidebar
 // shows initials without menus, and that a row's menu works in the phone
 // drawer. --shots <dir> saves the screenshots.
@@ -37,6 +38,10 @@ for(const dark of [false,true]){
     collapsed:document.querySelector('.app-shell')?.getAttribute('data-ui-sidebar-collapsed')}
   })
   console.log(`window ${scheme} ${narrow?'narrow':'wide'}`,JSON.stringify(state))
+  const header=await page.evaluate(()=>{const box=document.querySelector('[data-ui-layout-sidebar] [data-ui-sidebar-header]'),button=box?.querySelector('button');return button?{text:button.textContent.trim(),name:button.getAttribute('aria-label'),inBody:!!box.closest('[data-ui-sidebar-body]'),width:Math.round(button.getBoundingClientRect().width)}:null})
+  console.log(`window ${scheme} ${narrow?'narrow':'wide'} header`,JSON.stringify(header))
+  if(!header||header.inBody)fail(`window ${scheme}: the main button is missing or scrolls with the list`)
+  else if(narrow?(header.width>40||(header.name??header.text)!=='New meeting'):header.text!=='New meeting')fail(`window ${scheme} ${narrow?'narrow':'wide'}: main button ${JSON.stringify(header)}`)
   if(!narrow){
    if(!state.fill||!state.innerScrolls||state.navScrolls)fail(`window ${scheme}: the folder section does not scroll alone ${JSON.stringify(state)}`)
    if(!state.action)fail(`window ${scheme}: no New folder button`)
@@ -55,6 +60,17 @@ for(const dark of [false,true]){
   }
   await page.close()
  }
+ // The web layout (a full page) at 1280px: the main button under the brand.
+ {
+  const page=await browser.newPage({viewport:{width:1280,height:800}})
+  page.on('pageerror',e=>fail(`web ${scheme}: page error ${e.message}`))
+  await page.goto(`${base}folders.html?dark=${dark?1:0}&web=1`)
+  await page.waitForSelector('[data-folder]');await page.waitForTimeout(500)
+  const web=await page.evaluate(()=>{const box=document.querySelector('[data-ui-layout-sidebar] [data-ui-sidebar-header]');return {mode:document.querySelector('.app-shell')?.getAttribute('data-ui-layout-mode'),text:box?.textContent?.trim()}})
+  if(web.mode!=='web'||web.text!=='New meeting')fail(`web ${scheme}: ${JSON.stringify(web)}`)
+  if(shots)await page.screenshot({path:join(shots,`web-1280-${scheme}.png`)})
+  await page.close()
+ }
  // A phone: the tab bar, then the drawer with a row's menu.
  const page=await browser.newPage({viewport:{width:390,height:844},deviceScaleFactor:2,hasTouch:true,isMobile:true})
  page.on('pageerror',e=>fail(`phone ${scheme}: page error ${e.message}`))
@@ -69,6 +85,7 @@ for(const dark of [false,true]){
  if(!drawer)fail(`phone ${scheme}: no drawer`)
  else{
   if(shots)await page.screenshot({path:join(shots,`phone-drawer-${scheme}.png`)})
+  if((await page.textContent('[data-ui-nav-drawer] [data-ui-sidebar-header]'))?.trim()!=='New meeting')fail(`phone ${scheme}: no main button in the drawer`)
   const more=await page.$('[data-ui-nav-drawer] [aria-label="More actions for Taxes"]')
   if(!more||!(await more.isVisible()))fail(`phone ${scheme}: no visible row menu in the drawer`)
   else{

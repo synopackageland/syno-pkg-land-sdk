@@ -1,10 +1,13 @@
 // Browser fixture for folders-shots.mjs: AppShell with a folder list in the
 // sidebar (UI 0.25.77): marks, row menus, a "New folder" heading button, a
 // section that scrolls by itself, initials in the narrow sidebar. Query:
-// dark=1, narrow=1 (a DSM window's sidebar starts narrow), count=<folders>.
+// dark=1, narrow=1 (a DSM window's sidebar starts narrow), count=<folders>,
+// web=1 (the web layout of a full page). The sidebar-header slot holds an
+// AppSidebarButton "New meeting", drawn in the phone drawer too.
 import '@synopackageland/ui/themes/dsm7-embedded.css'
 import {createApp,defineComponent,h,ref} from 'vue'
-import {FolderPlus,Inbox,Pin,Settings,Star,Trash2} from '@lucide/vue'
+import {FolderPlus,Inbox,Pin,Plus,Settings,Star,Trash2} from '@lucide/vue'
+import {AppSidebarButton} from '@synopackageland/ui'
 import AppShell from '../../src/shell/AppShell.vue'
 import {useAppShellPage} from '../../src/shell/shell-page'
 import type {AppShellGroup,AppShellPage} from '../../src/shell/app-pages'
@@ -29,9 +32,9 @@ const pages=()=>[
 ] satisfies AppShellPage[]
 const page=ref(params.get('page') ?? 'folder:2')
 const collapsed=ref(params.get('narrow')==='1')
-createApp({render:()=>h(AppShell,{appRoot:true,locale:'en',colorScheme:params.get('dark')==='1'?'dark':'light',modelValue:page.value,'onUpdate:modelValue':(v:string)=>{page.value=v},
+createApp({render:()=>h(AppShell,{appRoot:true,locale:'en',wideLayout:params.get('web')==='1'?'web':undefined,colorScheme:params.get('dark')==='1'?'dark':'light',modelValue:page.value,'onUpdate:modelValue':(v:string)=>{page.value=v},
  pages:pages(),groups,brandName:'Folders fixture',sidebarCollapsible:true,sidebarCollapsed:collapsed.value,'onUpdate:sidebarCollapsed':(v:boolean)=>{collapsed.value=v},
  onItemAction:(target:AppShellPage,key:string)=>{events.value=[...events.value,`item ${target.id} ${key}`]},
  onGroupAction:(group:AppShellGroup,key:string)=>{events.value=[...events.value,`group ${group.key} ${key}`]},
-})}).mount('#app')
+},{'sidebar-header':()=>h(AppSidebarButton,{icon:Plus,label:'New meeting',onClick:()=>{events.value=[...events.value,'new meeting']}})})}).mount('#app')
 ;(window as unknown as {folders:unknown}).folders={page,folders,events,collapsed}

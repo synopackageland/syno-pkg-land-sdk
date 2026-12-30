@@ -203,6 +203,13 @@ const slots = defineSlots<{
   /** The right side region forwarded to AppLayout (an AsidePanel), on every page; its scope is AppLayout's. */
   aside?: (scope: {state: 'open' | 'collapsed' | 'expanded'; overlay: boolean; width: number; presentation: 'mobile' | 'window' | 'web'}) => unknown
   'sidebar-footer'?: (scope: {phone: boolean}) => unknown
+  /**
+   * The App's main action ("New meeting", an AppSidebarButton) at the top of
+   * the sidebar, forwarded to AppLayout's slot of the same name with its
+   * scope: `collapsed` in the narrow column, `phone` at the top of the phone
+   * drawer. Needs a UI with that slot; without the slot nothing changes.
+   */
+  'sidebar-header'?: (scope: {collapsed: boolean; phone: boolean}) => unknown
   denied?: (scope: {phone: boolean}) => unknown
 }>()
 const denied = computed<AppShellDenied | undefined>(() => props.denied === true ? {} : props.denied || undefined)
@@ -445,6 +452,7 @@ watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
     <template #sidebar>
       <AppSidebar :model-value="navKey" :groups="groups" @update:model-value="emit('update:modelValue', $event)" @item-action="onItemAction" @group-action="onGroupAction" />
     </template>
+    <template v-if="slots['sidebar-header']" #sidebar-header="scope"><slot name="sidebar-header" v-bind="scope" /></template>
     <template v-if="slots['sidebar-footer'] || user" #sidebar-footer>
       <slot name="sidebar-footer" :phone="phone"><div v-if="user" class="app-shell-account"><AppSidebarUser :name="user.name" :detail="user.isAdmin ? copy.administrator : copy.dsmUser" /><IconButton v-if="canSignOut" class="app-shell-sign-out" variant="ghost" :label="copy.signOut" @click="signOut"><LogOut :size="16" aria-hidden="true" /></IconButton></div></slot>
     </template>

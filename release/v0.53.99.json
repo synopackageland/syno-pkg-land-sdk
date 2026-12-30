@@ -38,6 +38,8 @@
   },
   "changes": [
     "AppShell passes on the UI kit's sidebar: row menus and marks, section buttons, one section that scrolls, and the narrow sidebar of a DSM window.",
+    "AppShell forwards the UI's sidebar-header slot for an App's main action (AppSidebarButton) at the top of the sidebar, in the narrow sidebar and the phone drawer.",
+    "DSM's portal header on a phone moves on the UI's bar easing, so the App's content stays at its bottom edge.",
     "Reuse executor 0.53.8 and its lifecycle and executor digests."
   ]
 }
