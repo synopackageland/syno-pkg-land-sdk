@@ -109,14 +109,15 @@ test('the end space follows the bar as it comes and goes',async()=>{
  expect(shell.flush()).toBe(false)
 })
 
+const id='data-v-auto'
+const source=readFileSync('src/shell/AppShell.vue','utf8')
+const compiled=parse(source).descriptor.styles.filter(style=>style.scoped).map(style=>compileStyle({source:style.content,filename:'AppShell.vue',id,scoped:true}).code).join('\n')
+
 // jsdom has no layout: read what AppShell's scoped style assigns to the App's
 // wrappers on a fill page, on content that watchContent marks as AppShell runs
 // it (here as with a UI kit that marks nothing itself), and with the marks a UI
 // kit from 0.25.30 writes (data-ui-holds-fill on each ancestor of a shown fill).
 test.each([['the shell marks the wrappers',false],['the UI kit marks the wrappers',true]])("the App's wrappers pass the height to the SettingsPage without CSS of their own: %s",async(_,uiMarks)=>{
- const id='data-v-auto'
- const source=readFileSync('src/shell/AppShell.vue','utf8')
- const compiled=parse(source).descriptor.styles.filter(style=>style.scoped).map(style=>compileStyle({source:style.content,filename:'AppShell.vue',id,scoped:true}).code).join('\n')
  // No rule that looks at siblings or positions among any elements, and no
  // :has() but one that names classes (a tab panel holding a SettingsPage):
  // Chrome's cost for those grows with every row of a long list
@@ -149,4 +150,28 @@ test.each([['the shell marks the wrappers',false],['the UI kit marks the wrapper
   expect(style('[data-page=settings] .ui-tab-panel').overflowY).not.toBe('auto')
  }finally{stop();page.remove()}
  expect(page.querySelectorAll('[data-app-holds-fill], [data-app-page-lead]').length).toBe(0)
+})
+
+test('marked contents wrappers stay boxless on a fill page',()=>{
+ const sheet=document.createElement('style')
+ sheet.textContent=`.contents { display: contents; }\n${compiled}`
+ document.head.append(sheet)
+ const page=document.createElement('div')
+ page.className='app-page app-page-fill'
+ page.setAttribute(id,'')
+ page.innerHTML=`<div class="app-page-content" ${id}>
+   <div data-ui-holds-fill>
+     <div class="contents" data-ui-holds-fill><nav>Tabs</nav><div data-ui-settings-page>Settings</div></div>
+   </div>
+   <div data-app-holds-fill>
+     <div class="contents" data-app-holds-fill><nav>Tabs</nav><div data-ui-settings-page>Settings</div></div>
+   </div>
+ </div>`
+ document.body.append(page)
+ try{
+  for(const mark of ['data-ui-holds-fill','data-app-holds-fill']){
+   expect(getComputedStyle(page.querySelector(`div[${mark}]:not(.contents)`)!).display).toBe('flex')
+   expect(getComputedStyle(page.querySelector(`.contents[${mark}]`)!).display).toBe('contents')
+  }
+ }finally{page.remove()}
 })
