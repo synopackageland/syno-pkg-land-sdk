@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.53.100 (2027-01-01)
 
 - AppShell fill pages preserve the spacing between `SectionTabs` and its content on phones by leaving `.contents` wrappers boxless.
+- Reuse the existing executor release and digests.
 
 ## 0.53.99 (2026-12-30)
 

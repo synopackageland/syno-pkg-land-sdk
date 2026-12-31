@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "sdkVersion": "0.53.99",
+  "sdkVersion": "0.53.100",
   "executorVersion": "0.53.8",
   "executorDigests": {
     "x86_64": "c328f2dfe6bb7b42a8236ffde21e53313c19afe87fb1b92d4e47ac8c7783f86e",
