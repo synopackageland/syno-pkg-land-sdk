@@ -567,14 +567,15 @@ watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
 /* A fill page gives its height to a SettingsPage or a SectionTabs fill through
    the App's own wrappers: each element between the page and that component is
    a flex column taking the room its siblings leave, so the App needs no CSS to
-   pass the height down. A hidden wrapper (v-show, hidden) stays hidden. The
-   wrappers are the ones the component marks data-ui-holds-fill (UI 0.25.30
-   and later) or, where it does not, watchContent marks data-app-holds-fill;
-   the page has app-page-holds-fill while it shows one. The other top-level
+   pass the height down. Hidden wrappers stay hidden and .contents wrappers
+   leave their children in the parent's layout. The component marks its
+   wrappers data-ui-holds-fill (UI 0.25.30 and later) or, where it does not,
+   watchContent marks them data-app-holds-fill. The page has
+   app-page-holds-fill while it shows a fill component. The other top-level
    nodes keep their own size instead of sharing the height. No :has(): with
    the subject any element, Chrome tests it on every element of the page and
    walks the rows after each one, so a long list costs seconds a change. */
-.app-page-fill .app-page-content :deep([data-ui-holds-fill]:not([hidden], [data-ui-section-tabs-fill], [data-ui-settings-page])), .app-page-fill .app-page-content :deep([data-app-holds-fill]:not([hidden], [data-ui-section-tabs-fill], [data-ui-settings-page])) { display: flex; flex: 1 1 0%; flex-direction: column; min-width: 0; min-height: 0; }
+.app-page-fill .app-page-content :deep([data-ui-holds-fill]:not([hidden], .contents, [data-ui-section-tabs-fill], [data-ui-settings-page])), .app-page-fill .app-page-content :deep([data-app-holds-fill]:not([hidden], .contents, [data-ui-section-tabs-fill], [data-ui-settings-page])) { display: flex; flex: 1 1 0%; flex-direction: column; min-width: 0; min-height: 0; }
 .app-page-fill.app-page-holds-fill .app-page-content > :deep(:not([data-ui-section-tabs-fill], [data-ui-settings-page]):not([data-ui-holds-fill], [data-app-holds-fill])) { flex: none; }
 /* A tab that is not a SettingsPage scrolls under the strip. The :has() names
    SettingsPage's class: an attribute there makes Chrome restyle the panel on

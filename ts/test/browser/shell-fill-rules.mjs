@@ -32,7 +32,7 @@ const replacements=[
   `${P} > :deep(:not(:empty, [hidden])) { flex: 1 1 0%; min-height: 0; }`],
  [`${P} > :deep(:not(:empty, [hidden]):where(:first-child, [data-app-page-lead])) { flex: 1 1 0%; }`,
   `${P} > :deep(:not(:empty, [hidden]):where(:nth-child(n + 2 of :not(:empty, [hidden])))) { flex: none; }`],
- [`${P} :deep([data-ui-holds-fill]:not([hidden], ${FILL})), ${P} :deep([data-app-holds-fill]:not([hidden], ${FILL})) {`,
+ [`${P} :deep([data-ui-holds-fill]:not([hidden], .contents, ${FILL})), ${P} :deep([data-app-holds-fill]:not([hidden], .contents, ${FILL})) {`,
   `${P} :deep(:not([hidden], ${FILL}):has(${FILL})) {`],
  [`.app-page-fill.app-page-holds-fill .app-page-content > :deep(:not(${FILL}):not([data-ui-holds-fill], [data-app-holds-fill])) { flex: none; }`,
   `${P} > :deep(:not(${FILL}):not(:has(${FILL})):is(:has(~ :is(${FILL}), ~ * :is(${FILL})), :is(${FILL}, :has(${FILL})) ~ *)) { flex: none; }`],
