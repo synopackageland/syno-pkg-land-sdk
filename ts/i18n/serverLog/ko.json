@@ -1,6 +1,6 @@
 {
   "serverLog.title": "서버 로그 세부 정보",
-  "serverLog.description": "문제를 조사하는 동안 서버 로그에 더 자세한 정보를 기록합니다. 30분 후, 다시 시작한 후 또는 크기 한도에 도달하면 자동으로 꺼집니다.",
+  "serverLog.description": "문제를 조사하는 동안 서버 로그에 더 자세한 정보를 기록합니다. 30분 후 또는 크기 한도에 도달하면 자동으로 꺼집니다.",
   "serverLog.errorNumber": "오류 번호 {ref}",
   "serverLog.category.debug": "디버그",
   "serverLog.category.perf": "성능",

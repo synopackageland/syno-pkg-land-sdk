@@ -1,6 +1,6 @@
 {
   "serverLog.title": "Dettagli del registro del server",
-  "serverLog.description": "Scrive più dettagli nel registro del server mentre esamini un problema. Si disattiva da solo dopo 30 minuti, dopo un riavvio o al raggiungimento del limite di dimensione.",
+  "serverLog.description": "Scrive più dettagli nel registro del server mentre esamini un problema. Si disattiva da solo dopo 30 minuti o al raggiungimento del limite di dimensione.",
   "serverLog.errorNumber": "Numero di errore {ref}",
   "serverLog.category.debug": "Debug",
   "serverLog.category.perf": "Prestazioni",

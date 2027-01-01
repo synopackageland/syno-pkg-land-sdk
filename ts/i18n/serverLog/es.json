@@ -1,6 +1,6 @@
 {
   "serverLog.title": "Detalles del registro del servidor",
-  "serverLog.description": "Escribe más detalles en el registro del servidor mientras investiga un problema. Se desactiva solo tras 30 minutos, tras un reinicio o al alcanzar el límite de tamaño.",
+  "serverLog.description": "Escribe más detalles en el registro del servidor mientras investiga un problema. Se desactiva solo tras 30 minutos o al alcanzar el límite de tamaño.",
   "serverLog.errorNumber": "Número de error {ref}",
   "serverLog.category.debug": "Depuración",
   "serverLog.category.perf": "Rendimiento",

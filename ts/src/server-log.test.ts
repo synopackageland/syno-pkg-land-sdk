@@ -14,6 +14,9 @@ describe('server log error number', () => {
   expect(withErrorNumber('Could not save.', e, 'en')).toBe('Could not save. Error number 7K3M-Q9TD')
   expect(errorNumberText(e, 'de')).toBe('Fehlernummer 7K3M-Q9TD')
   expect(withErrorNumber('No permission', {code: 'admin_required'}, 'en')).toBe('No permission')
+  expect(withErrorNumber('無法儲存', e, 'zh-TW')).toBe('無法儲存。錯誤編號 7K3M-Q9TD')
+  expect(withErrorNumber('無法儲存。', e, 'zh-TW')).toBe('無法儲存。錯誤編號 7K3M-Q9TD')
+  expect(withErrorNumber('保存できません', e, 'ja')).toBe('保存できません。エラー番号 7K3M-Q9TD')
  })
  it('labels standard categories and keeps an App label', () => {
   expect(logCategoryLabel({id: 'db'}, 'fr')).toBe('Base de données')

@@ -1,6 +1,6 @@
 {
   "serverLog.title": "サーバーログの詳細",
-  "serverLog.description": "問題を調べる間、サーバーログに詳しい情報を書き込みます。30 分後、再起動後、またはサイズ上限に達すると自動的にオフになります。",
+  "serverLog.description": "問題を調べる間、サーバーログに詳しい情報を書き込みます。30 分後、またはサイズ上限に達すると自動的にオフになります。",
   "serverLog.errorNumber": "エラー番号 {ref}",
   "serverLog.category.debug": "デバッグ",
   "serverLog.category.perf": "パフォーマンス",

@@ -1,6 +1,6 @@
 {
   "serverLog.title": "伺服器記錄詳細資料",
-  "serverLog.description": "排查問題時，在伺服器記錄中寫入更多詳細資料。30 分鐘後、重新啟動後或達到大小上限時會自動關閉。",
+  "serverLog.description": "排查問題時，在伺服器記錄中寫入更多詳細資料。30 分鐘後或達到大小上限時會自動關閉。",
   "serverLog.errorNumber": "錯誤編號 {ref}",
   "serverLog.category.debug": "除錯",
   "serverLog.category.perf": "效能",

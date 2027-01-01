@@ -10,13 +10,18 @@ import {serverLogCatalogs} from './i18n'
 const props=defineProps<{access:LogDetailAccess}>()
 const m=computed(()=>serverLogCatalogs[uiLocale(props.access.locale)] as Record<string,string>)
 const status=ref<LogDetailStatus>(),selected=ref<Record<string,boolean>>({}),busy=ref(false),error=ref('')
-const now=ref(Date.now())
+// remaining_seconds as answered, and when (local time): the minutes count
+// from these, not from until against the browser's clock.
+const now=ref(Date.now()),answeredAt=ref(Date.now())
 let disposed=false,timer:ReturnType<typeof setInterval>|undefined
-function show(next:LogDetailStatus){
+// keepTicks keeps the boxes the administrator changed and did not apply.
+function show(next:LogDetailStatus,keepTicks=false){
  if(disposed)return
+ const before=status.value,ticks=selected.value
+ const unsaved=new Set(keepTicks&&before?before.categories.filter(c=>!!ticks[c.id]!==c.on).map(c=>c.id):[])
  status.value=next
- selected.value=Object.fromEntries(next.categories.map(c=>[c.id,c.on]))
- now.value=Date.now()
+ selected.value=Object.fromEntries(next.categories.map(c=>[c.id,unsaved.has(c.id)?!!ticks[c.id]:c.on]))
+ now.value=answeredAt.value=Date.now()
 }
 function fail(e:unknown){
  if(disposed)return
@@ -33,8 +38,8 @@ const changed=computed(()=>!!status.value?.categories.some(c=>!!selected.value[c
 // The server counts down; the panel only shows the minutes, rounded up.
 const minutes=computed(()=>{
  const s=status.value
- if(!s?.until)return 0
- return Math.max(0,Math.ceil((Date.parse(s.until)-now.value)/60000))
+ if(!s)return 0
+ return Math.max(0,Math.ceil((s.remaining_seconds*1000-(now.value-answeredAt.value))/60000))
 })
 const left=computed(()=>anyOn.value&&minutes.value>0?format(m.value['serverLog.remaining']!,{minutes:minutes.value},props.access.locale):m.value['serverLog.allOff'])
 function size(n:number){return n>=1<<20?`${(n/(1<<20)).toFixed(1)} MB`:`${Math.ceil(n/1024)} KB`}
@@ -44,7 +49,7 @@ function off(){void run(()=>props.access.set([]))}
 onMounted(()=>{
  void run(()=>props.access.status())
  // Re-read once a minute: the categories switch off by themselves.
- timer=setInterval(()=>{now.value=Date.now();if(anyOn.value&&!busy.value)void props.access.status().then(show,()=>{})},60000)
+ timer=setInterval(()=>{now.value=Date.now();if(anyOn.value&&!busy.value)void props.access.status().then(next=>show(next,true),()=>{})},60000)
 })
 onBeforeUnmount(()=>{disposed=true;if(timer)clearInterval(timer)})
 </script>

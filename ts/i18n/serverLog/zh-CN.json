@@ -1,6 +1,6 @@
 {
   "serverLog.title": "服务器日志详细信息",
-  "serverLog.description": "排查问题时，在服务器日志中写入更多详细信息。30 分钟后、重新启动后或达到大小上限时会自动关闭。",
+  "serverLog.description": "排查问题时，在服务器日志中写入更多详细信息。30 分钟后或达到大小上限时会自动关闭。",
   "serverLog.errorNumber": "错误编号 {ref}",
   "serverLog.category.debug": "调试",
   "serverLog.category.perf": "性能",

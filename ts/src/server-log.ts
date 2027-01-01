@@ -1,6 +1,6 @@
 // Server log: the error number (ref) on API errors and the administrator's
 // detail categories. Headless; the panel is ServerLogSettings.vue.
-import {format,uiLocale,type UiLocale} from './i18n'
+import {format,joinSentences,uiLocale,type UiLocale} from './i18n'
 import {serverLogCatalogs} from './server-log/i18n'
 
 /** An error the App's server answered. ref is the error number of an
@@ -24,12 +24,12 @@ export function errorNumberText(error: unknown, locale: string): string {
  return ref ? format(serverLogCatalogs[uiLocale(locale)]['serverLog.errorNumber'], {ref}, locale) : ''
 }
 
-/** The message with its error number, one sentence after the other:
- * "Could not save. Error number 7K3M-Q9TD". */
+/** The message with its error number, one sentence after the other, joined
+ * as the SDK joins sentences in the locale (joinSentences): "Could not save.
+ * Error number 7K3M-Q9TD", "無法儲存。錯誤編號 7K3M-Q9TD". */
 export function withErrorNumber(message: string, error: unknown, locale: string): string {
  const number = errorNumberText(error, locale)
- if(!number) return message
- return /[.!?。！？]\s*$/.test(message) || !message ? `${message}${message ? ' ' : ''}${number}` : `${message}. ${number}`
+ return number ? joinSentences([message, number], locale) : message
 }
 
 /** Standard detail category ids; the SDK labels them. */

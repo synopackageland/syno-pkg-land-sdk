@@ -1,6 +1,6 @@
 {
   "serverLog.title": "Details im Serverprotokoll",
-  "serverLog.description": "Schreibt mehr Details ins Serverprotokoll, während Sie ein Problem untersuchen. Schaltet sich nach 30 Minuten, nach einem Neustart oder bei Erreichen der Größengrenze selbst aus.",
+  "serverLog.description": "Schreibt mehr Details ins Serverprotokoll, während Sie ein Problem untersuchen. Schaltet sich nach 30 Minuten oder bei Erreichen der Größengrenze selbst aus.",
   "serverLog.errorNumber": "Fehlernummer {ref}",
   "serverLog.category.debug": "Fehlersuche",
   "serverLog.category.perf": "Leistung",

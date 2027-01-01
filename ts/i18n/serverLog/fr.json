@@ -1,6 +1,6 @@
 {
   "serverLog.title": "Détails du journal du serveur",
-  "serverLog.description": "Écrit plus de détails dans le journal du serveur pendant que vous examinez un problème. Se désactive seul après 30 minutes, après un redémarrage ou une fois la taille limite atteinte.",
+  "serverLog.description": "Écrit plus de détails dans le journal du serveur pendant que vous examinez un problème. Se désactive seul après 30 minutes ou une fois la taille limite atteinte.",
   "serverLog.errorNumber": "Numéro d’erreur {ref}",
   "serverLog.category.debug": "Débogage",
   "serverLog.category.perf": "Performances",

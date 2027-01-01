@@ -19,12 +19,14 @@ package `serverlog` and `api.WithServerLog`; browser: `errorRef`,
    line with a count.
 3. **Detail categories** an administrator ticks (debug, performance,
    database, outbound, AI and the App's own): no restart, off by themselves
-   after 30 minutes, after a restart and at a byte limit; every change is
-   audited. When off, each place costs one atomic load and its arguments are
+   after 30 minutes and at a byte limit; every change is audited. When off, each place costs one atomic load and its arguments are
    not computed.
 4. **Never passwords, tokens or user content.** An error's text never reaches
    a line; only its code and a cause class. String values that are not
    tokens (`[A-Za-z0-9._:/@+,-]`, at most 64 characters) are written as `?`.
+   That is a safety net, not permission: pass counts, durations, ids and
+   codes only, never names, paths, addresses, search words or anything a user
+   typed, although such a value may look like a token (`report.pdf`).
 5. **Nothing more.** The log file, its rotation and the writer stay
    (`log.Writer()`, under a daemon `daemonctl`'s `daemon/daemon.log`). No log
    system, no always-on detail buffer, no line per SQL statement.
@@ -90,8 +92,9 @@ only count, and **take the number of the line that was written**, so the
 number a user reads for a repeat leads to that line. A request whose number
 existed before it failed (for example passed to a job) keeps it; the folded
 line lists up to four such numbers in `refs=` and counts the rest in
-`more=`. When the window ends, one line with `n=` (how many were folded)
-follows. At most 128 faults fold at a time. Folding is per process: a CGI
+`more=`. When the window ends, one line with `n=` (how many were folded) and
+`ms=` (the longest duration among them) follows, written by a timer even when
+the App writes nothing else. At most 128 faults fold at a time. Folding is per process: a CGI
 answers one request per process and writes each failure.
 
 ### Phases and causes
@@ -103,7 +106,11 @@ and it never allocates. `serverlog.Cause(err, "db.locked")` attaches a cause;
 without one `serverlog.CauseOf` reads a class from the error's type: 
 `deadline`, `canceled`, an errno such as `enospc`, `not_exist`,
 `permission`, `net_timeout`, `net`, `fs`, `json`, `sql_no_rows`, `eof`,
-else `error`.
+`panic`, else `error`.
+
+A panic line carries `at=<file.go:line>`: the base file name and line of
+the first frame that is not in the Go runtime, for request, batch, bridge
+and `serverlog.PanicError` job panics alike; never the panic value.
 
 ## Jobs and background work
 
@@ -111,7 +118,18 @@ else `error`.
 serverlog.JobFailed(ctx, "sync.nightly", err)                          // ERROR, folded, returns the number
 serverlog.JobRecovered(ctx, "sync.nightly", downFor, failures)         // INFO once it works again
 serverlog.JobFinished(ctx, "import", took, "files", n, "bytes", size)  // one summary for a large job
+serverlog.SlowAction(ctx, "search", took, "requests", 121)             // WARN action: many quick requests, slow in total
 ```
+
+`SlowAction` is for an action made of many quick requests (a search of 121
+requests, 131 s in total) that no single request shows as slow. The App calls
+it when the whole action passed the App's own limit; it writes one always-on
+`WARN action op=… ref=… ms=… <pairs>` line, folds like the slow line of a
+request with the same op, uses `RefOf(ctx)` when there is one and returns the
+number. It neither replaces nor suppresses the line of the request it is
+called from. A flow id or start time the browser sends is only a hint: bound
+the duration and the count before passing them, and never write the
+browser's id to the line.
 
 SDK background jobs keep `errorRef` beside `errorCode`, so a later status
 poll shows the number; jobs stored before keep working without it.
@@ -145,16 +163,19 @@ if dbLog.On() { dbLog.Line(ctx, "query", "table", table, "rows", n, "ms", ms) }
 - `On` is one atomic load; the guard keeps the arguments from being computed.
 - Switched on, categories stay on for 30 minutes (`serverlog.DetailDuration`)
   and at most `serverlog.DefaultDetailBytes` (8 MiB; `SetByteLimit`).
-  `Restarted`, a machine restart, the time and the byte limit switch them
-  off, and the process that does writes one `INFO detail event=off
-  reason=restart|expired|bytes` line.
+  The time and the byte limit switch them off, and so do `Restarted` (a
+  long-running App calls it at start) and a machine restart (boot id); the
+  process that does writes one `INFO detail event=off
+  reason=expired|bytes|restart` line. A new switch-on starts its byte count
+  from zero in every process.
 - The state is the file `<dir>/detail.json`; every process of the App that
   `Open`s the same directory (a front CGI, its daemon, a child process) follows
   it within two seconds, so no parent has to pass it on. Bytes count per
   process and add up in the state file at the end of each request and every
-  16 KiB. A CGI App has no long-running process to call `Restarted`; its
-  package start removes the state file (see "CLI" below).
-- Detail lines carry the request's number: `DETAIL db.query ref=… table=…`.
+  16 KiB. An App without a long-running process relies on the 30 minutes
+  and the byte limit.
+- Detail lines carry the request's number: `DETAIL db.query ref=… rows=…`.
+- Values: counts, durations, ids and codes only (rule 4).
 
 ### Administrator routes
 
@@ -198,15 +219,6 @@ the SDK, the App's own with their `Label`), the minutes left and the bytes
 used, Apply and "Switch off now". A refusal shows its message with its
 number.
 
-### UI kit
-
-The UI kit's `Callout` already shows a machine code after the message
-(`code` prop). The error number needs one change there, not a copy in the
-SDK: a `reference` prop (string) on `Callout`, shown after the message as
-"Error number 7K3M-Q9TD" in a quieter style with the kit's `CopyButton`, its
-label localized through the kit's text defaults (`referenceLabel`). Until it
-exists the SDK puts the number into the message text (`withErrorNumber`).
-
 ## Moving an App off `log.Printf`
 
 1. Wrap the Server: `api.WithServerLog(server)`.
@@ -237,14 +249,15 @@ exists the SDK puts the number into the message text (`withErrorNumber`).
   value = 1*64[A-Za-z0-9._:/@+,-] ; anything else is written as "?"
   ```
 
-  Request keys in order: `op code ref ms slow phase top cause status started
+  Request keys in order: `op code ref ms slow phase top cause status started at
   more n refs`. A cut line ends in `cut=1`.
 - **Detail state** `<dir>/detail.json`: `{"v":1,"on":["db"],"until":"RFC
-  3339","boot":"<boot id>","used":<bytes>}`; all off when missing, `on` empty,
-  `until` past or `boot` not this boot's id.
+  3339","boot":"<boot id>","gen":"<switch-on id>","used":<bytes>}`; all off
+  when missing, `on` empty, `until` past or `boot` not this boot's id. `used`
+  counts the bytes of switch-on `gen`; a new `gen` starts from zero.
 - **daemonctl** keeps `ERROR` and `WARN` lines first when its queue is full,
   then ordinary output, and drops `DETAIL` lines first; it writes whole lines
-  only and reports what it dropped (`DAEMON_LOG_DROPPED lines=… bytes=…`).
+  only and reports what it dropped (`DAEMON_LOG_DROPPED bytes=…`).
 
 Node, Python and Rust runtimes follow this contract; the SDK builds it for Go
 only for now.
@@ -257,9 +270,9 @@ gone; each failure gives one line:
 | Where | Line |
 | --- | --- |
 | a handler error that is not an `*api.Error` | `ERROR request … code=internal cause=<class>` |
-| a handler panic, a panic in a batch call or group | `… code=internal cause=panic` |
+| a handler panic, a panic in a batch call or group | `… code=internal cause=panic at=<file.go:line>` |
 | DSM sign-in service unavailable | `… code=auth_unavailable cause=<class>` |
-| a transfer that fails after its response started | `… started=true` (no number on screen) |
+| a transfer that fails after its response started | `… started=true` (no number on screen); nothing when the browser went away (a failed write to it) |
 | bridge: the App could not start, a service failed, a download broke off | `code=app_unavailable cause=app.<class>`, `op=bridge.service`, `code=transfer_interrupted` |
 | an observer callback panic | `code=observer cause=panic` |
 | `InvokeAsAdministrator` handler panic | `code=internal cause=panic` |
@@ -278,9 +291,5 @@ their format and the priority of failure lines.
   registers them with `api.LogDetailRoutes` and does not list them in its own
   permissions. They belong to no capability, so no manifest change is
   needed; the route audit finds them through the App's route exporter.
-- Needed: for an App without a long-running process, the package start
-  script removes `<var>/serverlog/detail.json`, so that a package restart
-  switches detail off (a long-running App calls `Restarted`; a machine
-  restart is detected by its boot id either way). The directory is the one
-  the App passes to `Open`; the CLI's templates should use
-  `<var>/serverlog`.
+- No other CLI change: the App passes its own directory to `Open` (for
+  example `<var>/serverlog`).
