@@ -3,6 +3,14 @@ import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {readFile} from 'node:fs/promises'
 import {chromium} from 'playwright-core'
+import {existsSync} from 'node:fs'
+
+// The page loads the built entry (dist/entry.js): without a build it answers
+// 404, nothing is preloaded and the first wait below times out.
+if(!existsSync(new URL('../../dist/entry.js', import.meta.url))) {
+ console.error('entry preload: FAIL: ts/dist/entry.js is missing; run `npx vite build` (or `npm run build`) in ts first')
+ process.exit(1)
+}
 
 let pendingToken, pendingIdentity, tokenArrived, identityArrived, bundleRequests = 0, classicRequests = 0, chunkRequests = 0
 const server = createServer(async (request, response) => {

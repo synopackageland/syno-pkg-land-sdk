@@ -618,8 +618,11 @@ watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
 .app-page-fill.app-page-holds-fill .app-page-content > :deep(:not([data-ui-section-tabs-fill], [data-ui-settings-page]):not([data-ui-holds-fill], [data-app-holds-fill])) { flex: none; }
 /* A tab that is not a SettingsPage scrolls under the strip. The :has() names
    SettingsPage's class: an attribute there makes Chrome restyle the panel on
-   every row added anywhere under it, at a cost that grows with the rows. */
-.app-page-fill .app-page-content :deep(.ui-section-tabs-fill > .ui-tab-panel:not(:has(> .ui-settings-page))) { overflow-y: auto; overscroll-behavior: contain; }
+   every row added anywhere under it, at a cost that grows with the rows.
+   UI 0.25.85 and later wrap the panel in a .contents
+   .ui-section-tabs-inline-page (a tab's content stays mounted when the
+   layout changes presentation); without that path a long tab was cut off. */
+.app-page-fill .app-page-content :deep(.ui-section-tabs-fill > .ui-tab-panel:not(:has(> .ui-settings-page))), .app-page-fill .app-page-content :deep(.ui-section-tabs-fill > .ui-section-tabs-inline-page > .ui-tab-panel:not(:has(> .ui-settings-page))) { overflow-y: auto; overscroll-behavior: contain; }
 </style>
 
 <style>

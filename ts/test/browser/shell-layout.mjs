@@ -102,6 +102,16 @@ for(const [width,height] of [[1280,800],[390,844]]){
  await page.click('[data-ui-tab-value=about]');await page.waitForTimeout(400)
  const about=await scrollers(page)
  if(about.length!==1||!about[0].includes(width<640?'layout-main':'ui-tab-panel'))fail(`${width} about tab: scrollers ${about}`)
+ // The tab is longer than the window: the wheel (what a user has, where a
+ // script could scroll an overflow: hidden box too) reaches its last line.
+ const aboutBox=await box(page,'.about')
+ await page.mouse.move(Math.round((aboutBox.left+aboutBox.right)/2),Math.round(aboutBox.top+40))
+ await page.mouse.wheel(0,5000);await page.waitForTimeout(300)
+ const lastLine=await page.evaluate(()=>{
+  const box=[...document.querySelectorAll('.about p')].at(-1)?.getBoundingClientRect()
+  return !!box&&box.height>0&&box.bottom<=innerHeight+1&&box.top>=0
+ })
+ if(!lastLine)fail(`${width} about tab: its last line cannot be scrolled into view`)
  await shot('about-tab')
 
  // header: true keeps the shell's PageHeader.
