@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.53.102 (2027-01-01)
+
+- `serverlog` and `api.WithServerLog`: one line per unexpected failure or slow request (time, operation, code, duration, phase, cause) with an error number (`error.ref`) that the browser shows through `errorRef` and `withErrorNumber`. Success and expected refusals write nothing; repeats fold into one line. See [Server log](docs/server-log.md).
+- Detail categories (debug, performance, database, outbound, AI and the App's own) that an administrator switches on for 30 minutes: `serverlog.Declare`, `api.LogDetailRoutes` (`log.detail.status`, `log.detail.set`) and the `ServerLogSettings` panel.
+- `serverlog.JobFailed`, `JobRecovered`, `JobFinished`, `SlowAction`, `Started` and `Stopped` for work outside a request; failed background jobs carry `errorRef`.
+- The SDK's own `[redacted]` prints on the request path are replaced by these lines.
+- `daemonctl` writes whole lines, keeps failure lines first when its queue is full and gives each child its own pipe.
+- Reuse the existing executor release and digests.
+
 ## 0.53.101 (2027-01-01)
 
 - v2 operation registries and descriptors accept authenticated file download declarations and cursor paging metadata for the matching CLI. Download declarations can keep the RPC available as an AI read tool.

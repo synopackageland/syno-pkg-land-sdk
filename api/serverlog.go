@@ -164,7 +164,7 @@ func noteError(w http.ResponseWriter, err error) (*Error, serverlog.Ref) {
 // started: the browser saw no error, the line says started=true. A browser
 // that went away (a write to it failed) is normal and writes nothing.
 func noteStartedFailure(w *transferResponse, ctx context.Context, err error) {
-	if w.clientGone || errors.Is(err, context.Canceled) || !IsUnexpected(err) {
+	if w.clientGone || errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) || !IsUnexpected(err) {
 		return
 	}
 	e := asError(err)
