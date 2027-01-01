@@ -1,0 +1,591 @@
+{
+ "comment": "Shared by serverlog (Go), node/test/serverlog.test.ts and python/tests/test_serverlog.py. Times are UTC; 'at' is milliseconds after 2027-01-01T09:30:00.000Z.",
+ "tokens": [
+  [
+   "abc",
+   true
+  ],
+  [
+   "",
+   false
+  ],
+  [
+   "a b",
+   false
+  ],
+  [
+   "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   true
+  ],
+  [
+   "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   false
+  ],
+  [
+   "report.pdf",
+   true
+  ],
+  [
+   "café",
+   false
+  ],
+  [
+   "a,b:c/d@e+f-g_h.i",
+   true
+  ],
+  [
+   "x=y",
+   false
+  ],
+  [
+   "?",
+   false
+  ],
+  [
+   "line\nbreak",
+   false
+  ]
+ ],
+ "keys": [
+  [
+   "op",
+   true
+  ],
+  [
+   "Op",
+   false
+  ],
+  [
+   "a_1",
+   true
+  ],
+  [
+   "1a",
+   false
+  ],
+  [
+   "kkkkkkkkkkkkkkkkkkkkkkkk",
+   true
+  ],
+  [
+   "kkkkkkkkkkkkkkkkkkkkkkkkk",
+   false
+  ],
+  [
+   "",
+   false
+  ],
+  [
+   "a-b",
+   false
+  ],
+  [
+   "a.b",
+   false
+  ],
+  [
+   "_a",
+   false
+  ]
+ ],
+ "causes": [
+  [
+   "db.locked",
+   true
+  ],
+  [
+   "DB",
+   false
+  ],
+  [
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   true
+  ],
+  [
+   "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   false
+  ],
+  [
+   "a-b_c.d9",
+   true
+  ],
+  [
+   "",
+   false
+  ],
+  [
+   "a b",
+   false
+  ]
+ ],
+ "refs": [
+  [
+   "7K3M-Q9TD",
+   true
+  ],
+  [
+   "0000-ZZZZ",
+   true
+  ],
+  [
+   "7k3m-q9td",
+   false
+  ],
+  [
+   "7K3MQ9TD",
+   false
+  ],
+  [
+   "7K3I-Q9TD",
+   false
+  ],
+  [
+   "7K3L-Q9TD",
+   false
+  ],
+  [
+   "7K3O-Q9TD",
+   false
+  ],
+  [
+   "7K3U-Q9TD",
+   false
+  ],
+  [
+   "7K3M-Q9TDX",
+   false
+  ],
+  [
+   " 7K3M-Q9T",
+   false
+  ],
+  [
+   "7K3M_Q9TD",
+   false
+  ]
+ ],
+ "lines": [
+  {
+   "time": "2027-01-01T09:30:00.123Z",
+   "level": "ERROR",
+   "event": "job",
+   "pairs": [
+    [
+     "op",
+     "sync.nightly"
+    ],
+    [
+     "ref",
+     "7K3M-Q9TD"
+    ],
+    [
+     "ms",
+     12
+    ],
+    [
+     "ok",
+     true
+    ],
+    [
+     "neg",
+     -3
+    ],
+    [
+     "Bad",
+     "x"
+    ],
+    [
+     "path",
+     "a b"
+    ],
+    [
+     "frac",
+     1.5
+    ],
+    [
+     "empty",
+     ""
+    ]
+   ],
+   "want": "2027-01-01T09:30:00.123Z ERROR job op=sync.nightly ref=7K3M-Q9TD ms=12 ok=true neg=-3 path=? frac=? empty=?"
+  },
+  {
+   "time": "2027-01-01T23:59:59.999Z",
+   "level": "DETAIL",
+   "event": "db.query",
+   "pairs": [
+    [
+     "rows",
+     0
+    ],
+    [
+     "flag",
+     false
+    ]
+   ],
+   "want": "2027-01-01T23:59:59.999Z DETAIL db.query rows=0 flag=false"
+  },
+  {
+   "time": "2027-01-01T09:30:00.000Z",
+   "level": "INFO",
+   "event": "bad event",
+   "pairs": [],
+   "want": "2027-01-01T09:30:00.000Z INFO ?"
+  },
+  {
+   "time": "2027-01-01T09:30:00.123Z",
+   "level": "WARN",
+   "event": "action",
+   "pairs": [
+    [
+     "v0",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "v1",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "v2",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "v3",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "v4",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "v5",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "v6",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "v7",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "v8",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "v9",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "v10",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "v11",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "v12",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "v13",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "v14",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "v15",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "v16",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "v17",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "v18",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ],
+    [
+     "v19",
+     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    ]
+   ],
+   "want": "2027-01-01T09:30:00.123Z WARN action v0=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx v1=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx v2=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx v3=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx v4=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx v5=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx v6=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx v7=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx v8=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx v9=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx v10=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx v11=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx v12=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx v13=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx v14=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx cut=1"
+  }
+ ],
+ "folding": [
+  {
+   "name": "job failures fold, list other numbers and write n= on flush",
+   "steps": [
+    {
+     "at": 0,
+     "call": "job_failed",
+     "op": "stt",
+     "ref": "AAAA-AAAA",
+     "cause": "stt.upstream",
+     "want_ref": "AAAA-AAAA"
+    },
+    {
+     "at": 1000,
+     "call": "job_failed",
+     "op": "stt",
+     "ref": "BBBB-BBBB",
+     "cause": "stt.upstream",
+     "want_ref": "AAAA-AAAA"
+    },
+    {
+     "at": 2000,
+     "call": "job_failed",
+     "op": "stt",
+     "ref": "AAAA-AAAA",
+     "cause": "stt.upstream",
+     "want_ref": "AAAA-AAAA"
+    },
+    {
+     "at": 3000,
+     "call": "job_failed",
+     "op": "stt",
+     "ref": "CCCC-CCCC",
+     "cause": "stt.upstream"
+    },
+    {
+     "at": 4000,
+     "call": "job_failed",
+     "op": "stt",
+     "ref": "DDDD-DDDD",
+     "cause": "stt.upstream"
+    },
+    {
+     "at": 5000,
+     "call": "job_failed",
+     "op": "stt",
+     "ref": "EEEE-EEEE",
+     "cause": "stt.upstream"
+    },
+    {
+     "at": 6000,
+     "call": "job_failed",
+     "op": "stt",
+     "ref": "FFFF-FFFF",
+     "cause": "stt.upstream"
+    },
+    {
+     "at": 7000,
+     "call": "job_failed",
+     "op": "stt",
+     "ref": "GGGG-GGGG",
+     "cause": "other"
+    },
+    {
+     "at": 8000,
+     "call": "flush"
+    }
+   ],
+   "want": [
+    "2027-01-01T09:30:00.000Z ERROR job op=stt ref=AAAA-AAAA cause=stt.upstream",
+    "2027-01-01T09:30:07.000Z ERROR job op=stt ref=GGGG-GGGG cause=other",
+    "2027-01-01T09:30:08.000Z ERROR job op=stt ref=AAAA-AAAA cause=stt.upstream n=6 refs=BBBB-BBBB,CCCC-CCCC,DDDD-DDDD,EEEE-EEEE more=1"
+   ]
+  },
+  {
+   "name": "a window that ended writes its summary before the next line",
+   "steps": [
+    {
+     "at": 0,
+     "call": "slow_action",
+     "op": "search",
+     "ref": "AAAA-AAAA",
+     "ms": 4000,
+     "pairs": [
+      [
+       "requests",
+       121
+      ]
+     ],
+     "want_ref": "AAAA-AAAA"
+    },
+    {
+     "at": 10000,
+     "call": "slow_action",
+     "op": "search",
+     "ref": "BBBB-BBBB",
+     "ms": 9000,
+     "pairs": [
+      [
+       "requests",
+       3
+      ]
+     ],
+     "want_ref": "BBBB-BBBB"
+    },
+    {
+     "at": 20000,
+     "call": "slow_action",
+     "op": "search",
+     "ref": "CCCC-CCCC",
+     "ms": 5000,
+     "pairs": []
+    },
+    {
+     "at": 60000,
+     "call": "job_recovered",
+     "op": "stt",
+     "ref": "",
+     "down_ms": 60000,
+     "failures": 3
+    },
+    {
+     "at": 61000,
+     "call": "slow_action",
+     "op": "search",
+     "ref": "DDDD-DDDD",
+     "ms": 3500,
+     "pairs": []
+    },
+    {
+     "at": 62000,
+     "call": "flush"
+    }
+   ],
+   "want": [
+    "2027-01-01T09:30:00.000Z WARN action op=search ref=AAAA-AAAA ms=4000 requests=121",
+    "2027-01-01T09:31:00.000Z WARN action op=search ref=AAAA-AAAA ms=9000 n=2 refs=BBBB-BBBB,CCCC-CCCC",
+    "2027-01-01T09:31:00.000Z INFO job op=stt event=recovered ms=60000 failures=3",
+    "2027-01-01T09:31:01.000Z WARN action op=search ref=DDDD-DDDD ms=3500"
+   ]
+  },
+  {
+   "name": "a failure without its own number takes the folding line's number",
+   "steps": [
+    {
+     "at": 0,
+     "call": "failed",
+     "op": "call.start",
+     "code": "internal",
+     "cause": "db.locked",
+     "ref": "AAAA-AAAA",
+     "want_ref": "AAAA-AAAA"
+    },
+    {
+     "at": 500,
+     "call": "failed",
+     "op": "call.start",
+     "code": "internal",
+     "cause": "db.locked",
+     "ref": "",
+     "want_ref": "AAAA-AAAA"
+    },
+    {
+     "at": 700,
+     "call": "failed",
+     "op": "",
+     "code": "internal",
+     "cause": "",
+     "ref": "BBBB-BBBB",
+     "want_ref": "BBBB-BBBB"
+    },
+    {
+     "at": 900,
+     "call": "job_finished",
+     "op": "import",
+     "ref": "CCCC-CCCC",
+     "ms": 1500,
+     "pairs": [
+      [
+       "files",
+       1200
+      ]
+     ]
+    },
+    {
+     "at": 1000,
+     "call": "started",
+     "version": "1.4.0"
+    },
+    {
+     "at": 2000,
+     "call": "stopped",
+     "reason": "signal"
+    }
+   ],
+   "want": [
+    "2027-01-01T09:30:00.000Z ERROR request op=call.start code=internal ref=AAAA-AAAA ms=0 cause=db.locked",
+    "2027-01-01T09:30:00.700Z ERROR request op=- code=internal ref=BBBB-BBBB ms=0",
+    "2027-01-01T09:30:00.900Z INFO job op=import event=finished ref=CCCC-CCCC ms=1500 files=1200",
+    "2027-01-01T09:30:01.000Z INFO service event=start version=1.4.0",
+    "2027-01-01T09:30:02.000Z ERROR request op=call.start code=internal ref=AAAA-AAAA cause=db.locked n=1",
+    "2027-01-01T09:30:02.000Z INFO service event=stop reason=signal"
+   ]
+  }
+ ],
+ "detail_state": {
+  "now": "2027-01-01T09:30:00Z",
+  "boot": "boot-1",
+  "declared": [
+   "db",
+   "ai",
+   "calls"
+  ],
+  "byte_limit": 8388608,
+  "cases": [
+   {
+    "name": "missing file",
+    "file": null,
+    "want": []
+   },
+   {
+    "name": "on",
+    "file": "{\"v\":1,\"on\":[\"db\",\"calls\"],\"until\":\"2027-01-01T09:45:00Z\",\"boot\":\"boot-1\",\"gen\":\"AAAA-AAAA\",\"used\":10}",
+    "want": [
+     "calls",
+     "db"
+    ]
+   },
+   {
+    "name": "undeclared ids are ignored",
+    "file": "{\"v\":1,\"on\":[\"db\",\"other\"],\"until\":\"2027-01-01T09:45:00Z\",\"boot\":\"boot-1\",\"gen\":\"AAAA-AAAA\"}",
+    "want": [
+     "db"
+    ]
+   },
+   {
+    "name": "until passed",
+    "file": "{\"v\":1,\"on\":[\"db\"],\"until\":\"2027-01-01T09:30:00Z\",\"boot\":\"boot-1\",\"gen\":\"AAAA-AAAA\"}",
+    "want": []
+   },
+   {
+    "name": "other boot",
+    "file": "{\"v\":1,\"on\":[\"db\"],\"until\":\"2027-01-01T09:45:00Z\",\"boot\":\"boot-0\",\"gen\":\"AAAA-AAAA\"}",
+    "want": []
+   },
+   {
+    "name": "byte limit reached",
+    "file": "{\"v\":1,\"on\":[\"db\"],\"until\":\"2027-01-01T09:45:00Z\",\"boot\":\"boot-1\",\"gen\":\"AAAA-AAAA\",\"used\":8388608}",
+    "want": []
+   },
+   {
+    "name": "other version",
+    "file": "{\"v\":2,\"on\":[\"db\"],\"until\":\"2027-01-01T09:45:00Z\",\"boot\":\"boot-1\"}",
+    "want": []
+   },
+   {
+    "name": "not JSON",
+    "file": "{\"v\":1,",
+    "want": []
+   },
+   {
+    "name": "empty on",
+    "file": "{\"v\":1,\"on\":[],\"boot\":\"boot-1\"}",
+    "want": []
+   }
+  ]
+ }
+}

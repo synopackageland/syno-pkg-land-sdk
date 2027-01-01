@@ -1,0 +1,721 @@
+// The App's server log, the same lines as the Go package serverlog
+// (docs/server-log.md): quiet on success, one line for a failure or a slow
+// action, detail categories an administrator switches on for 30 minutes,
+// and an error number the screen shows.
+//
+// A call formats its line in memory and hands it to a bounded buffer; it
+// never waits for the output and never blocks the event loop. An error's
+// text never reaches a line: only a cause class.
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { randomBytes } from 'node:crypto'
+import { createWriteStream, promises as fsp, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Writable } from 'node:stream'
+
+/** A line is at most this many bytes, newline included; a longer one ends in " cut=1". */
+export const MAX_LINE = 1024
+/** Identical failures within this window fold into the first line. */
+export const FOLD_WINDOW_MS = 60_000
+/** At most this many faults fold at a time. */
+export const FOLD_KEYS = 128
+/** A folded line lists at most this many other numbers in refs=. */
+export const MAX_FOLD_REFS = 4
+/** The header that carries a number between trusted processes. */
+export const REF_HEADER = 'X-Spl-Log-Ref'
+/** Categories stay on this long after an administrator switches them on. */
+export const DETAIL_DURATION_MS = 30 * 60_000
+/** The bytes one switch-on may write. */
+export const DEFAULT_DETAIL_BYTES = 8 << 20
+/** At most this many categories. */
+export const MAX_CATEGORIES = 16
+
+/** Standard detail category ids; the administrator panel labels them. */
+export const DEBUG = 'debug'
+export const PERFORMANCE = 'perf'
+export const DATABASE = 'db'
+export const OUTBOUND = 'outbound'
+export const AI = 'ai'
+
+/** Summary pairs: counts, durations, ids and codes only, never user content. */
+export type Pairs = Readonly<Record<string, unknown>>
+
+type Level = 'ERROR' | 'WARN' | 'INFO' | 'DETAIL'
+
+let clock: () => number = Date.now
+
+/** For tests: a fixed clock in milliseconds; undefined goes back to Date.now. */
+export function setClock(fn?: () => number): void {
+  clock = fn ?? Date.now
+}
+
+// ---- values ----
+
+function safeChar(c: number): boolean {
+  return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) ||
+    c === 46 || c === 95 || c === 58 || c === 47 || c === 64 || c === 43 || c === 45 || c === 44
+}
+
+/** Whether s is written as it is: 1 to 64 characters from [A-Za-z0-9._:/@+,-]; anything else is written as "?". */
+export function isToken(s: string): boolean {
+  if (s.length === 0 || s.length > 64) return false
+  for (let i = 0; i < s.length; i++) if (!safeChar(s.charCodeAt(i))) return false
+  return true
+}
+
+export function validKey(k: string): boolean {
+  return /^[a-z][a-z0-9_]{0,23}$/.test(k)
+}
+
+export function validCause(s: string): boolean {
+  return /^[a-z0-9_.-]{1,40}$/.test(s)
+}
+
+function value(v: unknown): string {
+  switch (typeof v) {
+    case 'string': return isToken(v) ? v : '?'
+    case 'number': return Number.isInteger(v) && Math.abs(v) < 1e21 ? String(v === 0 ? 0 : v) : '?'
+    case 'bigint': return String(v)
+    case 'boolean': return v ? 'true' : 'false'
+  }
+  if (v instanceof Error) return value(causeOf(v))
+  return '?'
+}
+
+class Line {
+  private buf: string
+  private cut = false
+  constructor(at: number, level: Level, event: string) {
+    this.buf = new Date(at).toISOString() + ' ' + level + ' ' + value(event)
+  }
+  add(key: string, v: unknown): void {
+    if (this.cut || !validKey(key)) return
+    const start = this.buf.length
+    this.buf += ' ' + key + '=' + value(v)
+    if (this.buf.length > MAX_LINE - 7) {
+      this.buf = this.buf.slice(0, start) + ' cut=1'
+      this.cut = true
+    }
+  }
+  pairs(p: Pairs | undefined): void {
+    if (p) for (const k of Object.keys(p)) this.add(k, p[k])
+  }
+  text(): string { return this.buf + '\n' }
+}
+
+/** For tests and the shared vectors: one line as it is written, without its newline. */
+export function formatLine(at: number, level: Level, event: string, pairs: ReadonlyArray<readonly [string, unknown]>): string {
+  const l = new Line(at, level, event)
+  for (const [k, v] of pairs) l.add(k, v)
+  return l.text().slice(0, -1)
+}
+
+// ---- output ----
+
+const SOFT_BOUND = 256 << 10
+const HARD_BOUND = 1 << 20
+
+let sink: Writable | undefined
+let dropped = 0
+let dropNote = false
+
+function out(): Writable {
+  if (!sink) {
+    // process.stderr on a pipe is synchronous on Linux; this stream writes
+    // on libuv's thread pool, so a stalled reader never blocks the loop.
+    const s = createWriteStream('', { fd: 2, autoClose: false, highWaterMark: 16 << 10 })
+    s.on('error', () => { /* the reader went away: lines are lost, the App goes on */ })
+    sink = s
+  }
+  return sink
+}
+
+/** Sends lines to stream instead of stderr; undefined goes back to stderr. For tests. */
+export function setOutput(stream?: Writable): void {
+  sink = stream
+  dropped = 0
+  dropNote = false
+}
+
+/** Lines dropped because the output was full, since the last note. */
+export function droppedLines(): number { return dropped }
+
+function write(text: string, level: Level): void {
+  const s = out()
+  const bound = level === 'ERROR' || level === 'WARN' ? HARD_BOUND : SOFT_BOUND
+  if (s.writableLength + text.length > bound || s.destroyed) {
+    dropped++
+    if (!dropNote && !s.destroyed) {
+      dropNote = true
+      s.once('drain', () => {
+        dropNote = false
+        const l = new Line(clock(), 'WARN', 'log')
+        l.add('event', 'dropped')
+        l.add('n', dropped)
+        dropped = 0
+        s.write(l.text())
+      })
+    }
+    return
+  }
+  s.write(text)
+}
+
+// ---- folding ----
+
+interface Fold {
+  key: string
+  level: Level
+  event: string
+  op: string
+  code: string
+  cause: string
+  ref: string
+  first: number
+  n: number
+  refs: string[]
+  more: number
+  dur: number
+  timer?: ReturnType<typeof setTimeout>
+}
+
+const folds = new Map<string, Fold>()
+let pending: string[] = []
+
+function foldKey(level: Level, event: string, op: string, code: string, cause: string): string {
+  return [level, event, op, code, cause].join('\u0000')
+}
+
+function hit(key: string, ref: string, now: number, dur: number): string | undefined {
+  const e = folds.get(key)
+  if (!e || now - e.first >= FOLD_WINDOW_MS) return undefined
+  e.n++
+  e.dur = Math.max(e.dur, dur)
+  if (!e.timer) {
+    // A quiet App writes nothing after this; the window's end writes the summary.
+    e.timer = setTimeout(() => expire(e), FOLD_WINDOW_MS - (now - e.first))
+    e.timer.unref?.()
+  }
+  if (ref !== '' && ref !== e.ref) {
+    if (e.refs.length < MAX_FOLD_REFS) e.refs.push(ref)
+    else e.more++
+  }
+  return e.ref
+}
+
+function active(key: string, now: number): string | undefined {
+  const e = folds.get(key)
+  return e && now - e.first < FOLD_WINDOW_MS ? e.ref : undefined
+}
+
+function open(level: Level, event: string, op: string, code: string, cause: string, ref: string, now: number, dur: number): void {
+  const key = foldKey(level, event, op, code, cause)
+  const old = folds.get(key)
+  if (old) close(old)
+  if (folds.size >= FOLD_KEYS) {
+    let oldest: Fold | undefined
+    for (const e of folds.values()) if (!oldest || e.first < oldest.first) oldest = e
+    if (oldest) close(oldest)
+  }
+  folds.set(key, { key, level, event, op, code, cause, ref, first: now, n: 0, refs: [], more: 0, dur })
+}
+
+function close(e: Fold): void {
+  if (e.timer) clearTimeout(e.timer)
+  folds.delete(e.key)
+  if (e.n > 0) pending.push(summary(e))
+}
+
+function summary(e: Fold): string {
+  const l = new Line(clock(), e.level, e.event)
+  l.add('op', e.op)
+  if (e.code !== '') l.add('code', e.code)
+  l.add('ref', e.ref)
+  if (e.cause !== '') l.add('cause', e.cause)
+  if (e.dur > 0) l.add('ms', e.dur)
+  l.add('n', e.n)
+  if (e.refs.length > 0) l.add('refs', e.refs.join(','))
+  if (e.more > 0) l.add('more', e.more)
+  return l.text()
+}
+
+function writePending(): void {
+  const lines = pending
+  pending = []
+  for (const text of lines) write(text, text.includes(' ERROR ') ? 'ERROR' : 'WARN')
+}
+
+function expire(e: Fold): void {
+  if (folds.get(e.key) !== e) return
+  close(e)
+  writePending()
+}
+
+function emit(l: Line, level: Level): number {
+  const now = clock()
+  for (const e of folds.values()) if (now - e.first >= FOLD_WINDOW_MS) close(e)
+  writePending()
+  const text = l.text()
+  write(text, level)
+  return text.length
+}
+
+/** Writes the folded lines that are still open. stopped() calls it. */
+export function flush(): void {
+  for (const e of folds.values()) close(e)
+  writePending()
+}
+
+// ---- numbers ----
+
+const REF_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+const REF_PATTERN = /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/
+
+/** A fresh error number: two groups of four from Crockford's base 32, 40 random bits. */
+export function newRef(): string {
+  const b = randomBytes(8)
+  let s = ''
+  for (let i = 0; i < 8; i++) {
+    if (i === 4) s += '-'
+    s += REF_ALPHABET[b[i]! & 31]
+  }
+  return s
+}
+
+/** The number when s has exactly the format newRef makes, else undefined. Only for a trusted caller's value, never a browser's. */
+export function parseRef(s: unknown): string | undefined {
+  return typeof s === 'string' && REF_PATTERN.test(s) ? s : undefined
+}
+
+const refs = new AsyncLocalStorage<string>()
+
+/** Runs fn with ref as the number of every line it writes (also after awaits). An invalid ref is ignored. */
+export function withRef<T>(ref: string | undefined, fn: () => T): T {
+  const r = parseRef(ref)
+  return r ? refs.run(r, fn) : fn()
+}
+
+/** The number of the surrounding withRef, else ''. */
+export function refOf(): string {
+  return refs.getStore() ?? ''
+}
+
+// ---- causes ----
+
+const CAUSE = Symbol.for('synopkgland.serverlog.cause')
+
+/**
+ * Attaches a safe cause to err for its failure line: 1 to 40 characters from
+ * [a-z0-9_.-] naming a class, never a value ("db.locked", "stt.upstream").
+ * An invalid cause becomes "app". Returns err.
+ */
+export function cause<T>(err: T, c: string): T {
+  if (err === null || err === undefined) return err
+  const name = validCause(c) ? c : 'app'
+  if (typeof err === 'object' || typeof err === 'function') {
+    Object.defineProperty(err, CAUSE, { value: name, configurable: true, enumerable: false })
+    return err
+  }
+  const e = new Error('error')
+  Object.defineProperty(e, CAUSE, { value: name, configurable: true, enumerable: false })
+  return e as T
+}
+
+const ERRNO = new Set(['ENOSPC', 'EACCES', 'EPERM', 'ENOENT', 'EIO', 'EROFS', 'EEXIST', 'ENOTDIR', 'EISDIR', 'EMFILE', 'ENFILE', 'EPIPE', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EAGAIN'])
+
+function chain(err: unknown): object[] {
+  const out: object[] = []
+  let e = err
+  while (e !== null && typeof e === 'object' && out.length < 8 && !out.includes(e)) {
+    out.push(e)
+    e = (e as { cause?: unknown }).cause
+  }
+  return out
+}
+
+function classify(e: object): string | undefined {
+  const name = (e as { name?: unknown }).name
+  const code = (e as { code?: unknown }).code
+  if (name === 'AbortError') return 'canceled'
+  if (name === 'TimeoutError') return 'deadline'
+  if (typeof code === 'string') {
+    if (ERRNO.has(code)) return code.toLowerCase()
+    if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || code === 'EHOSTUNREACH' || code === 'ENETUNREACH') return 'net'
+    if (/^UND_ERR_.*TIMEOUT$/.test(code)) return 'net_timeout'
+    if (code.startsWith('UND_ERR_')) return 'net'
+    if (code === 'ERR_STREAM_PREMATURE_CLOSE') return 'eof'
+    if (/^E[A-Z]+$/.test(code) && typeof (e as { errno?: unknown }).errno === 'number') return 'errno'
+  }
+  if (e instanceof SyntaxError) return 'json'
+  return undefined
+}
+
+/**
+ * The cause written for err: the one cause() attached (anywhere in its
+ * .cause chain), else a class from its type and code, never its text:
+ * "canceled", "deadline", an errno name ("enospc", "econnrefused"),
+ * "errno", "net", "net_timeout", "eof", "json"; else "error". '' for none.
+ */
+export function causeOf(err: unknown): string {
+  if (err === null || err === undefined) return ''
+  const list = chain(err)
+  for (const e of list) {
+    const c = (e as { [CAUSE]?: unknown })[CAUSE]
+    if (typeof c === 'string') return c
+  }
+  for (const e of list) {
+    const c = classify(e)
+    if (c) return c
+  }
+  return 'error'
+}
+
+// ---- lines ----
+
+/**
+ * Writes a request failure line for a server that answers through its own
+ * protocol (an aiohttp or Node web server behind the gateway): op is the
+ * method ("" written as "-"), code the error code, errOrCause a cause token
+ * or an error (its class). It uses refOf() or the number of the identical
+ * line folding now or a fresh one, folds like Go's, and returns the number
+ * for the error body.
+ */
+export function failed(op: string, code: string, errOrCause?: unknown): string {
+  const c = typeof errOrCause === 'string' ? errOrCause : causeOf(errOrCause)
+  const o = op === '' ? '-' : op
+  const now = clock()
+  const key = foldKey('ERROR', 'request', o, code, c)
+  let ref = refOf()
+  if (ref === '') ref = active(key, now) ?? newRef()
+  if (hit(key, ref, now, 0) !== undefined) return ref
+  const l = new Line(now, 'ERROR', 'request')
+  l.add('op', o)
+  l.add('code', code)
+  l.add('ref', ref)
+  l.add('ms', 0)
+  if (c !== '') l.add('cause', c)
+  open('ERROR', 'request', o, code, c, ref, now, 0)
+  emit(l, 'ERROR')
+  return ref
+}
+
+/** The failure line of a job or other work outside a request; repeats fold. Returns the number. */
+export function jobFailed(job: string, err: unknown): string {
+  const ref0 = refOf()
+  const c = causeOf(err)
+  const now = clock()
+  const key = foldKey('ERROR', 'job', job, '', c)
+  const adopted = hit(key, ref0, now, 0)
+  if (adopted !== undefined) return adopted
+  const ref = ref0 || newRef()
+  const l = new Line(now, 'ERROR', 'job')
+  l.add('op', job)
+  l.add('ref', ref)
+  l.add('cause', c)
+  open('ERROR', 'job', job, '', c, ref, now, 0)
+  emit(l, 'ERROR')
+  return ref
+}
+
+/** One INFO line when a job works again after failures. */
+export function jobRecovered(job: string, downMs: number, failures: number): void {
+  const l = new Line(clock(), 'INFO', 'job')
+  l.add('op', job)
+  l.add('event', 'recovered')
+  const ref = refOf()
+  if (ref !== '') l.add('ref', ref)
+  l.add('ms', Math.trunc(downMs))
+  l.add('failures', failures)
+  emit(l, 'INFO')
+}
+
+/** The one summary line when a large job ends: its duration and pairs such as {files: 1200}. */
+export function jobFinished(job: string, ms: number, pairs?: Pairs): void {
+  const l = new Line(clock(), 'INFO', 'job')
+  l.add('op', job)
+  l.add('event', 'finished')
+  const ref = refOf()
+  if (ref !== '') l.add('ref', ref)
+  l.add('ms', Math.trunc(ms))
+  l.pairs(pairs)
+  emit(l, 'INFO')
+}
+
+/**
+ * One always-on WARN line for an action made of many quick steps that took
+ * longer than the App's own limit in total. Repeats of op fold. Returns the
+ * number.
+ */
+export function slowAction(op: string, ms: number, pairs?: Pairs): string {
+  const ref0 = refOf()
+  const took = Math.trunc(ms)
+  const now = clock()
+  const key = foldKey('WARN', 'action', op, '', '')
+  const kept = hit(key, ref0, now, took)
+  if (kept !== undefined) return ref0 || kept
+  const ref = ref0 || newRef()
+  const l = new Line(now, 'WARN', 'action')
+  l.add('op', op)
+  l.add('ref', ref)
+  l.add('ms', took)
+  l.pairs(pairs)
+  open('WARN', 'action', op, '', '', ref, now, took)
+  emit(l, 'WARN')
+  return ref
+}
+
+/** One line when something works again after a fault: what (a token), how long it was down, after how many failures. */
+export function recovered(what: string, downMs: number, failures: number): void {
+  const l = new Line(clock(), 'INFO', 'recovered')
+  l.add('what', what)
+  l.add('ms', Math.trunc(downMs))
+  l.add('failures', failures)
+  emit(l, 'INFO')
+}
+
+/** The one success line of a service start. */
+export function started(version: string): void {
+  const l = new Line(clock(), 'INFO', 'service')
+  l.add('event', 'start')
+  l.add('version', version)
+  emit(l, 'INFO')
+}
+
+/**
+ * Writes the open folded lines and the stop line, then waits (at most 2 s)
+ * until the output has taken them.
+ */
+export function stopped(reason: string): Promise<void> {
+  flush()
+  const l = new Line(clock(), 'INFO', 'service')
+  l.add('event', 'stop')
+  l.add('reason', reason)
+  emit(l, 'INFO')
+  return drained(2000)
+}
+
+function drained(ms: number): Promise<void> {
+  const s = out()
+  if (s.writableLength === 0) return Promise.resolve()
+  return new Promise((resolve) => {
+    const t = setTimeout(done, ms)
+    t.unref?.()
+    function done(): void {
+      clearTimeout(t)
+      s.off('drain', check)
+      resolve()
+    }
+    function check(): void {
+      if (s.writableLength === 0) done()
+    }
+    s.on('drain', check)
+    // A write smaller than the high-water mark never emits drain.
+    s.write('', done)
+  })
+}
+
+// ---- detail categories ----
+
+export interface CategorySpec {
+  /** [a-z][a-z0-9_]{0,23}; the standard ids where they fit. */
+  id: string
+  /** UI locale to checkbox label; "en" is required for an id that is not standard. */
+  label?: Readonly<Record<string, string>>
+}
+
+const STANDARD = new Set([DEBUG, PERFORMANCE, DATABASE, OUTBOUND, AI])
+
+interface State {
+  on: string[]
+  until: number // 0: none
+  boot: string
+  gen: string
+  used: number
+}
+
+const OFF: State = { on: [], until: 0, boot: '', gen: '', used: 0 }
+
+/** Reads detail.json as Go does; anything invalid is all off. */
+export function parseState(raw: string | undefined): State {
+  if (raw === undefined) return OFF
+  try {
+    const s = JSON.parse(raw) as Record<string, unknown>
+    if (s === null || typeof s !== 'object' || s.v !== 1) return OFF
+    const on = Array.isArray(s.on) ? s.on.filter((x): x is string => typeof x === 'string') : []
+    const until = typeof s.until === 'string' ? Date.parse(s.until) : NaN
+    return {
+      on,
+      until: Number.isFinite(until) ? until : 0,
+      boot: typeof s.boot === 'string' ? s.boot : '',
+      gen: typeof s.gen === 'string' ? s.gen : '',
+      used: typeof s.used === 'number' && s.used > 0 ? s.used : 0,
+    }
+  } catch {
+    return OFF
+  }
+}
+
+/** One declared category. on is one property read. */
+export class Detail {
+  /** Whether the category is switched on. Guard each line with it. */
+  on = false
+  constructor(readonly id: string, private readonly details: Details) {}
+
+  /**
+   * Writes one DETAIL line "<id>.<event>" with refOf() and the pairs, when on.
+   * Pass counts, durations, ids and codes only.
+   */
+  line(event: string, pairs?: Pairs): void {
+    if (!this.on) return
+    const l = new Line(clock(), 'DETAIL', this.id + '.' + event)
+    const ref = refOf()
+    if (ref !== '') l.add('ref', ref)
+    l.pairs(pairs)
+    this.details.count(emit(l, 'DETAIL'))
+  }
+}
+
+/** An App's declared categories; they follow <dir>/detail.json. */
+export class Details {
+  private readonly list: Detail[] = []
+  private readonly byId = new Map<string, Detail>()
+  private dir = ''
+  private boot = ''
+  private sig = ''
+  private cur: State = OFF
+  private base = 0
+  private used = 0
+  private offGen: string | undefined // switched off here at the byte limit
+  private wasOn = false
+  private timer: ReturnType<typeof setInterval> | undefined
+  private checking = false
+  byteLimit = DEFAULT_DETAIL_BYTES
+
+  constructor(categories: readonly CategorySpec[]) {
+    if (categories.length > MAX_CATEGORIES) throw new Error('serverlog: too many detail categories')
+    for (const c of categories) {
+      if (!validKey(c.id)) throw new Error('serverlog: invalid detail category id ' + JSON.stringify(c.id))
+      if (this.byId.has(c.id)) throw new Error('serverlog: detail category declared twice: ' + c.id)
+      if (!STANDARD.has(c.id) && !c.label?.['en']) throw new Error('serverlog: detail category ' + c.id + ' needs an en label')
+      const d = new Detail(c.id, this)
+      this.list.push(d)
+      this.byId.set(c.id, d)
+    }
+  }
+
+  /** The declared category id; an undeclared id throws. */
+  category(id: string): Detail {
+    const d = this.byId.get(id)
+    if (!d) throw new Error('serverlog: detail category not declared: ' + id)
+    return d
+  }
+
+  /**
+   * Follows <dir>/detail.json: a stat every two seconds off the event loop,
+   * a read only when it changed. Without dir it uses
+   * SYNOPKGLAND_SERVERLOG_DIR; without either the categories stay off.
+   * Resolves after the first read.
+   */
+  open(dir: string | undefined = process.env['SYNOPKGLAND_SERVERLOG_DIR']): Promise<void> {
+    if (!dir) return Promise.resolve()
+    this.dir = dir
+    try {
+      this.boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()
+    } catch {
+      this.boot = ''
+    }
+    this.sig = ''
+    if (!this.timer) {
+      this.timer = setInterval(() => { void this.check() }, 2000)
+      this.timer.unref?.()
+    }
+    return this.check()
+  }
+
+  /** Stops following the file. */
+  close(): void {
+    if (this.timer) clearInterval(this.timer)
+    this.timer = undefined
+  }
+
+  /** For tests and the shared vectors: the boot id this process compares with. */
+  setBoot(boot: string): void {
+    this.boot = boot
+  }
+
+  /** Reads the file when it changed and switches off what ran out. */
+  async check(): Promise<void> {
+    if (this.checking || this.dir === '') return
+    this.checking = true
+    try {
+      const path = join(this.dir, 'detail.json')
+      const st = await fsp.stat(path).catch(() => undefined)
+      const sig = st ? `${st.ino}:${st.size}:${st.mtimeMs}` : 'none'
+      if (sig !== this.sig) {
+        let raw: string | undefined
+        let again = false
+        if (st && st.size <= 64 << 10) raw = await fsp.readFile(path, 'utf8').catch(() => { again = true; return undefined })
+        this.apply(parseState(raw))
+        this.sig = again ? '' : sig
+      }
+      this.evaluate()
+    } finally {
+      this.checking = false
+    }
+  }
+
+  /** Makes s the state of this process. For tests: applies a state without a file. */
+  apply(s: State): void {
+    const on = s.on.filter((id) => this.byId.has(id))
+    if (s.gen !== this.cur.gen || on.length === 0) {
+      this.used = 0
+      this.offGen = undefined
+    }
+    this.cur = { ...s, on }
+    this.base = s.used
+    this.wasOn = false
+    this.evaluate(false)
+  }
+
+  private offReason(): string {
+    const s = this.cur
+    if (s.on.length === 0) return 'admin'
+    if (this.boot !== '' && s.boot !== '' && s.boot !== this.boot) return 'restart'
+    if (s.until !== 0 && clock() >= s.until) return 'expired'
+    if (this.offGen === s.gen || this.base + this.used >= this.byteLimit) return 'bytes'
+    return ''
+  }
+
+  private evaluate(note = true): void {
+    const reason = this.offReason()
+    const set = new Set(reason === '' ? this.cur.on : [])
+    for (const d of this.list) d.on = set.has(d.id)
+    if (reason !== '' && reason !== 'admin' && note && this.wasOn) {
+      const l = new Line(clock(), 'INFO', 'detail')
+      l.add('event', 'off')
+      l.add('reason', reason)
+      emit(l, 'INFO')
+    }
+    this.wasOn = reason === ''
+  }
+
+  /** @internal Adds the bytes of one detail line; switches off here at the limit. */
+  count(n: number): void {
+    this.used += n
+    if (this.base + this.used >= this.byteLimit) {
+      this.offGen = this.cur.gen
+      this.evaluate()
+    }
+  }
+}
+
+/** Declares the App's detail categories once, at startup; a mistake throws. */
+export function declare(categories: readonly CategorySpec[]): Details {
+  return new Details(categories)
+}
+
+/** For tests: forgets open folds. */
+export function reset(): void {
+  for (const e of folds.values()) if (e.timer) clearTimeout(e.timer)
+  folds.clear()
+  pending = []
+}
