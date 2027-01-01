@@ -239,9 +239,10 @@ func entryHandlerWithAvailability(cfg Config, preflight func() error, shares fun
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		target := scheme + "://" + net.JoinHostPort(host, strconv.Itoa(port)) + "/"
-		if cfg.IngressPath != "" {
-			target = requestOrigin(r) + cfg.IngressPath
+		// Path ingress has no port of its own: the DSM origin and the path.
+		target := requestOrigin(r) + cfg.IngressPath
+		if cfg.IngressPath == "" {
+			target = scheme + "://" + net.JoinHostPort(host, strconv.Itoa(port)) + "/"
 		}
 		// DSM's classless URL launcher forwards launchParam as query values.
 		// Reuse #37's bounded transaction/port resume without injecting a script

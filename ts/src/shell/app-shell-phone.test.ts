@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {afterEach,expect,expectTypeOf,test,vi} from 'vitest'
 import {createApp,h,nextTick,ref} from 'vue'
-import {AppRoot,AppTabBar,type DropdownMenuEntry} from '@synopackageland/ui'
+import {AppRoot,AppTabBar,Button,Form,FormActions,type DropdownMenuEntry} from '@synopackageland/ui'
 import AppShell from './AppShell.vue'
 
 const pages=[{id:'home',title:'Home'},{id:'logs',title:'Logs'}]
@@ -150,5 +150,30 @@ test.each([false,true])('footer and denied scopes read the app-local phone signa
   app.mount(root);await settle()
   if(!denied){root.querySelector<HTMLButtonElement>('[data-ui-mobile-menu]')!.click();await settle()}
   expect(document.querySelector('[data-phone-slot]')?.textContent).toBe('true')
+ }finally{app.unmount();root.remove();vi.unstubAllGlobals()}
+})
+
+// A page with only a sticky FormActions at the bottom: the shell's own page
+// actions wrapper stays empty and claims no top bar; real page actions do.
+test.each([false,true])('a phone page with only sticky FormActions has no top bar; real page actions keep it (actions=%s)',async withActions=>{
+ viewport(390,true)
+ const root=document.createElement('div');document.body.append(root)
+ const app=createApp({render:()=>h(AppShell,{appRoot:true,locale:'en',pages,modelValue:'home'},{
+  tabbar:({page:current}:{page:string})=>h(AppTabBar,{items,modelValue:current}),
+  default:()=>h(Form,null,{default:()=>[h('p','Fields'),h(FormActions,{sticky:true},{default:()=>h(Button,{type:'submit',variant:'primary'},()=>'Save')})]}),
+  ...(withActions?{actions:()=>h('button',{'data-page-action':''},'Refresh')}:{}),
+ })})
+ try{
+  app.mount(root);await settle();await settle()
+  const bar=root.querySelector('[data-ui-mobile-navigation]:not([hidden])')
+  if(withActions){
+   expect(bar?.querySelector('[data-page-action]')?.textContent).toBe('Refresh')
+  }else{
+   expect(bar).toBeNull()
+  }
+  // The sticky actions stay at the bottom of the page.
+  const save=Array.from(root.querySelectorAll('button')).find(b=>b.textContent==='Save')
+  expect(save?.closest('[data-ui-mobile-navigation]')).toBeNull()
+  expect(save?.closest('main')).not.toBeNull()
  }finally{app.unmount();root.remove();vi.unstubAllGlobals()}
 })

@@ -19,6 +19,43 @@ const (
 	serverLogDirectory = "serverlog"
 )
 
+// ServerLogFileTarget is where a service that runs as the package account
+// appends its server log lines: /var/packages/<package>/target/compose/log,
+// read-write. The CLI ships that folder in the package payload (it exists
+// before the containers start, on a clean install too, when neither
+// SYNOPKG_PKGVAR nor the var folder does yet) and on an upgrade copies the
+// old log to <var>/serverlog/server.log, which DSM's Support Center
+// collects. ServerLogFileEnv names it for the Go, Node and Python serverlog
+// packages, which then also append every line there.
+const (
+	ServerLogFileTarget = "/synopkgland/log"
+	ServerLogFileEnv    = "SYNOPKGLAND_SERVERLOG_KEEP"
+	serverLogFileDir    = "log"
+)
+
+func serverLogFileSource(pkg string) string {
+	return "/var/packages/" + pkg + "/target/compose/" + serverLogFileDir
+}
+
+// addServerLogFile gives a service the server log file's directory. A
+// container-root service binds no host directory and keeps only its output.
+// The prepare step needs nothing for it: the folder is in the payload.
+func addServerLogFile(pkg string, s *types.ServiceConfig, rootContainer bool) error {
+	source := serverLogFileSource(pkg)
+	for _, m := range s.Volumes {
+		if m.Target == "/synopkgland" || m.Target == ServerLogFileTarget || strings.HasPrefix(m.Target, ServerLogFileTarget+"/") ||
+			m.Source == source || strings.HasPrefix(m.Source, source+"/") {
+			return problem("COMPOSE_SERVER_LOG_INVALID", "%s mounts %s:%s, which the SDK reserves for the server log file", s.Name, m.Source, m.Target)
+		}
+	}
+	if rootContainer {
+		return nil
+	}
+	s.Volumes = append(s.Volumes, types.ServiceVolumeConfig{Type: "bind", Source: source, Target: ServerLogFileTarget, Bind: &types.ServiceVolumeBind{CreateHostPath: false}})
+	setEnv(s, ServerLogFileEnv, ServerLogFileTarget)
+	return nil
+}
+
 func serverLogSource(pkg string) string {
 	return "/var/packages/" + pkg + "/target/compose/" + serverLogDirectory
 }

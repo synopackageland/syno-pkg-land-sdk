@@ -235,5 +235,179 @@ class ForkTest(unittest.TestCase):
         self.assertFalse(any("op=parent" in line for line in lines), "the child inherited the parent's folds")
 
 
+FORKSERVER_CHILD = r"""
+import sys
+sys.path.insert(0, sys.argv[1])
+if sys.argv[3:4] == ["multiprocessing-first"]:
+    import multiprocessing
+from synopkgland_app import serverlog
+import multiprocessing
+
+
+def work():
+    serverlog.started("1.0.0", program="agent")
+    serverlog.job_failed("once", Exception("secret text"))
+    serverlog.job_failed("twice", Exception("x"))
+    serverlog.job_failed("twice", Exception("x"))
+
+
+if __name__ == "__main__":
+    ctx = multiprocessing.get_context(sys.argv[2])
+    p = ctx.Process(target=work)
+    p.start()
+    p.join()
+    sys.exit(p.exitcode)
+"""
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "needs forkserver")
+class ExitWithoutAtexitTest(unittest.TestCase):
+    def test_a_multiprocessing_child_that_returns_writes_its_lines(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            script = os.path.join(tmp, "child.py")
+            with open(script, "w") as f:
+                f.write(FORKSERVER_CHILD)
+            # serverlog first: it registers in the fork child hook, not at import.
+            for method, order in (("forkserver", "multiprocessing-first"), ("spawn", "multiprocessing-first"),
+                                  ("fork", "multiprocessing-first"), ("fork", "serverlog-first"),
+                                  ("forkserver", "serverlog-first"), ("spawn", "serverlog-first")):
+                with self.subTest(method=method, order=order):
+                    run = subprocess.run([sys.executable, "-I", script, os.path.join(HERE, ".."), method, order],
+                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60, cwd=tmp)
+                    lines = run.stderr.decode().splitlines()
+                    self.assertEqual(run.returncode, 0, lines)
+                    self.assertTrue(any(" INFO service event=start prog=agent version=1.0.0" in x for x in lines), lines)
+                    self.assertTrue(any(" ERROR job op=once " in x for x in lines), lines)
+                    # The second failure only folded: the exit writes its summary.
+                    self.assertTrue(any(" ERROR job op=twice " in x and x.endswith(" n=1") for x in lines), lines)
+                    self.assertFalse(any("secret" in x for x in lines), lines)
+
+
+class ImportCostTest(unittest.TestCase):
+    def test_importing_serverlog_leaves_multiprocessing_out(self):
+        import subprocess
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from synopkgland_app import serverlog; "
+                "print(sorted(m for m in sys.modules if m.startswith('multiprocessing')))")
+        run = subprocess.run([sys.executable, "-I", "-c", code, os.path.join(HERE, "..")],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        self.assertEqual(run.stdout.decode().strip(), "[]", run.stderr.decode())
+
+
+class FlushTest(unittest.TestCase):
+    def test_flush_with_timeout_writes_open_folds_and_waits(self):
+        out = Collect()
+        serverlog.set_output(out)
+        try:
+            serverlog.job_failed("f", Exception("x"))
+            serverlog.job_failed("f", Exception("x"))
+            self.assertTrue(serverlog.flush(timeout=1.0))
+            lines = out.lines()
+            self.assertEqual(len(lines), 2, lines)
+            self.assertTrue(lines[1].endswith(" n=1"), lines)
+            self.assertTrue(serverlog.flush())
+        finally:
+            serverlog.set_output()
+            serverlog._reset()
+
+
+class LineFieldsTest(unittest.TestCase):
+    def test_failed_without_a_duration_writes_no_ms_and_started_names_the_program(self):
+        out = Collect()
+        serverlog.set_output(out)
+        try:
+            serverlog.failed("call.start", "internal", "db.locked")
+            serverlog.failed("call.start", "internal", "db.locked")
+            serverlog.started("1.4.0", program="worker")
+            serverlog.stopped("signal")
+            serverlog.started("1.4.0")
+            serverlog.stopped("signal", program="agent")
+            lines = out.lines()
+        finally:
+            serverlog.set_output()
+            serverlog._reset()
+        self.assertFalse(any(" ms=" in x for x in lines), lines)
+        self.assertIn(" INFO service event=start prog=worker version=1.4.0", lines[1])
+        self.assertTrue(lines[2].endswith(" n=1"), lines)
+        self.assertIn(" INFO service event=stop prog=worker reason=signal", lines[3])
+        self.assertTrue(lines[4].endswith(" INFO service event=start version=1.4.0"), lines)
+        self.assertIn(" INFO service event=stop prog=agent reason=signal", lines[5])
+
+
+KEEP_WRITER = r"""
+import sys
+sys.path.insert(0, sys.argv[1])
+from synopkgland_app import serverlog
+for i in range(int(sys.argv[2])):
+    serverlog.job_failed("p%s.%d" % (sys.argv[3], i), Exception("x"))
+serverlog.stopped("done")
+"""
+
+
+class KeepFileTest(unittest.TestCase):
+    def test_lines_also_go_to_the_kept_server_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = os.path.join(tmp, "serverlog")
+            os.mkdir(d, 0o700)
+            out = Collect()
+            serverlog.set_output(out)
+            serverlog._set_keep(d)
+            try:
+                serverlog.job_failed("kept", Exception("x"))
+                self.assertTrue(serverlog.flush(timeout=2))
+            finally:
+                serverlog._set_keep(None)
+                serverlog.set_output()
+                serverlog._reset()
+            path = os.path.join(d, "server.log")
+            with open(path) as f:
+                kept = f.read().splitlines()
+            self.assertEqual(kept, out.lines())
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+
+    def test_never_through_a_link_and_rotation_keeps_one_old_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = os.path.join(tmp, "serverlog")
+            os.mkdir(d, 0o700)
+            target = os.path.join(tmp, "elsewhere")
+            with open(target, "w"):
+                pass
+            os.symlink(target, os.path.join(d, "server.log"))
+            serverlog._append_kept(d, b"2027-01-01T09:30:00.000Z INFO x\n")
+            self.assertEqual(os.path.getsize(target), 0)
+            os.remove(os.path.join(d, "server.log"))
+            with open(os.path.join(d, "server.log"), "wb") as f:
+                f.write(b"x" * (serverlog.MAX_LOG_FILE - 10) + b"\n")
+            serverlog._append_kept(d, b"2027-01-01T09:30:00.000Z INFO after\n")
+            with open(os.path.join(d, "server.log"), "rb") as f:
+                self.assertEqual(f.read(), b"2027-01-01T09:30:00.000Z INFO after\n")
+            self.assertEqual(os.path.getsize(os.path.join(d, "server.log.1")), serverlog.MAX_LOG_FILE - 9)
+
+    def test_several_processes_append_whole_lines(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            d = os.path.join(tmp, "serverlog")
+            os.mkdir(d, 0o700)
+            script = os.path.join(tmp, "writer.py")
+            with open(script, "w") as f:
+                f.write(KEEP_WRITER)
+            env = dict(os.environ, SYNOPKGLAND_SERVERLOG_KEEP=d)
+            procs = [subprocess.Popen([sys.executable, "-I", script, os.path.join(HERE, ".."), "5000", str(n)],
+                                      env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=tmp)
+                     for n in range(4)]
+            for p in procs:
+                self.assertEqual(p.wait(60), 0)
+            lines = []
+            for name in ("server.log.1", "server.log"):
+                path = os.path.join(d, name)
+                if os.path.exists(path):
+                    with open(path) as f:
+                        lines += f.read().splitlines()
+            self.assertGreater(os.path.getsize(os.path.join(d, "server.log.1")), serverlog.MAX_LOG_FILE // 2)
+            self.assertLessEqual(os.path.getsize(os.path.join(d, "server.log")), serverlog.MAX_LOG_FILE + 4 * 1024)
+            for line in lines:
+                self.assertRegex(line, r"^\d{4}-\d\d-\d\dT[0-9:.]+Z (ERROR job op=p\d\.\d+ ref=\S+ cause=error|INFO service event=stop reason=done)$")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -32,12 +32,24 @@ export declare function validKey(k: string): boolean;
 export declare function validCause(s: string): boolean;
 /** For tests and the shared vectors: one line as it is written, without its newline. */
 export declare function formatLine(at: number, level: Level, event: string, pairs: ReadonlyArray<readonly [string, unknown]>): string;
+/** server.log moves to server.log.1 past this size (one old file). */
+export declare const MAX_LOG_FILE: number;
+/** The directory whose server.log also gets every line; the SDK's Compose plan sets it. */
+export declare const KEEP_ENV = "SYNOPKGLAND_SERVERLOG_KEEP";
+/** For tests: also append to <dir>/server.log; undefined goes back to SYNOPKGLAND_SERVERLOG_KEEP. */
+export declare function setKeep(dir?: string): void;
 /** Sends lines to stream instead of stderr; undefined goes back to stderr. For tests. */
 export declare function setOutput(stream?: Writable): void;
 /** Lines dropped because the output was full, since the last note. */
 export declare function droppedLines(): number;
-/** Writes the folded lines that are still open. stopped() calls it. */
+/**
+ * Writes the folded lines that are still open. With ms it also resolves once
+ * the queued lines are written, at most ms later (as drained(ms)): a process
+ * that ends without its 'exit' event (a worker killed by its parent) awaits
+ * it first. stopped() calls it.
+ */
 export declare function flush(): void;
+export declare function flush(ms: number): Promise<void>;
 /** A fresh error number: two groups of four from Crockford's base 32, 40 random bits. */
 export declare function newRef(): string;
 /** The number when s has exactly the format newRef makes, else undefined. Only for a trusted caller's value, never a browser's. */
@@ -91,13 +103,23 @@ export declare function jobFinished(job: string, ms: number, pairs?: Pairs): voi
 export declare function slowAction(op: string, ms: number, pairs?: Pairs): string;
 /** One line when something works again after a fault: what (a token), how long it was down, after how many failures. */
 export declare function recovered(what: string, downMs: number, failures: number): void;
-/** The one success line of a service start. */
-export declare function started(version: string): void;
+/** Names the program in its start and stop lines (prog=). */
+export interface ServiceOptions {
+    /** A token such as "agent", for an App with more than one program (two services in one container). */
+    program?: string;
+}
+/**
+ * The one success line of a service start. An App with more than one program
+ * names this one: started(VERSION, {program: 'agent'}) writes prog=agent,
+ * and stopped() names it too.
+ */
+export declare function started(version: string, opts?: ServiceOptions): void;
 /**
  * Writes the open folded lines and the stop line, then waits (at most 2 s)
- * until the output has taken them.
+ * until the output has taken them. The line names opts.program, else the one
+ * started() was given.
  */
-export declare function stopped(reason: string): Promise<void>;
+export declare function stopped(reason: string, opts?: ServiceOptions): Promise<void>;
 /** Resolves once the queued lines are written, at most ms later. */
 export declare function drained(ms: number): Promise<void>;
 export interface CategorySpec {

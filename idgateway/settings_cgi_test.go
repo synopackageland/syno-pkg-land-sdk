@@ -341,3 +341,19 @@ func TestSettingsSingleOriginAcceptsAnExplicitPort(t *testing.T) {
 		t.Fatalf("%+v", e)
 	}
 }
+
+func TestSettingsLANAddressForEachIngressKind(t *testing.T) {
+	h := settingsFixture(t)
+	h.Config.Listen = Listen{}
+	h.Config.NativeIngress = true
+	h.Config.IngressPath = "/fixture/"
+	w := settingsPost(h, url.Values{"SynoToken": {"tok"}}, "https://nas.example:5001", "id=s1", "en")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "<dd>https://nas.example:5001/fixture/</dd>") || strings.Contains(w.Body.String(), ":0<") {
+		t.Fatal("path ingress", w.Code, w.Body)
+	}
+	h.Config.IngressPath = ""
+	w = settingsPost(h, url.Values{"SynoToken": {"tok"}}, "https://nas.example:5001", "id=s1", "en")
+	if w.Code != 200 || strings.Contains(w.Body.String(), ":0<") || strings.Contains(w.Body.String(), "Local address") {
+		t.Fatal("no local address", w.Code, w.Body)
+	}
+}

@@ -1,0 +1,29 @@
+# The Python App SDK as a package, for a container App's own image:
+#   pip install "synopkgland-app @ git+https://github.com/synopackageland/syno-pkg-land-sdk@v<sdk-version>#subdirectory=python"
+# Not on PyPI. A native App (spec/bridge/v1) gets the package from the CLI and
+# installs nothing. The version is the SDK's, from synopkgland_app/_version.py
+# (written by scripts/sdk-version.mjs).
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "synopkgland-app"
+dynamic = ["version"]
+description = "Python SDK for Synology Package Land Apps: backend methods (spec/bridge/v1) and the server log"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.8"
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/synopackageland/syno-pkg-land-sdk/tree/main/python"
+
+[tool.setuptools]
+packages = ["synopkgland_app"]
+
+[tool.setuptools.dynamic]
+version = {attr = "synopkgland_app._version.SDK_VERSION"}
+
+[tool.setuptools.package-data]
+synopkgland_app = ["py.typed", "*.pyi"]

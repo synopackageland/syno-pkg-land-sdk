@@ -4,12 +4,14 @@
 // and an error number the screen shows.
 //
 // A call formats its line in memory and hands it to a bounded buffer; it
-// never waits for the output and never blocks the event loop. An error's
+// never waits for the output and never blocks the event loop. In a container
+// App's service the lines also go to the package's server.log
+// (SYNOPKGLAND_SERVERLOG_KEEP). An error's
 // text never reaches a line: only a cause class.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomBytes } from 'node:crypto'
 import fs, { promises as fsp, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import type { Writable } from 'node:stream'
 
 /** A line is at most this many bytes, newline included; a longer one ends in " cut=1". */
@@ -135,6 +137,140 @@ let broken = false
 let exitHook = false
 let idle: Array<() => void> = []
 
+// ---- the kept file: <dir>/server.log, as Go's serverlog.Persist writes it ----
+
+/** server.log moves to server.log.1 past this size (one old file). */
+export const MAX_LOG_FILE = 1 << 20
+/** The directory whose server.log also gets every line; the SDK's Compose plan sets it. */
+export const KEEP_ENV = 'SYNOPKGLAND_SERVERLOG_KEEP'
+const KEEP_CHUNK = 64 << 10
+const C = fs.constants
+const OPEN_FLAGS = C.O_WRONLY | C.O_APPEND | C.O_CREAT | (C.O_NOFOLLOW ?? 0) | (C.O_NONBLOCK ?? 0)
+
+function envKeep(): string {
+  const d = process.env[KEEP_ENV] ?? ''
+  return isAbsolute(d) ? d : ''
+}
+
+let keepDir = envKeep()
+const keepQueue: string[] = []
+let keepQueued = 0
+let keepBusy = false
+let keepHead: string[] = [] // the batch being appended, one write per line
+let keepAt = 0 // keepHead[keepAt] is being written; those before it are
+
+/** For tests: also append to <dir>/server.log; undefined goes back to SYNOPKGLAND_SERVERLOG_KEEP. */
+export function setKeep(dir?: string): void {
+  keepDir = dir ?? envKeep()
+}
+
+function keepPut(text: string, bound: number): void {
+  if (keepQueued + text.length > bound) return // stderr still has it
+  keepQueue.push(text)
+  keepQueued += text.length
+  keepPump()
+}
+
+function keepTake(limit: number): string[] {
+  let n = 0
+  let size = 0
+  while (n < keepQueue.length && (n === 0 || size + keepQueue[n]!.length <= limit)) size += keepQueue[n++]!.length
+  keepQueued -= size
+  return keepQueue.splice(0, n)
+}
+
+// One append in flight, on libuv's thread pool.
+function keepPump(): void {
+  if (keepBusy || keepQueue.length === 0 || keepDir === '') return
+  keepBusy = true
+  keepHead = keepTake(KEEP_CHUNK)
+  keepAt = 0
+  void appendKept(keepDir, keepHead).finally(() => {
+    keepBusy = false
+    keepHead = []
+    keepPump()
+    settle()
+  })
+}
+
+/**
+ * Appends whole lines to <dir>/server.log, one write per line as Go does, so
+ * a process that ends mid-batch never leaves half a line: private (0600), a
+ * regular file never opened through a link, moved to server.log.1 past
+ * MAX_LOG_FILE by whichever process finds it full. Any failure loses the
+ * lines here only.
+ */
+async function appendKept(dir: string, lines: string[]): Promise<void> {
+  const path = join(dir, 'server.log')
+  const size = lines.reduce((n, l) => n + l.length, 0)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let fh: Awaited<ReturnType<typeof fsp.open>>
+    try {
+      fh = await fsp.open(path, OPEN_FLAGS, 0o600)
+    } catch {
+      return
+    }
+    try {
+      const st = await fh.stat()
+      if (!st.isFile()) return
+      if (attempt === 0 && st.size > 0 && st.size + size > MAX_LOG_FILE) {
+        const now = await fsp.lstat(path).catch(() => undefined)
+        // Another process may have moved it since.
+        if (now && now.ino === st.ino && now.dev === st.dev) await fsp.rename(path, path + '.1').catch(() => undefined)
+        continue
+      }
+      if ((st.mode & 0o777) !== 0o600) await fh.chmod(0o600)
+      for (const line of lines) {
+        await fh.write(Buffer.from(line, 'latin1'))
+        if (lines === keepHead) keepAt++
+      }
+      return
+    } catch {
+      return
+    } finally {
+      await fh.close().catch(() => undefined)
+    }
+  }
+}
+
+function appendKeptSync(dir: string, lines: string[]): void {
+  const path = join(dir, 'server.log')
+  const size = lines.reduce((n, l) => n + l.length, 0)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let fd: number
+    try {
+      fd = fs.openSync(path, OPEN_FLAGS, 0o600)
+    } catch {
+      return
+    }
+    try {
+      const st = fs.fstatSync(fd)
+      if (!st.isFile()) return
+      if (attempt === 0 && st.size > 0 && st.size + size > MAX_LOG_FILE) {
+        try {
+          const now = fs.lstatSync(path)
+          if (now.ino === st.ino && now.dev === st.dev) fs.renameSync(path, path + '.1')
+        } catch { /* moved by another process */ }
+        continue
+      }
+      if ((st.mode & 0o777) !== 0o600) fs.fchmodSync(fd, 0o600)
+      for (const line of lines) fs.writeSync(fd, Buffer.from(line, 'latin1'))
+      return
+    } catch {
+      return
+    } finally {
+      fs.closeSync(fd)
+    }
+  }
+}
+
+function settle(): void {
+  if (queue.length > 0 || inFlight || retrying || keepBusy || keepQueue.length > 0) return
+  const waiting = idle
+  idle = []
+  for (const f of waiting) f()
+}
+
 /** Sends lines to stream instead of stderr; undefined goes back to stderr. For tests. */
 export function setOutput(stream?: Writable): void {
   sink = stream
@@ -155,6 +291,7 @@ function dropLine(): string {
 
 function write(text: string, level: Level): void {
   const bound = level === 'ERROR' || level === 'WARN' ? HARD_BOUND : SOFT_BOUND
+  if (keepDir !== '') keepPut(text, bound)
   if (sink) {
     const s = sink
     if (s.writableLength + text.length > bound || s.destroyed) {
@@ -196,9 +333,7 @@ function pump(): void {
       queue.push(t)
       queued += t.length
     } else {
-      const waiting = idle
-      idle = []
-      for (const f of waiting) f()
+      settle()
       return
     }
   }
@@ -218,9 +353,7 @@ function pump(): void {
         queue.length = 0
         queued = 0
         head = undefined
-        const waiting = idle
-        idle = []
-        for (const f of waiting) f()
+        settle()
         return
       }
       shift() // another error loses this line only
@@ -240,10 +373,21 @@ function sleepSync(ms: number): void {
 // and write what is still queued, synchronously, with a few bounded EAGAIN
 // retries. A line whose write is in flight is left to the thread pool.
 function atExit(): void {
-  if (sink || broken) return
+  if (sink) return
   for (const e of folds.values()) close(e)
-  for (const t of pending) { queue.push(t); queued += t.length }
+  for (const t of pending) {
+    if (keepDir !== '') { keepQueue.push(t); keepQueued += t.length }
+    queue.push(t)
+    queued += t.length
+  }
   pending = []
+  // The kept file first: a local append, not a pipe that may be full. The
+  // line whose append is in flight is written again: it may then be there
+  // twice, never missing.
+  if (keepDir !== '' && keepAt < keepHead.length) appendKeptSync(keepDir, keepHead.slice(keepAt))
+  keepHead = []
+  while (keepDir !== '' && keepQueue.length > 0) appendKeptSync(keepDir, keepTake(KEEP_CHUNK))
+  if (broken) return
   if (dropped > 0) queue.push(dropLine())
   let i = inFlight ? 1 : 0
   let off = inFlight ? 0 : headOff
@@ -363,10 +507,18 @@ function emit(l: Line, level: Level): number {
   return text.length
 }
 
-/** Writes the folded lines that are still open. stopped() calls it. */
-export function flush(): void {
+/**
+ * Writes the folded lines that are still open. With ms it also resolves once
+ * the queued lines are written, at most ms later (as drained(ms)): a process
+ * that ends without its 'exit' event (a worker killed by its parent) awaits
+ * it first. stopped() calls it.
+ */
+export function flush(): void
+export function flush(ms: number): Promise<void>
+export function flush(ms?: number): Promise<void> | void {
   for (const e of folds.values()) close(e)
   writePending()
+  if (ms !== undefined) return drained(ms)
 }
 
 // ---- numbers ----
@@ -515,7 +667,6 @@ export function failed(op: string, code: string, errOrCause?: unknown): string {
   l.add('op', o)
   l.add('code', code)
   l.add('ref', ref)
-  l.add('ms', 0)
   if (c !== '') l.add('cause', c)
   open('ERROR', 'request', o, code, c, ref, now, 0)
   emit(l, 'ERROR')
@@ -596,22 +747,39 @@ export function recovered(what: string, downMs: number, failures: number): void 
   emit(l, 'INFO')
 }
 
-/** The one success line of a service start. */
-export function started(version: string): void {
+/** Names the program in its start and stop lines (prog=). */
+export interface ServiceOptions {
+  /** A token such as "agent", for an App with more than one program (two services in one container). */
+  program?: string
+}
+
+let program = ''
+
+/**
+ * The one success line of a service start. An App with more than one program
+ * names this one: started(VERSION, {program: 'agent'}) writes prog=agent,
+ * and stopped() names it too.
+ */
+export function started(version: string, opts?: ServiceOptions): void {
+  program = opts?.program ?? ''
   const l = new Line(clock(), 'INFO', 'service')
   l.add('event', 'start')
+  if (program !== '') l.add('prog', program)
   l.add('version', version)
   emit(l, 'INFO')
 }
 
 /**
  * Writes the open folded lines and the stop line, then waits (at most 2 s)
- * until the output has taken them.
+ * until the output has taken them. The line names opts.program, else the one
+ * started() was given.
  */
-export function stopped(reason: string): Promise<void> {
+export function stopped(reason: string, opts?: ServiceOptions): Promise<void> {
   flush()
   const l = new Line(clock(), 'INFO', 'service')
   l.add('event', 'stop')
+  const name = opts?.program || program
+  if (name !== '') l.add('prog', name)
   l.add('reason', reason)
   emit(l, 'INFO')
   return drained(2000)
@@ -619,21 +787,17 @@ export function stopped(reason: string): Promise<void> {
 
 /** Resolves once the queued lines are written, at most ms later. */
 export function drained(ms: number): Promise<void> {
-  if (sink) {
-    const s = sink
-    if (s.writableLength === 0) return Promise.resolve()
-    return new Promise((resolve) => {
-      const t = setTimeout(resolve, ms)
-      t.unref?.()
-      s.write('', () => { clearTimeout(t); resolve() })
-    })
-  }
-  if (queue.length === 0 && !inFlight) return Promise.resolve()
-  // Kept referenced: the App awaits this, at most ms, and an EAGAIN retry
-  // timer alone does not keep the process alive.
+  const waits: Array<Promise<void>> = []
+  const s = sink
+  if (s && s.writableLength > 0) waits.push(new Promise((resolve) => { s.write('', () => resolve()) }))
+  if (queue.length > 0 || inFlight || retrying || keepBusy || keepQueue.length > 0) waits.push(new Promise((resolve) => { idle.push(resolve) }))
+  if (waits.length === 0) return Promise.resolve()
+  // Kept referenced on stderr: the App awaits this, at most ms, and an EAGAIN
+  // retry timer alone does not keep the process alive.
   return new Promise((resolve) => {
     const t = setTimeout(resolve, ms)
-    idle.push(() => { clearTimeout(t); resolve() })
+    if (s) t.unref?.()
+    void Promise.all(waits).then(() => { clearTimeout(t); resolve() })
   })
 }
 

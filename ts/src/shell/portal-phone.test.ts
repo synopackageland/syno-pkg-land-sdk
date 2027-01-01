@@ -181,10 +181,9 @@ test('a phone tab page in the portal: DSM\'s compact row is the one bar; a sub-p
  expect(f.main.hasAttribute(portalMobileAttr)).toBe(false)
 })
 
-// A page whose actions go to the phone bar (Meeting Copilot's Settings: its
-// actions slot draws nothing on a phone, but the UI gives it the bar on a
-// section-list page) has a bar: AppLayout draws it. It takes DSM's row and
-// holds the account, never an empty bar under DSM's row or in its place.
+// A page whose actions go to the phone bar has a bar: AppLayout draws it. It
+// takes DSM's row and holds the account, never an empty bar under DSM's row
+// or in its place. The shell's own empty wrappers claim nothing.
 test('a tab page whose actions claim the phone bar: the bar takes DSM\'s row and holds the account',async()=>{
  viewport(390)
  const f=dsmWindow(),s=mountShell(f.app)
@@ -193,7 +192,10 @@ test('a tab page whose actions claim the phone bar: the bar takes DSM\'s row and
   expect(f.main.hasAttribute(portalCollapsedAttr)).toBe(false)
   const slot=f.app.querySelector('[data-ui-mobile-page-actions]')!
   const claim=document.createElement('div');claim.className='app-page-slot app-page-bar-actions'
+  claim.innerHTML='<div class="app-page-slot app-page-actions"></div>'
   slot.append(claim);await settle()
+  expect(f.main.hasAttribute(portalCollapsedAttr)).toBe(false)
+  claim.append(Object.assign(document.createElement('button'),{textContent:'Refresh'}));await settle()
   expect(f.main.getAttribute(portalCollapsedAttr)).toBe('bar')
   expect(bar(f.app)?.querySelector('[data-ui-mobile-action]')?.getAttribute('aria-label')).toBe('alice')
   claim.remove();await settle()

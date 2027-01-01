@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.53.106 (2027-01-02)
+
+- **A container App's server log survives an upgrade.** With the plan field `server_log_file` (the CLI passes it from 0.55.4) each service that runs as the package account also appends its lines to `target/compose/log/server.log`, at most 1 MiB and one old file. The CLI copies it to `<var>/serverlog/server.log` on an upgrade, and DSM Support Center collects both. The App changes nothing; the lines still go to the container's output.
+- **The Python App SDK installs with pip** from the release tag (`synopkgland-app @ git+…#subdirectory=python`), for a container App's own image. See docs/server-log.md.
+- Python: the lines of a `multiprocessing` child (fork, forkserver, spawn) are written before it ends. `flush(timeout)` writes what is open and waits at most that long; Node has `flush(ms)`. Call it before `os._exit()`.
+- `started` and `stopped` can name the program (`prog=`) for an App with more than one: `started(VERSION, program="agent")`, `started(VERSION, {program: 'agent'})`, Go `serverlog.StartedAs` and `StoppedAs`.
+- `failed()` without a measured duration leaves `ms` out instead of writing `ms=0`.
+- The server log panel keeps the keyboard focus after Apply and "Switch off now", so Escape closes a dialog around it. `title` replaces its heading and `title=""` leaves it out.
+- AppShell draws no empty top bar on a phone page with only sticky form actions, and no hidden tab bar on a wide page.
+- settings.cgi shows the App's real address with path ingress, and no row when there is none (it showed port 0).
+- Reuse the existing executor release and digests.
+
 ## 0.53.105 (2027-01-02)
 
 - **Native Node, Python and Rust Apps keep a server log.** The bridge runtime writes `<var>/serverlog/server.log`, takes the App's own lines from its stderr, and passes the request's number into the App (`refOf()`, `ref_of()`), so one failure is one line with the number the browser shows. `bridge.json` accepts `server_log.categories`, served as `log.detail.status` and `log.detail.set`.

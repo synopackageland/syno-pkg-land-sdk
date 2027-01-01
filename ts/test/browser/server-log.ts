@@ -1,5 +1,5 @@
 // Browser fixture for server-log.mjs: the server log panel with a stand-in server.
-// ?locale=, ?dialog=1 (the panel in a kit Dialog, opened by a button), ?desktop=1
+// ?locale=, ?dialog=1 (the panel in a kit Dialog, opened by a button), ?title=, ?desktop=1
 // (a stand-in DSM desktop, so the panel offers Support Center).
 import '@synopackageland/ui/themes/dsm7-embedded.css'
 import {createApp,h,ref} from 'vue'
@@ -31,7 +31,8 @@ const access={
  },
 }
 const open=ref(false)
-const panel=()=>h(ServerLogSettings,{access})
+// ?title= replaces the section title (empty: none, the dialog names it).
+const panel=()=>h(ServerLogSettings,{access,...(query.has('title')?{title:query.get('title')!}:{})})
 const content=()=>query.get('dialog')?[
  h(Button,{variant:'primary','data-open-dialog':'',onClick:()=>{open.value=true}},()=>'Server log'),
  h(Dialog,{open:open.value,'onUpdate:open':(v:boolean)=>{open.value=v},title:'Server log',width:'640px'},{default:panel}),

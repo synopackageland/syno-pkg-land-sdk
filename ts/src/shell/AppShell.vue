@@ -229,6 +229,9 @@ interface PhoneShell {phone: boolean; mobile: boolean; tab: string | undefined; 
 const noPhoneShell: PhoneShell = {phone:false,mobile:false,tab:undefined,bar:false,back:false,pageActions:false,barsHidden:false}
 const phoneShell = ref<PhoneShell>(noPhoneShell)
 const currentTab = '[data-ui-tab-bar-item][aria-current="page"]'
+function pageActionsRender(slot: Element | null | undefined): boolean {
+  return !!slot && rendersOwnContent(slot, '.app-page-slot')
+}
 function readPhoneShell(root: HTMLElement): PhoneShell {
   const column = Array.from(root.children).find(child => child.hasAttribute('data-ui-layout-main'))
   const chrome = column ? Array.from(column.children).filter(child => child.tagName !== 'MAIN') : []
@@ -244,8 +247,10 @@ function readPhoneShell(root: HTMLElement): PhoneShell {
     bar: !!bar,
     back: !!bar?.querySelector('[data-ui-mobile-back]'),
     // A page's actions (the App's actions slot, PageActions) claim the bar,
-    // shown or not: AppLayout then draws it.
-    pageActions: !!navigation?.querySelector('[data-ui-mobile-page-actions]')?.childElementCount,
+    // shown or not: AppLayout then draws it. Only what they render counts,
+    // as for the page bar: the shell's own empty wrapper (a page with only
+    // a sticky FormActions at the bottom) claims nothing.
+    pageActions: pageActionsRender(navigation?.querySelector('[data-ui-mobile-page-actions]')),
     barsHidden: root.hasAttribute('data-ui-bars-hidden'),
   }
 }
@@ -425,15 +430,27 @@ watchEffect(onCleanup => {
 // header; it shows only while one of them renders something.
 const pageBar = useTemplateRef<HTMLElement>('page-bar')
 const pageBarEmpty = ref(true)
+// Whether the page's actions render something while they are in the page
+// bar; moved to the phone bar, phoneShell.pageActions says it.
+const pageBarActions = ref(false)
 watchEffect(onCleanup => {
   const bar = pageBar.value
-  if(!bar) {pageBarEmpty.value = true; return}
-  const read = () => {pageBarEmpty.value = !Array.from(bar.querySelectorAll('.app-page-meta, .app-page-bar-actions')).some(slot => rendersOwnContent(slot, '.app-page-slot'))}
+  if(!bar) {pageBarEmpty.value = true; pageBarActions.value = false; return}
+  const read = () => {
+    pageBarEmpty.value = !Array.from(bar.querySelectorAll('.app-page-meta, .app-page-bar-actions')).some(slot => rendersOwnContent(slot, '.app-page-slot'))
+    pageBarActions.value = pageActionsRender(bar.querySelector('.app-page-bar-actions'))
+  }
   read()
   const observer = new MutationObserver(read)
   observer.observe(bar, {childList: true, subtree: true, characterData: true})
   onCleanup(() => observer.disconnect())
 }, {flush: 'post'})
+// On a phone the UI moves the toolbar's actions into its top bar, and draws
+// the bar for them, even when they hold only the shell's empty wrappers (a
+// page with only a sticky FormActions at the bottom claims the bar's place
+// for page actions). They stay in the page bar, hidden, until they render
+// something.
+const toolbarPhoneActions = computed(() => pageBarActions.value || phoneShell.value.pageActions ? undefined : 'inline' as const)
 // Without one a phone lays a full page out ~980px wide and never reaches the mobile layout.
 watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
 </script>
@@ -458,12 +475,13 @@ watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
     </template>
     <template v-if="slots.accessory && (phone || accessoryDesktop !== 'notices')" #accessory><slot name="accessory" :page="modelValue" :phone="phone" /></template>
     <template v-if="slots.aside" #aside="scope"><slot name="aside" v-bind="scope" /></template>
-    <template v-if="slots.tabbar" #tabbar><slot name="tabbar" :page="modelValue" :phone="phone" /></template>
+    <!-- Only in the mobile layout (a phone or a narrow window): UI 0.25.88 renders a given tabbar slot in a wide layout too, parked in a hidden element. -->
+    <template v-if="slots.tabbar && (phone || phoneShell.mobile)" #tabbar><slot name="tabbar" :page="modelValue" :phone="phone" /></template>
     <template v-else-if="phone && autoTabs" #tabbar><AppTabBar :items="tabItems" :model-value="navKey" @update:model-value="emit('update:modelValue', $event)" /></template>
     <template v-if="slots.toolbar || headerMode !== 'shown'" #toolbar>
       <slot name="toolbar" :page="modelValue" :phone="phone" />
       <div v-if="headerMode !== 'shown'" ref="page-bar" class="app-page-bar" :hidden="pageBarEmpty" data-app-page-bar>
-        <AppToolbar>
+        <AppToolbar :phone-actions="toolbarPhoneActions">
           <div class="app-page-slot app-page-meta"><span ref="page-meta" class="app-page-slot app-page-lead" /><span ref="page-info" class="app-page-slot app-page-info" /><slot name="meta" :page="modelValue" :phone="phone" /></div>
           <template #actions><div class="app-page-slot app-page-bar-actions"><div ref="page-actions" class="app-page-slot app-page-actions" /><slot v-if="!loading" name="actions" :page="modelValue" :phone="phone" /></div></template>
         </AppToolbar>
