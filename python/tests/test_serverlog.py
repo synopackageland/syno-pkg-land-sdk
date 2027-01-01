@@ -409,5 +409,152 @@ class KeepFileTest(unittest.TestCase):
                 self.assertRegex(line, r"^\d{4}-\d\d-\d\dT[0-9:.]+Z (ERROR job op=p\d\.\d+ ref=\S+ cause=error|INFO service event=stop reason=done)$")
 
 
+DEAD_DISK_CHILD = r"""
+import sys, threading, time
+sys.path.insert(0, sys.argv[1])
+from synopkgland_app import serverlog
+import multiprocessing
+
+# A disk that does not answer: the kept file's append never returns.
+serverlog._keeper.append = lambda dir, data: threading.Event().wait()
+serverlog._set_keep(sys.argv[3])
+
+
+def work():
+    serverlog.job_failed("child", Exception("x"))
+    serverlog.job_failed("twice", Exception("x"))
+    serverlog.job_failed("twice", Exception("x"))
+
+
+if __name__ == "__main__":
+    start = time.monotonic()
+    if sys.argv[2] != "none":
+        p = multiprocessing.get_context(sys.argv[2]).Process(target=work)
+        p.start()
+        p.join(20)
+        print("child %s %.2f" % (p.exitcode, time.monotonic() - start), flush=True)
+    serverlog.job_failed("parent", Exception("x"))
+    serverlog.stopped("done")
+    print("stopped %.2f" % (time.monotonic() - start), flush=True)
+"""
+
+
+class Blocked:
+    """A kept-file writer that never returns until released."""
+
+    def __init__(self):
+        self.release = threading.Event()
+        self.calls = 0
+
+    def __call__(self, dir, data):
+        self.calls += 1
+        self.release.wait()
+
+
+class KeepDeadDiskTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.blocked = Blocked()
+        self.out = Collect()
+        serverlog._keeper.append = self.blocked
+        serverlog.set_output(self.out)
+        serverlog._set_keep(self.tmp.name)
+
+    def tearDown(self):
+        self.blocked.release.set()
+        serverlog._keeper.wait_idle(5)
+        serverlog._keeper.append = serverlog._append_kept
+        serverlog._set_keep(None)
+        serverlog.set_output()
+        serverlog._reset()
+        with serverlog._keeper.cond:
+            serverlog._keeper.dropped = 0
+        self.tmp.cleanup()
+
+    def wait_for(self, pred, timeout=5.0):
+        end = time.monotonic() + timeout
+        while not pred() and time.monotonic() < end:
+            time.sleep(0.02)
+        return pred()
+
+    def test_stopped_and_flush_keep_their_limits(self):
+        serverlog.job_failed("kept", Exception("x"))
+        self.assertTrue(self.wait_for(lambda: self.blocked.calls == 1))
+        start = time.monotonic()
+        self.assertFalse(serverlog.flush(timeout=0.3))
+        self.assertLess(time.monotonic() - start, 1.0)
+        start = time.monotonic()
+        serverlog.stopped("signal")
+        took = time.monotonic() - start
+        self.assertLess(took, 2.5, "stopped waits at most 2 s")
+        self.assertTrue(any(" ERROR job op=kept " in x for x in self.out.lines()), self.out.lines())
+        self.assertTrue(self.out.lines()[-1].endswith("INFO service event=stop reason=signal"), self.out.lines())
+        self.assertFalse(serverlog.drained(0.1))
+
+    def test_stderr_and_the_detail_switch_go_on(self):
+        serverlog.job_failed("first", Exception("x"))
+        self.assertTrue(self.wait_for(lambda: self.blocked.calls == 1))
+        d = serverlog.declare({"id": "calls", "label": {"en": "Calls"}})
+        until = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 60))
+        try:
+            d.open(self.tmp.name)
+            with open(os.path.join(self.tmp.name, "detail.json"), "w") as f:
+                json.dump({"v": 1, "on": ["calls"], "until": until, "gen": "AAAA-AAAA"}, f)
+            self.assertTrue(self.wait_for(lambda: d.category("calls").on), "the watcher goes on")
+            start = time.monotonic()
+            for i in range(30000):
+                serverlog.job_failed("many%d" % i, Exception("x"))
+            self.assertLess(time.monotonic() - start, 5, "no call waited for the file")
+            self.assertTrue(self.wait_for(lambda: any("op=many29999 " in x for x in self.out.lines())), "stderr goes on")
+            self.assertGreater(serverlog._keep_dropped(), 0)
+            self.assertLessEqual(serverlog._keeper.size, serverlog._KEEP_BOUND)
+            self.assertEqual(serverlog._dropped(), 0, "a full file queue drops only the file's copy")
+            self.assertFalse(any("event=dropped" in x for x in self.out.lines()))
+        finally:
+            d.close()
+
+    def test_the_dropped_copies_are_noted_once_in_the_file(self):
+        written = []
+        serverlog.job_failed("first", Exception("x"))
+        self.assertTrue(self.wait_for(lambda: self.blocked.calls == 1))
+        for i in range(30000):
+            serverlog.job_failed("many%d" % i, Exception("x"))
+        lost = serverlog._keep_dropped()
+        self.assertGreater(lost, 0)
+        release = self.blocked.release
+        serverlog._keeper.append = lambda dir, data: written.append(data)
+        release.set()
+        self.assertTrue(serverlog._keeper.wait_idle(5))
+        lines = b"".join(written).decode().splitlines()
+        notes = [x for x in lines if " WARN log event=dropped " in x]
+        self.assertEqual(len(notes), 1, notes)
+        self.assertTrue(notes[0].endswith(" n=%d" % lost), notes)
+        self.assertEqual(serverlog._keep_dropped(), 0)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "needs forkserver")
+    def test_a_child_and_the_process_exit_within_their_limits(self):
+        import subprocess
+        script = os.path.join(self.tmp.name, "dead.py")
+        with open(script, "w") as f:
+            f.write(DEAD_DISK_CHILD)
+        for method in ("none", "fork", "forkserver", "spawn"):
+            with self.subTest(method=method):
+                start = time.monotonic()
+                run = subprocess.run([sys.executable, "-I", script, os.path.join(HERE, ".."), method, self.tmp.name],
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30, cwd=self.tmp.name)
+                took = time.monotonic() - start
+                out, err = run.stdout.decode(), run.stderr.decode().splitlines()
+                self.assertEqual(run.returncode, 0, (out, err))
+                # stopped() 2 s, the exit 1 s, a child's exit 1 s, start-up.
+                self.assertLess(took, 8 if method != "none" else 6, (out, err))
+                self.assertIn("stopped ", out)
+                self.assertTrue(any(" ERROR job op=parent " in x for x in err), err)
+                if method != "none":
+                    child = [x for x in out.splitlines() if x.startswith("child ")]
+                    self.assertTrue(child and child[0].split()[1] == "0", out)
+                    self.assertLess(float(child[0].split()[2]), 4, out)
+                    self.assertTrue(any(" ERROR job op=child " in x for x in err), err)
+                    self.assertTrue(any(" ERROR job op=twice " in x and x.endswith(" n=1") for x in err), err)
+
 if __name__ == "__main__":
     unittest.main()

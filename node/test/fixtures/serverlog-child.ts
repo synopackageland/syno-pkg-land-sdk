@@ -28,3 +28,12 @@ if (mode === 'keep-exit') {
   serverlog.jobFailed('boom', new Error('x'))
   process.exit(1)
 }
+if (mode === 'keep-dead' || mode === 'keep-dead-exit') {
+  // <dir>/server.log is a FIFO without a reader, opened blocking: a disk
+  // that does not answer. stderr, stopped() and the exit keep their limits.
+  serverlog.setKeepBlocking(true)
+  serverlog.jobFailed('dead', new Error('x'))
+  serverlog.jobFailed('dead', new Error('x'))
+  if (mode === 'keep-dead') await serverlog.stopped('done')
+  process.exit(mode === 'keep-dead' ? 0 : 1)
+}

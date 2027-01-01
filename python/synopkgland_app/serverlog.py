@@ -5,9 +5,11 @@ action, detail categories an administrator switches on for 30 minutes, and
 an error number the screen shows. Standard library only.
 
 A call formats its line in memory and hands it to a small bounded queue that
-one daemon thread writes to stderr (and, in a container App's service, also to
-the package's server.log, see SYNOPKGLAND_SERVERLOG_KEEP); it never waits for
-the output, so it never blocks an event loop. An error's text never reaches a
+one daemon thread writes to stderr; in a container App's service a second
+bounded queue and daemon thread also append it to the package's server.log
+(SYNOPKGLAND_SERVERLOG_KEEP), so a disk that does not answer never holds up
+stderr, the detail switch or the App. A call never waits for the output, so it
+never blocks an event loop; every wait (flush, stopped, exit) has a limit. An error's text never reaches a
 line, only a cause class.
 """
 from __future__ import annotations
@@ -192,6 +194,102 @@ def _append_kept(dir: str, data: bytes) -> None:
             os.close(fd)
 
 
+_KEEP_BOUND = 1 << 20  # bytes waiting for the kept file; past it only the file's copy is dropped
+_KEEP_CHUNK = 64 << 10  # at most this much per open, so the size check stays close to 1 MiB
+
+
+class _Keeper:
+    """The kept file's own bounded queue and daemon thread. Only this thread makes the
+    file's system calls: one that never returns (a disk that does not answer) holds up
+    only the file's copy. Nothing waits for it beyond its limit, and process exit does not
+    wait for it at all (a daemon thread)."""
+
+    def __init__(self) -> None:
+        self.cond = threading.Condition(threading.Lock())
+        self.queue: collections.deque = collections.deque()  # (dir, text)
+        self.size = 0
+        self.dropped = 0  # lines whose file copy was dropped, noted once in the file
+        self.busy = False
+        self.thread: Optional[threading.Thread] = None
+        self.append = _append_kept  # tests: a writer that never returns
+
+    def after_fork(self) -> None:
+        self.cond = threading.Condition(threading.Lock())
+        self.queue = collections.deque()
+        self.size = 0
+        self.dropped = 0
+        self.busy = False
+        self.thread = None
+
+    def put(self, dir: str, text: str) -> None:
+        with self.cond:
+            if self.size + len(text) > _KEEP_BOUND:
+                self.dropped += 1
+                return
+            self.queue.append((dir, text))
+            self.size += len(text)
+            self.cond.notify()
+            if self.thread is None or not self.thread.is_alive():
+                self.thread = threading.Thread(target=self.run, name="serverlog-keep", daemon=True)
+                self.thread.start()
+
+    def run(self) -> None:
+        while True:
+            with self.cond:
+                while not self.queue:
+                    self.cond.wait()
+                batch = list(self.queue)
+                self.queue.clear()
+                self.busy = True
+                dropped, self.dropped = self.dropped, 0
+            try:
+                self.write(batch, dropped)
+            except Exception:
+                pass
+            finally:
+                with self.cond:
+                    self.size -= sum(len(t) for _, t in batch)
+                    self.busy = False
+                    self.cond.notify_all()
+
+    def write(self, batch: List[Any], dropped: int) -> None:
+        if dropped:
+            note = _Line(_clock(), "WARN", "log")
+            note.add("event", "dropped")
+            note.add("n", dropped)
+            batch = batch + [(batch[-1][0], note.text())]
+        chunk: List[bytes] = []
+        size = 0
+        dir = batch[0][0]
+        for d, text in batch:
+            for line in text.encode("ascii", "replace").splitlines(True):
+                if chunk and (d != dir or size + len(line) > _KEEP_CHUNK):
+                    self.append(dir, b"".join(chunk))
+                    chunk, size = [], 0
+                dir = d
+                chunk.append(line)
+                size += len(line)
+        if chunk:
+            self.append(dir, b"".join(chunk))
+
+    def idle(self) -> bool:
+        with self.cond:
+            return not self.queue and not self.busy
+
+    def wait_idle(self, timeout: float) -> bool:
+        end = time.monotonic() + timeout
+        with self.cond:
+            while self.queue or self.busy:
+                left = end - time.monotonic()
+                if left <= 0 or self.thread is None or not self.thread.is_alive():
+                    return False
+                self.cond.wait(min(left, 0.05))
+        return True
+
+
+_keeper = _Keeper()
+
+
 class _Writer:
     def __init__(self) -> None:
         self.cond = threading.Condition(threading.Lock())
@@ -223,6 +321,7 @@ class _Writer:
         self.dropped = 0
         self.busy = False
         self.thread = None
+        _keeper.after_fork()
         for d in self.details:
             d._lock = threading.Lock()
         if self.details:
@@ -230,6 +329,9 @@ class _Writer:
 
     def put(self, text: str, level: str) -> None:
         bound = _HARD_BOUND if level in ("ERROR", "WARN") else _SOFT_BOUND
+        keep = self.keep
+        if keep:
+            _keeper.put(keep, text)  # never waits for the file
         with self.cond:
             if self.size + len(text) > bound:
                 self.dropped += 1
@@ -242,21 +344,6 @@ class _Writer:
 
     def write(self, text: str, max_wait: float = _MAX_WAIT) -> None:
         raw = text.encode("ascii", "replace")
-        if self.keep:
-            try:
-                # At most 64 KiB per open, so the size check stays close to 1 MiB.
-                chunk: List[bytes] = []
-                size = 0
-                for line in raw.splitlines(True):
-                    if size + len(line) > 64 << 10 and chunk:
-                        _append_kept(self.keep, b"".join(chunk))
-                        chunk, size = [], 0
-                    chunk.append(line)
-                    size += len(line)
-                if chunk:
-                    _append_kept(self.keep, b"".join(chunk))
-            except Exception:
-                pass
         try:
             if self.out is None:
                 data = raw
@@ -316,8 +403,10 @@ class _Writer:
             pass
 
     def drain(self, timeout: float) -> bool:
-        """Writes what is queued from the calling thread, at most timeout seconds: at exit the
-        writer thread may be gone (a multiprocessing child) or about to be stopped."""
+        """Writes what is queued to stderr from the calling thread and waits for the kept
+        file's thread, at most timeout seconds in all: at exit the writer thread may be gone
+        (a multiprocessing child) or about to be stopped. The calling thread never makes the
+        kept file's calls, so a file that does not answer cannot hold it past timeout."""
         end = time.monotonic() + timeout
         with self.cond:
             while self.busy:
@@ -336,7 +425,7 @@ class _Writer:
                     self.size -= sum(len(t) for t in batch)
                     self.busy = False
                     self.cond.notify_all()
-        return True
+        return _keeper.wait_idle(max(0.0, end - time.monotonic()))
 
     def wait_idle(self, timeout: float) -> bool:
         end = time.monotonic() + timeout
@@ -346,7 +435,7 @@ class _Writer:
                 if left <= 0 or self.thread is None or not self.thread.is_alive():
                     return False
                 self.cond.wait(min(left, 0.05))
-        return True
+        return _keeper.wait_idle(max(0.0, end - time.monotonic()))
 
 
 _writer = _Writer()
@@ -367,6 +456,12 @@ def _set_keep(dir: Optional[str]) -> None:
 def _wait_idle(timeout: float = 2.0) -> bool:
     """For tests: waits until the queue is written."""
     return _writer.wait_idle(timeout)
+
+
+def _keep_dropped() -> int:
+    """For tests: lines whose kept-file copy was dropped since the last note."""
+    with _keeper.cond:
+        return _keeper.dropped
 
 
 def _dropped() -> int:
@@ -479,7 +574,9 @@ def flush(timeout: Optional[float] = None) -> bool:
     _put_all(lines)
     if timeout is None:
         with _writer.cond:
-            return not _writer.queue and not _writer.busy
+            if _writer.queue or _writer.busy:
+                return False
+        return _keeper.idle()
     return _writer.drain(max(0.0, timeout))
 
 

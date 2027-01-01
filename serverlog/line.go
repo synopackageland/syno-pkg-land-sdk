@@ -193,8 +193,14 @@ func emit(l *line) {
 
 // Flush writes the folded lines that are still open and persists pending
 // detail usage. Stopped calls it. A short CGI calls it after serving its
-// response, before exiting.
+// response, before exiting. In a container App's service (KeepEnv) it also
+// waits, at most 2 s, until server.log has the lines.
 func Flush() {
+	flush()
+	waitKept(keptWait)
+}
+
+func flush() {
 	flushDetailUsage()
 	flushPersistedFolds("")
 	outMu.Lock()
@@ -238,9 +244,12 @@ func Stopped(reason string) {
 	StoppedAs(p, reason)
 }
 
-// StoppedAs is Stopped with the program named in the line (prog=).
+// StoppedAs is Stopped with the program named in the line (prog=). In a
+// container App's service it waits, at most 2 s, until server.log has the
+// lines.
 func StoppedAs(name, reason string) {
-	Flush()
+	defer waitKept(keptWait)
+	flush()
 	l := newLine(clock(), levelInfo, "service")
 	l.add("event", "stop")
 	if name != "" {

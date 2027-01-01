@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Writable } from 'node:stream'
@@ -257,5 +258,76 @@ test('several processes append whole lines to the kept server.log, and process.e
     assert.match(text, / ERROR job op=boom ref=\S+ cause=error n=1\n/)
   } finally {
     rmSync(join(dir, '..'), { recursive: true, force: true })
+  }
+})
+
+// A kept server.log that never answers: a FIFO without a reader, opened blocking.
+function deadDisk(): { dir: string, release: () => void } {
+  const dir = join(mkdtempSync(join(tmpdir(), 'serverlog-dead-')), 'serverlog')
+  mkdirSync(dir, { mode: 0o700 })
+  execFileSync('mkfifo', ['-m', '600', join(dir, 'server.log')])
+  return {
+    dir,
+    release: () => {
+      // Lets a helper still blocked in open go on, then removes the FIFO.
+      const fd = openSync(join(dir, 'server.log'), constants.O_RDONLY | constants.O_NONBLOCK)
+      setTimeout(() => { closeSync(fd); rmSync(join(dir, '..'), { recursive: true, force: true }) }, 200).unref()
+    },
+  }
+}
+
+test('a kept file that never answers holds up neither stderr, flush, stopped nor the detail switch', async () => {
+  const { dir, release } = deadDisk()
+  const { lines, stream } = collect()
+  serverlog.setOutput(stream)
+  serverlog.setKeepBlocking(true)
+  serverlog.setKeep(dir)
+  const d = serverlog.declare([{ id: 'calls', label: { en: 'Calls' } }])
+  try {
+    serverlog.jobFailed('first', new Error('x'))
+    let start = Date.now()
+    await serverlog.flush(300)
+    assert.ok(Date.now() - start < 1000, 'flush waits at most its limit')
+    assert.ok(lines.some((l) => / ERROR job op=first /.test(l)), lines.join('\n'))
+    start = Date.now()
+    for (let i = 0; i < 30000; i++) serverlog.jobFailed('many' + i, new Error('x'))
+    assert.ok(Date.now() - start < 5000, 'no call waited for the file')
+    assert.ok(serverlog.keepDroppedLines() > 0, 'a full file queue drops the file copy')
+    assert.equal(serverlog.droppedLines(), 0, 'and only the file copy')
+    assert.ok(lines.some((l) => / op=many29999 /.test(l)))
+    const until = new Date(Date.now() + 60_000).toISOString().replace(/\.\d+Z$/, 'Z')
+    await d.open(dir)
+    writeFileSync(join(dir, 'detail.json'), JSON.stringify({ v: 1, on: ['calls'], until, gen: 'AAAA-AAAA' }))
+    await d.check()
+    assert.equal(d.category('calls').on, true, 'the detail switch goes on')
+    start = Date.now()
+    await serverlog.stopped('signal')
+    assert.ok(Date.now() - start < 2500, 'stopped waits at most 2 s')
+    assert.ok(lines.at(-1)!.endsWith('INFO service event=stop reason=signal'), lines.at(-1))
+  } finally {
+    d.close()
+    release()
+    serverlog.setKeepBlocking(false)
+    serverlog.setKeep()
+    serverlog.setOutput()
+    serverlog.reset()
+  }
+})
+
+test('a process whose kept file never answers still stops and exits within its limits', async () => {
+  for (const mode of ['keep-dead', 'keep-dead-exit']) {
+    const { dir, release } = deadDisk()
+    try {
+      const start = Date.now()
+      const { code, lines } = await child(mode, 0, [], { ...process.env, SYNOPKGLAND_SERVERLOG_KEEP: dir })
+      const took = Date.now() - start
+      assert.equal(code, mode === 'keep-dead' ? 0 : 1, lines.join('\n'))
+      // stopped() 2 s, the exit 1 s, start-up.
+      assert.ok(took < (mode === 'keep-dead' ? 6000 : 4000), `${mode} took ${took} ms`)
+      assert.equal(lines.filter((l) => / ERROR job op=dead ref=\S+ cause=error$/.test(l)).length, 1, lines.join('\n'))
+      assert.equal(lines.filter((l) => / ERROR job op=dead ref=\S+ cause=error n=1$/.test(l)).length, 1, lines.join('\n'))
+    } finally {
+      release()
+    }
   }
 })

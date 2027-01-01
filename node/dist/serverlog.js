@@ -10,6 +10,7 @@
 // text never reaches a line: only a cause class.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
+import { spawn } from 'node:child_process';
 import fs, { promises as fsp, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 /** A line is at most this many bytes, newline included; a longer one ends in " cut=1". */
@@ -123,142 +124,266 @@ let broken = false;
 let exitHook = false;
 let idle = [];
 // ---- the kept file: <dir>/server.log, as Go's serverlog.Persist writes it ----
+//
+// Only a helper process makes the file's system calls. A call that never
+// returns (a disk that does not answer) would otherwise hold a thread of this
+// process, and Node joins its thread pool and its workers at exit; the helper
+// holds only the file's copy, and nothing here waits for it beyond a limit.
+// The lines go to its stdin with non-blocking writes of our own (never the
+// stream's), so exit knows what the helper has; it answers one byte on its
+// stdout for each line it appended (or lost), appends whole lines only and
+// ends when its stdin closes. It starts with the first line.
 /** server.log moves to server.log.1 past this size (one old file). */
 export const MAX_LOG_FILE = 1 << 20;
 /** The directory whose server.log also gets every line; the SDK's Compose plan sets it. */
 export const KEEP_ENV = 'SYNOPKGLAND_SERVERLOG_KEEP';
+const KEEP_BOUND = 1 << 20; // characters waiting for the helper; past it only the file's copy is dropped
 const KEEP_CHUNK = 64 << 10;
+const KEEP_EXIT_MS = 1000; // an exiting process waits at most this for the helper
+const KEEP_RETRY_MS = 50;
 const C = fs.constants;
-const OPEN_FLAGS = C.O_WRONLY | C.O_APPEND | C.O_CREAT | (C.O_NOFOLLOW ?? 0) | (C.O_NONBLOCK ?? 0);
+const OPEN_FLAGS = C.O_WRONLY | C.O_APPEND | C.O_CREAT | (C.O_NOFOLLOW ?? 0);
+let keepOpenFlags = OPEN_FLAGS | (C.O_NONBLOCK ?? 0);
+// The helper, CommonJS for `node -e`: argv dir, open flags, MAX_LOG_FILE.
+// One write per line as Go does, so a helper that ends mid-batch never
+// leaves half a line: private (0600), a regular file never opened through a
+// link, moved to server.log.1 past MAX_LOG_FILE by whichever process finds it
+// full. Any failure loses the lines there only.
+const KEEP_HELPER = `'use strict'
+const fs = require('fs')
+const path = require('path').join(process.argv[1], 'server.log')
+const flags = Number(process.argv[2]), max = Number(process.argv[3])
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+function append(lines, size) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let fd
+    try { fd = fs.openSync(path, flags, 0o600) } catch { return }
+    try {
+      const st = fs.fstatSync(fd)
+      if (!st.isFile()) return
+      if (attempt === 0 && st.size > 0 && st.size + size > max) {
+        try {
+          const now = fs.lstatSync(path)
+          if (now.ino === st.ino && now.dev === st.dev) fs.renameSync(path, path + '.1')
+        } catch {}
+        continue
+      }
+      if ((st.mode & 0o777) !== 0o600) fs.fchmodSync(fd, 0o600)
+      for (const line of lines) fs.writeSync(fd, Buffer.from(line, 'latin1'))
+      return
+    } catch { return } finally { try { fs.closeSync(fd) } catch {} }
+  }
+}
+function ack(n) {
+  const b = Buffer.alloc(n, 46)
+  for (let off = 0; off < n;) {
+    try { off += fs.writeSync(1, b, off) } catch (e) { if (e.code !== 'EAGAIN') return; pause(5) }
+  }
+}
+const buf = Buffer.alloc(${KEEP_CHUNK})
+let rest = ''
+for (;;) {
+  let n
+  try { n = fs.readSync(0, buf, 0, buf.length, null) } catch (e) { if (e.code === 'EAGAIN' || e.code === 'EINTR') { pause(5); continue } break }
+  if (n === 0) break
+  const s = rest + buf.toString('latin1', 0, n)
+  const end = s.lastIndexOf('\\n') + 1
+  rest = s.slice(end)
+  if (end === 0) continue
+  const lines = s.slice(0, end).split(/(?<=\\n)/)
+  append(lines, end)
+  ack(lines.length)
+}
+`;
 function envKeep() {
     const d = process.env[KEEP_ENV] ?? '';
     return isAbsolute(d) ? d : '';
 }
 let keepDir = envKeep();
-const keepQueue = [];
+const keepQueue = []; // whole lines not yet in the helper's stdin
 let keepQueued = 0;
-let keepBusy = false;
-let keepHead = []; // the batch being appended, one write per line
-let keepAt = 0; // keepHead[keepAt] is being written; those before it are
+let keepDropped = 0; // lines whose file copy was dropped, noted once in the file
+let keepHead; // keepQueue[0 .. keepHeadLines) while it goes to the helper
+let keepHeadLines = 0;
+let keepHeadOff = 0;
+let keepRetry;
+let keepFailures = 0; // helpers that ended without answering
+let helper;
 /** For tests: also append to <dir>/server.log; undefined goes back to SYNOPKGLAND_SERVERLOG_KEEP. */
 export function setKeep(dir) {
     keepDir = dir ?? envKeep();
+    keepFailures = 0;
+    if (helper && helper.dir !== keepDir)
+        helperGone(helper, true);
 }
-function keepPut(text, bound) {
-    if (keepQueued + text.length > bound)
-        return; // stderr still has it
+/** For tests: open server.log without O_NONBLOCK, so a FIFO there blocks like a disk that does not answer. */
+export function setKeepBlocking(on) {
+    keepOpenFlags = OPEN_FLAGS | (on ? 0 : (C.O_NONBLOCK ?? 0));
+}
+/** For tests: lines whose kept-file copy was dropped since the last note. */
+export function keepDroppedLines() { return keepDropped; }
+function keepPut(text) {
+    if (keepQueued + text.length > KEEP_BOUND) {
+        keepDropped++; // stderr still has it
+        return;
+    }
     keepQueue.push(text);
     keepQueued += text.length;
     keepPump();
 }
-function keepTake(limit) {
-    let n = 0;
-    let size = 0;
-    while (n < keepQueue.length && (n === 0 || size + keepQueue[n].length <= limit))
-        size += keepQueue[n++].length;
-    keepQueued -= size;
-    return keepQueue.splice(0, n);
-}
-// One append in flight, on libuv's thread pool.
-function keepPump() {
-    if (keepBusy || keepQueue.length === 0 || keepDir === '')
-        return;
-    keepBusy = true;
-    keepHead = keepTake(KEEP_CHUNK);
-    keepAt = 0;
-    void appendKept(keepDir, keepHead).finally(() => {
-        keepBusy = false;
-        keepHead = [];
+function startHelper() {
+    if (keepFailures >= 3)
+        return undefined;
+    let proc;
+    try {
+        proc = spawn(process.execPath, ['-e', KEEP_HELPER, keepDir, String(keepOpenFlags), String(MAX_LOG_FILE)], { stdio: ['pipe', 'pipe', 'ignore'], detached: true, env: {}, windowsHide: true });
+    }
+    catch {
+        keepFailures = 3;
+        return undefined;
+    }
+    const stdin = proc.stdin;
+    const stdout = proc.stdout;
+    const inFd = stdin?._handle?.fd;
+    const outFd = stdout?._handle?.fd;
+    if (!stdin || !stdout || typeof inFd !== 'number' || inFd < 0 || typeof outFd !== 'number' || outFd < 0) {
+        proc.kill();
+        keepFailures = 3;
+        return undefined;
+    }
+    const h = { proc, dir: keepDir, in: inFd, out: outFd, sent: 0, acked: 0 };
+    stdin.on('error', () => undefined);
+    stdout.on('data', (b) => {
+        h.acked += b.length;
+        if (helper === h)
+            keepFailures = 0;
         keepPump();
-        settle();
     });
+    proc.on('error', () => helperGone(h, false));
+    proc.on('exit', () => helperGone(h, false));
+    // Neither the helper nor its pipes keep this process alive.
+    proc.unref();
+    stdin.unref?.();
+    stdout.unref?.();
+    return h;
 }
-/**
- * Appends whole lines to <dir>/server.log, one write per line as Go does, so
- * a process that ends mid-batch never leaves half a line: private (0600), a
- * regular file never opened through a link, moved to server.log.1 past
- * MAX_LOG_FILE by whichever process finds it full. Any failure loses the
- * lines here only.
- */
-async function appendKept(dir, lines) {
-    const path = join(dir, 'server.log');
-    const size = lines.reduce((n, l) => n + l.length, 0);
-    for (let attempt = 0; attempt < 2; attempt++) {
-        let fh;
-        try {
-            fh = await fsp.open(path, OPEN_FLAGS, 0o600);
-        }
-        catch {
-            return;
-        }
-        try {
-            const st = await fh.stat();
-            if (!st.isFile())
-                return;
-            if (attempt === 0 && st.size > 0 && st.size + size > MAX_LOG_FILE) {
-                const now = await fsp.lstat(path).catch(() => undefined);
-                // Another process may have moved it since.
-                if (now && now.ino === st.ino && now.dev === st.dev)
-                    await fsp.rename(path, path + '.1').catch(() => undefined);
-                continue;
+// The helper ended (or the directory changed): what it had not answered is
+// lost there; a line half in its stdin goes whole to the next one.
+function helperGone(h, close) {
+    if (helper === h) {
+        helper = undefined;
+        if (h.acked === 0 && !close)
+            keepFailures++;
+        keepHeadOff = 0;
+    }
+    h.acked = h.sent;
+    if (close)
+        h.proc.stdin?.destroy();
+    if (keepRetry) {
+        clearTimeout(keepRetry);
+        keepRetry = undefined;
+    }
+    keepPump();
+}
+// Hands whole lines to the helper without waiting: 'again' when its stdin is
+// full, 'done' when everything is in, 'lost' when no helper can start.
+function keepWrite() {
+    for (;;) {
+        if (!keepHead) {
+            if (keepQueue.length === 0) {
+                if (keepDropped === 0)
+                    return 'done';
+                const l = new Line(clock(), 'WARN', 'log');
+                l.add('event', 'dropped');
+                l.add('n', keepDropped);
+                keepDropped = 0;
+                keepQueue.push(l.text());
+                keepQueued += keepQueue[0].length;
             }
-            if ((st.mode & 0o777) !== 0o600)
-                await fh.chmod(0o600);
-            for (const line of lines) {
-                await fh.write(Buffer.from(line, 'latin1'));
-                if (lines === keepHead)
-                    keepAt++;
+            let n = 0;
+            let size = 0;
+            while (n < keepQueue.length && (n === 0 || size + keepQueue[n].length <= KEEP_CHUNK))
+                size += keepQueue[n++].length;
+            keepHead = Buffer.from(keepQueue.slice(0, n).join(''), 'latin1');
+            keepHeadLines = n;
+            keepHeadOff = 0;
+        }
+        helper ??= startHelper();
+        const h = helper;
+        if (!h) {
+            keepDropped = 0;
+            keepQueue.length = 0;
+            keepQueued = 0;
+            keepHead = undefined;
+            return 'lost';
+        }
+        try {
+            keepHeadOff += fs.writeSync(h.in, keepHead, keepHeadOff);
+        }
+        catch (err) {
+            if (err.code === 'EAGAIN')
+                return 'again';
+            if (helper === h) {
+                helper = undefined;
+                if (h.acked === 0)
+                    keepFailures++;
+                keepHeadOff = 0;
             }
-            return;
+            h.acked = h.sent;
+            continue;
         }
-        catch {
-            return;
-        }
-        finally {
-            await fh.close().catch(() => undefined);
+        if (keepHeadOff >= keepHead.length) {
+            for (let i = 0; i < keepHeadLines; i++)
+                keepQueued -= keepQueue.shift().length;
+            h.sent += keepHeadLines;
+            keepHead = undefined;
         }
     }
 }
-function appendKeptSync(dir, lines) {
-    const path = join(dir, 'server.log');
-    const size = lines.reduce((n, l) => n + l.length, 0);
-    for (let attempt = 0; attempt < 2; attempt++) {
-        let fd;
+function keepPump() {
+    if (keepRetry === undefined && keepDir !== '' && keepWrite() === 'again') {
+        keepRetry = setTimeout(() => { keepRetry = undefined; keepPump(); }, KEEP_RETRY_MS);
+        keepRetry.unref?.();
+    }
+    settle();
+}
+function keepBusy() {
+    return keepHead !== undefined || keepQueue.length > 0 || (helper !== undefined && helper.acked < helper.sent);
+}
+// At exit: hand the rest to the helper and wait for its answers, all within
+// KEEP_EXIT_MS. The helper goes on after this process ends.
+function keepAtExit(phase, end) {
+    if (keepDir === '')
+        return;
+    if (keepRetry) {
+        clearTimeout(keepRetry);
+        keepRetry = undefined;
+    }
+    if (phase === 'hand') {
+        while (keepWrite() === 'again' && Date.now() < end)
+            sleepSync(5);
+        return;
+    }
+    const h = helper;
+    if (!h)
+        return;
+    const buf = Buffer.alloc(4096);
+    while (h.acked < h.sent && Date.now() < end) {
         try {
-            fd = fs.openSync(path, OPEN_FLAGS, 0o600);
-        }
-        catch {
-            return;
-        }
-        try {
-            const st = fs.fstatSync(fd);
-            if (!st.isFile())
+            const n = fs.readSync(h.out, buf, 0, buf.length, null);
+            if (n === 0)
                 return;
-            if (attempt === 0 && st.size > 0 && st.size + size > MAX_LOG_FILE) {
-                try {
-                    const now = fs.lstatSync(path);
-                    if (now.ino === st.ino && now.dev === st.dev)
-                        fs.renameSync(path, path + '.1');
-                }
-                catch { /* moved by another process */ }
-                continue;
-            }
-            if ((st.mode & 0o777) !== 0o600)
-                fs.fchmodSync(fd, 0o600);
-            for (const line of lines)
-                fs.writeSync(fd, Buffer.from(line, 'latin1'));
-            return;
+            h.acked += n;
         }
-        catch {
-            return;
-        }
-        finally {
-            fs.closeSync(fd);
+        catch (err) {
+            if (err.code !== 'EAGAIN')
+                return;
+            sleepSync(5);
         }
     }
 }
 function settle() {
-    if (queue.length > 0 || inFlight || retrying || keepBusy || keepQueue.length > 0)
+    if (queue.length > 0 || inFlight || retrying || keepBusy())
         return;
     const waiting = idle;
     idle = [];
@@ -283,7 +408,7 @@ function dropLine() {
 function write(text, level) {
     const bound = level === 'ERROR' || level === 'WARN' ? HARD_BOUND : SOFT_BOUND;
     if (keepDir !== '')
-        keepPut(text, bound);
+        keepPut(text);
     if (sink) {
         const s = sink;
         if (s.writableLength + text.length > bound || s.destroyed) {
@@ -379,14 +504,14 @@ function atExit() {
         queued += t.length;
     }
     pending = [];
-    // The kept file first: a local append, not a pipe that may be full. The
-    // line whose append is in flight is written again: it may then be there
-    // twice, never missing.
-    if (keepDir !== '' && keepAt < keepHead.length)
-        appendKeptSync(keepDir, keepHead.slice(keepAt));
-    keepHead = [];
-    while (keepDir !== '' && keepQueue.length > 0)
-        appendKeptSync(keepDir, keepTake(KEEP_CHUNK));
+    // The kept file's lines go to its helper first (non-blocking), its
+    // answers are awaited last: at most KEEP_EXIT_MS in all.
+    const keepEnd = Date.now() + KEEP_EXIT_MS;
+    keepAtExit('hand', keepEnd);
+    writeRestSync();
+    keepAtExit('wait', keepEnd);
+}
+function writeRestSync() {
     if (broken)
         return;
     if (dropped > 0)
@@ -771,7 +896,7 @@ export function drained(ms) {
     const s = sink;
     if (s && s.writableLength > 0)
         waits.push(new Promise((resolve) => { s.write('', () => resolve()); }));
-    if (queue.length > 0 || inFlight || retrying || keepBusy || keepQueue.length > 0)
+    if (queue.length > 0 || inFlight || retrying || keepBusy())
         waits.push(new Promise((resolve) => { idle.push(resolve); }));
     if (waits.length === 0)
         return Promise.resolve();
