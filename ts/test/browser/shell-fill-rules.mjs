@@ -36,8 +36,8 @@ const replacements=[
   `${P} :deep(:not([hidden], ${FILL}):has(${FILL})) {`],
  [`.app-page-fill.app-page-holds-fill .app-page-content > :deep(:not(${FILL}):not([data-ui-holds-fill], [data-app-holds-fill])) { flex: none; }`,
   `${P} > :deep(:not(${FILL}):not(:has(${FILL})):is(:has(~ :is(${FILL}), ~ * :is(${FILL})), :is(${FILL}, :has(${FILL})) ~ *)) { flex: none; }`],
- [`${P} :deep(.ui-section-tabs-fill > .ui-tab-panel:not(:has(> .ui-settings-page)))`,
-  `${P} :deep(.ui-section-tabs-fill > .ui-tab-panel:not(:has(> [data-ui-settings-page])))`],
+ [`${P} :deep(:is(.ui-section-tabs-fill, .ui-section-tabs-fill > .ui-section-tabs-inline-page) > .ui-tab-panel:not(:has(> .ui-settings-page)))`,
+  `${P} :deep(:is(.ui-section-tabs-fill, .ui-section-tabs-fill > .ui-section-tabs-inline-page) > .ui-tab-panel:not(:has(> [data-ui-settings-page])))`],
 ]
 let previous=current
 for(const [now,before] of replacements){
