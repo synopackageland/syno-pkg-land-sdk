@@ -21,7 +21,7 @@ export function errorRef(error: unknown): string | undefined {
  * after the error message wherever the App shows one. */
 export function errorNumberText(error: unknown, locale: string): string {
  const ref = errorRef(error)
- return ref ? format(serverLogCatalogs[uiLocale(locale)]['serverLog.errorNumber'], {ref}, locale) : ''
+ return ref ? format(serverLogCatalogs[uiLocale(locale)].errorNumber, {ref}, locale) : ''
 }
 
 /** The message with its error number, one sentence after the other, joined
@@ -77,5 +77,5 @@ export function logCategoryLabel(category: Pick<LogDetailCategory, 'id' | 'label
  const ui = uiLocale(locale)
  if(category.label) return category.label[ui] ?? category.label.en
  const m = serverLogCatalogs[ui] as Record<string, string>
- return m[`serverLog.category.${category.id}`] ?? category.id
+ return m[`category.${category.id}`] ?? category.id
 }

@@ -8,11 +8,14 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 )
+
+var errorNumber = regexp.MustCompile(`,"ref":"[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}"`)
 
 func TestStreamErrorStatus(t *testing.T) {
 	for _, tc := range []struct {
@@ -69,8 +72,16 @@ func TestStreamErrorsBeforeAndAfterCommit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
 			newTestServer(t, &fakeAuth{admin: true}, HandleStream("demo.file", tc.handler)).ServeHTTP(w, httptest.NewRequest("GET", "/api.cgi?method=demo.file", nil))
-			if w.Code != tc.status || w.Body.String() != tc.body {
-				t.Fatalf("%d %q", w.Code, w.Body.String())
+			body := w.Body.String()
+			if tc.name == "untyped" || tc.name == "panic" {
+				// An unexpected failure carries its random error number.
+				if !errorNumber.MatchString(body) {
+					t.Fatalf("no error number: %q", body)
+				}
+				body = errorNumber.ReplaceAllString(body, "")
+			}
+			if w.Code != tc.status || body != tc.body {
+				t.Fatalf("%d %q", w.Code, body)
 			}
 		})
 	}
