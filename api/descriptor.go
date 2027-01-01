@@ -279,30 +279,34 @@ func sortedKeys[V any](m map[string]V) []string {
 	return out
 }
 
-type descriptorFlow struct {
+// OperationFlow describes a fixed v2 client adapter for an App method.
+type OperationFlow struct {
 	Type        string   `json:"type"`
 	Method      string   `json:"method"`
 	Start       string   `json:"start"`
 	Poll        string   `json:"poll"`
 	Result      string   `json:"result"`
-	JobID       string   `json:"jobId"`
-	IDParam     string   `json:"idParam"`
-	State       string   `json:"state"`
-	Done        []any    `json:"done"`
-	Failed      []any    `json:"failed"`
-	IntervalMs  *float64 `json:"intervalMs"`
-	TimeoutMs   *float64 `json:"timeoutMs"`
-	Items       string   `json:"items"`
-	OffsetParam string   `json:"offsetParam"`
-	LimitParam  string   `json:"limitParam"`
-	PageSize    *float64 `json:"pageSize"`
-	MaxPages    *float64 `json:"maxPages"`
-	FileParam   string   `json:"fileParam"`
-	ParentParam string   `json:"parentParam"`
-	NameParam   string   `json:"nameParam"`
+	JobID       string   `json:"jobId,omitempty"`
+	IDParam     string   `json:"idParam,omitempty"`
+	State       string   `json:"state,omitempty"`
+	Done        []any    `json:"done,omitempty"`
+	Failed      []any    `json:"failed,omitempty"`
+	IntervalMs  *float64 `json:"intervalMs,omitempty"`
+	TimeoutMs   *float64 `json:"timeoutMs,omitempty"`
+	Items       string   `json:"items,omitempty"`
+	OffsetParam string   `json:"offsetParam,omitempty"`
+	CursorParam *string  `json:"cursorParam,omitempty"`
+	NextCursor  *string  `json:"nextCursor,omitempty"`
+	URLField    *string  `json:"urlField,omitempty"`
+	LimitParam  string   `json:"limitParam,omitempty"`
+	PageSize    *float64 `json:"pageSize,omitempty"`
+	MaxPages    *float64 `json:"maxPages,omitempty"`
+	FileParam   string   `json:"fileParam,omitempty"`
+	ParentParam string   `json:"parentParam,omitempty"`
+	NameParam   string   `json:"nameParam,omitempty"`
 }
 
-func (f descriptorFlow) methods() []string {
+func (f OperationFlow) methods() []string {
 	if f.Type == "job" {
 		if f.Result != "" {
 			return []string{f.Start, f.Poll, f.Result}
@@ -319,7 +323,7 @@ type descriptorCommand struct {
 	CLI          []string        `json:"cli"`
 	ParamsSchema json.RawMessage `json:"paramsSchema"`
 	ResultSchema json.RawMessage `json:"resultSchema"`
-	Flow         descriptorFlow  `json:"flow"`
+	Flow         OperationFlow   `json:"flow"`
 }
 
 func (c descriptorCommand) valid() bool {
@@ -344,9 +348,9 @@ func integer(v *float64, min, max float64) bool {
 
 // validateDescriptorFlow mirrors the CLI's validateFlow: a fixed adapter whose
 // helper methods are allowlisted and never more permissive than the command.
-func validateDescriptorFlow(effect string, f descriptorFlow, bindings map[string]DescriptorBinding) error {
+func validateDescriptorFlow(effect string, f OperationFlow, bindings map[string]DescriptorBinding) error {
 	switch f.Type {
-	case "invoke", "job", "paginate", "ndjson", "upload":
+	case "invoke", "job", "paginate", "ndjson", "upload", "download":
 	default:
 		return fmt.Errorf("unsupported flow")
 	}
@@ -364,8 +368,12 @@ func validateDescriptorFlow(effect string, f descriptorFlow, bindings map[string
 			return fmt.Errorf("job contract")
 		}
 	case "paginate":
-		if f.Items == "" || f.OffsetParam == "" || f.LimitParam == "" || !integer(f.PageSize, 1, 1000) || !integer(f.MaxPages, 1, 1000) || effect != "read" {
+		if effect != "read" || !f.validPagination() {
 			return fmt.Errorf("pagination contract")
+		}
+	case "download":
+		if effect != "read" || !f.validURLField() {
+			return fmt.Errorf("download contract")
 		}
 	case "upload":
 		if effect == "read" || f.FileParam == "" || f.ParentParam == "" || f.NameParam == "" {
@@ -373,6 +381,21 @@ func validateDescriptorFlow(effect string, f descriptorFlow, bindings map[string
 		}
 	}
 	return nil
+}
+
+func (f OperationFlow) validPagination() bool {
+	field := func(value string) bool { return value != "" && len([]rune(value)) <= 1024 }
+	offset := field(f.OffsetParam) && f.OffsetParam != f.LimitParam && f.CursorParam == nil && f.NextCursor == nil
+	cursor := f.OffsetParam == "" && f.CursorParam != nil && field(*f.CursorParam) && *f.CursorParam != f.LimitParam &&
+		f.NextCursor != nil && field(*f.NextCursor)
+	return (offset || cursor) && field(f.Items) && field(f.LimitParam) &&
+		integer(f.PageSize, 1, 1000) && integer(f.MaxPages, 1, 1000)
+}
+
+var urlFieldPath = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*(\.[A-Za-z_][A-Za-z0-9_-]*)*$`)
+
+func (f OperationFlow) validURLField() bool {
+	return f.URLField == nil || len(*f.URLField) <= 1024 && urlFieldPath.MatchString(*f.URLField)
 }
 
 // safeSchemaValue refuses external references, other dialects and nesting
@@ -437,7 +460,7 @@ type registryOperationShape struct {
 	Kind        *string         `json:"kind"`
 	CLI         []string        `json:"cli"`
 	LongRunning json.RawMessage `json:"longRunning"`
-	Flow        descriptorFlow  `json:"flow"`
+	Flow        OperationFlow   `json:"flow"`
 }
 
 // validateDescriptorRegistry checks a v2 payload's operation registry (the
@@ -539,6 +562,9 @@ func validateDescriptorRegistry(payload map[string]json.RawMessage) error {
 					return bad
 				}
 			}
+		}
+		if flow.Type == "download" && !op.validDownload() {
+			return bad
 		}
 		if op.Preview != "" {
 			preview, ok := reg.Operations[op.Preview]

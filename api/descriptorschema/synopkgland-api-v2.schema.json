@@ -360,6 +360,30 @@
               "additionalProperties": false,
               "properties": {
                 "type": {
+                  "const": "download"
+                },
+                "method": {
+                  "type": "string",
+                  "maxLength": 128,
+                  "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+                },
+                "urlField": {
+                  "type": "string",
+                  "maxLength": 1024,
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_-]*(\\.[A-Za-z_][A-Za-z0-9_-]*)*$",
+                  "default": "url"
+                }
+              },
+              "required": [
+                "type",
+                "method"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {
                   "const": "paginate"
                 },
                 "method": {
@@ -373,6 +397,16 @@
                   "maxLength": 1024
                 },
                 "offsetParam": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024
+                },
+                "cursorParam": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024
+                },
+                "nextCursor": {
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 1024
@@ -397,10 +431,19 @@
                 "type",
                 "method",
                 "items",
-                "offsetParam",
                 "limitParam",
                 "pageSize",
                 "maxPages"
+              ],
+              "oneOf": [
+                {
+                  "required": ["offsetParam"],
+                  "not": {"anyOf": [{"required": ["cursorParam"]}, {"required": ["nextCursor"]}]}
+                },
+                {
+                  "required": ["cursorParam", "nextCursor"],
+                  "not": {"required": ["offsetParam"]}
+                }
               ]
             },
             {
