@@ -378,15 +378,16 @@ The administrator panel, next to the SDK's other settings panels
 ```
 
 One line of controls under the section's description: the declared
-categories in the UI kit's multi-select (`TagPicker`; each option shows its
-name and description: standard ones from the SDK, the App's own `Label`
-and `Description`), Apply, and "Switch off now" while something is on.
+categories in the UI kit's multi-select (`TagPicker`, in the declared order,
+without a search field up to eight categories; each option shows its name
+and description: standard ones from the SDK, the App's own `Label` and
+`Description`), Apply, and "Switch off now" while something is on.
 Below it, only while something is on, the minutes left and the bytes used.
 On a phone the multi-select takes the full width and the buttons go below
 it; the list opens as a bottom sheet. It works inside a kit `Dialog`: the
 list is not clipped, and Escape closes the list before the dialog. A
 refusal shows its message with its number. The Vue entry needs
-`@synopackageland/ui` 0.25.76 or later.
+`@synopackageland/ui` 0.25.88 or later.
 
 The panel re-reads the state once a minute while the page is visible, and
 when the page becomes visible or focused again, so another administrator's
