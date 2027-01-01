@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- v2 operation registries and descriptors accept authenticated file download declarations and cursor paging metadata for the matching CLI.
+- v2 operation registries and descriptors accept authenticated file download declarations and cursor paging metadata for the matching CLI. Download declarations can keep the RPC available as an AI read tool.
 
 ## 0.53.100 (2027-01-01)
 

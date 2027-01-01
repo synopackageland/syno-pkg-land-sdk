@@ -163,7 +163,7 @@ func (op Operation) validDownload() bool {
 		return false
 	}
 	_, output := parameters.Properties["output"]
-	return op.Effect == "read" && op.AI == AIHumanOnly && op.Gateway == "" && !output && op.Flow.validURLField()
+	return op.Effect == "read" && (op.AI == AIRead || op.AI == AIHumanOnly) && op.Gateway == "" && !output && op.Flow.validURLField()
 }
 
 func schemaObject(raw json.RawMessage) bool {
