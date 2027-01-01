@@ -152,7 +152,8 @@ the App writes nothing else. At most 128 faults fold at a time. In a CGI
   [Node and Python Apps in a package](#node-and-python-apps-in-a-package)).
 - **Container App**: each process writes to its stdout/stderr as before,
   and its Go, Node or Python serverlog package also appends every line to
-  `<var>/serverlog/server.log`, which outlives the container (see
+  the package's `target/compose/log/server.log`, which outlives the
+  container and, at an upgrade, moves to `<var>/serverlog/server.log` (see
   [Container Apps: the lines in server.log](#container-apps-the-lines-in-serverlog)).
 
 ### Phases and causes
@@ -366,20 +367,26 @@ any state, as for the external origins.
 DSM's Container Manager keeps a container's output in its own store and
 drops it when the container is re-created, at each upgrade: an old error
 number can no longer be found, and DSM's Support Center cannot collect it.
-So a container App's processes also append their lines to the package's
-`<var>/serverlog/server.log` (`/var/packages/<package>/var/serverlog`), the
-file a native App's runtime writes and Support Center collects with
-`server.log.1`. The App's author writes nothing:
+So a container App's processes also append their lines to a file of the
+package. The App's author writes nothing:
 
 - The SDK's Compose plan (`"server_log_file": true` in the plan request, see
-  [CLI](#cli)) mounts `${SYNOPKG_PKGVAR}/serverlog` read-write at
-  `/synopkgland/log` into every service that runs as the package account and
-  sets `SYNOPKGLAND_SERVERLOG_KEEP=/synopkgland/log`. The prepare step creates
-  the directory as the package account (0700), like the App's other private
-  directories under `<var>`. A container-root service binds no host
-  directory: it gets neither and keeps only its output. A service that
-  already mounts `/synopkgland`, `/synopkgland/log` or
-  `${SYNOPKG_PKGVAR}/serverlog` fails with `COMPOSE_SERVER_LOG_INVALID`.
+  [CLI](#cli)) binds `/var/packages/<package>/target/compose/log` read-write
+  at `/synopkgland/log` into every service that runs as the package account
+  (`create_host_path: false`) and sets
+  `SYNOPKGLAND_SERVERLOG_KEEP=/synopkgland/log`. The folder comes with the
+  package payload, like `target/compose/serverlog`, so it exists before the
+  containers start, on a clean install too (the var folder and
+  `SYNOPKG_PKGVAR` appear only after `postinst`); the prepare step does
+  nothing for it. A container-root service binds no host directory: it gets
+  neither and keeps only its output. A service that already mounts
+  `/synopkgland`, `/synopkgland/log` or that folder (or below it) fails with
+  `COMPOSE_SERVER_LOG_INVALID`.
+- Where the lines are: while a version runs, in `target/compose/log/server.log`
+  and `server.log.1`. An upgrade replaces `target`, so the CLI's upgrade
+  step first copies that log to `<var>/serverlog/server.log`, the file a
+  native App's runtime writes and Support Center collects with
+  `server.log.1`; the new version starts an empty `target/compose/log`.
 - With the variable set (an absolute path), the Go package `serverlog`, Node's
   `serverlog` and Python's `synopkgland_app.serverlog` write every line to
   stdout/stderr as before and also append it to `server.log` there. Nothing
@@ -443,8 +450,13 @@ and description: standard ones from the SDK, the App's own `Label` and
 Below it, only while something is on, the minutes left and the bytes used.
 On a phone the multi-select takes the full width and the buttons go below
 it; the list opens as a bottom sheet. It works inside a kit `Dialog`: the
-list is not clipped, and Escape closes the list before the dialog. A
-refusal shows its message with its number. The Vue entry needs the UI kit
+list is not clipped, and Escape closes the list before the dialog. In a
+dialog or window that already names it, `title=""` leaves the panel's heading
+out (as `ExecutorSettings` does; another `title` replaces it); the section
+keeps its name for screen readers. Apply and "Switch off now" turn disabled
+or go under the focus; the focus stays in the panel (on the section while
+the request runs, then on the categories), so Escape still reaches a dialog
+around it. A refusal shows its message with its number. The Vue entry needs the UI kit
 range in this package's `peerDependencies`.
 
 The panel re-reads the state once a minute while the page is visible, and
@@ -758,13 +770,17 @@ their format and the priority of failure lines.
   example `<var>/serverlog`); no other change.
 - Every Compose App passes `"server_log_file": true` in the Compose plan
   request (from the first SDK release with this section on), with or
-  without a gateway and categories. The SDK then adds the read-write mount
-  of `${SYNOPKG_PKGVAR}/serverlog` and the variable to each service that
-  runs as the package account (above; in that service's `mounts` in
-  `compose.lock.json`), and the prepare step creates the directory.
-  `log_whitelist` needs no change: it already lists `serverlog/server.log`
-  and `server.log.1` for every package. The SDK refuses an App data path
-  `serverlog` (`COMPOSE_SERVER_LOG_INVALID`); the CLI may refuse it earlier.
+  without a gateway and categories, and ships the empty folder
+  `target/compose/log` in the payload (owned by the package account, 0700),
+  as it ships `target/compose/serverlog`. The SDK then adds the read-write
+  bind of `/var/packages/<package>/target/compose/log` and the variable to
+  each service that runs as the package account (above; in that service's
+  `mounts` in `compose.lock.json`); the prepare step needs nothing for it.
+  On an upgrade the CLI copies `target/compose/log/server.log` (and `.1`)
+  to `<var>/serverlog/` before `target` is replaced. `log_whitelist`
+  already lists `<var>/serverlog/server.log` and `.1`; Support Center
+  collects the running version's lines only when it also lists
+  `target/compose/log/server.log` and `.1`.
 - A Compose App with `identity_gateway` may declare top-level
   `server_log.categories` (above). The CLI validates them like `Declare`
   (at most 16, ids `[a-z][a-z0-9_]{0,23}`, an `en` label for an id that is

@@ -4,7 +4,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/compose-spec/compose-go/v2/types"
 )
 
 func TestServerLogStateIsMountedReadOnlyIntoEveryService(t *testing.T) {
@@ -91,7 +94,7 @@ func TestServerLogFileIsMountedReadWriteIntoPackageAccountServices(t *testing.T)
 		found := false
 		for _, m := range inv.Mounts {
 			if m.Target == ServerLogFileTarget {
-				found = m.Source == "${SYNOPKG_PKGVAR}/serverlog" && !m.ReadOnly && m.Type == "bind" && m.Bind != nil
+				found = m.Source == "/var/packages/Fixture/target/compose/log" && !m.ReadOnly && m.Type == "bind" && m.Bind != nil
 			}
 		}
 		s := p.Effective.Services[inv.Service]
@@ -112,6 +115,22 @@ func TestServerLogFileIsMountedReadWriteIntoPackageAccountServices(t *testing.T)
 			if m.Target == ServerLogFileTarget {
 				t.Fatal("mounted without server_log_file")
 			}
+		}
+	}
+}
+
+func TestServerLogFileRefusesReservedMounts(t *testing.T) {
+	for _, v := range []types.ServiceVolumeConfig{
+		{Type: "bind", Source: "${SYNOPKG_PKGVAR}/x", Target: "/synopkgland"},
+		{Type: "bind", Source: "${SYNOPKG_PKGVAR}/x", Target: ServerLogFileTarget},
+		{Type: "bind", Source: "${SYNOPKG_PKGVAR}/x", Target: ServerLogFileTarget + "/a"},
+		{Type: "bind", Source: "/var/packages/Fixture/target/compose/log", Target: "/data"},
+		{Type: "bind", Source: "/var/packages/Fixture/target/compose/log/a", Target: "/data"},
+	} {
+		s := types.ServiceConfig{Name: "app"}
+		s.Volumes = []types.ServiceVolumeConfig{v}
+		if err := addServerLogFile("Fixture", &s, false); err == nil || !strings.Contains(err.Error(), "COMPOSE_SERVER_LOG_INVALID") {
+			t.Fatalf("%s:%s: %v", v.Source, v.Target, err)
 		}
 	}
 }

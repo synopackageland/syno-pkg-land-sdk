@@ -59,10 +59,10 @@ type Request struct {
 	// ServerLog mounts the server log state directory read-only into every
 	// service (manifest server_log.categories; see docs/server-log.md).
 	ServerLog bool `json:"server_log,omitempty"`
-	// ServerLogFile mounts <pkgvar>/serverlog read-write into every service
-	// that runs as the package account, so its serverlog lines also go to
-	// server.log there (docs/server-log.md). The CLI passes it for every
-	// Compose App.
+	// ServerLogFile mounts /var/packages/<package>/target/compose/log
+	// read-write into every service that runs as the package account, so its
+	// serverlog lines also go to server.log there (docs/server-log.md). The
+	// CLI passes it for every Compose App and ships the folder.
 	ServerLogFile bool `json:"server_log_file,omitempty"`
 }
 type Web struct {
@@ -697,7 +697,7 @@ func Build(ctx context.Context, r Request) (*Plan, error) {
 			return nil, err
 		}
 		if r.ServerLogFile {
-			if err := addServerLogFile(&s, rootContainer); err != nil {
+			if err := addServerLogFile(r.Package, &s, rootContainer); err != nil {
 				return nil, err
 			}
 		}
