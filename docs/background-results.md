@@ -186,9 +186,11 @@ call returned, so inspect `job.outcome` to distinguish a new request from busy.
 For AI commands requiring an explicit nonblocking admission response, prefer an
 `invoke` descriptor and separate existing read commands for status/result.
 A wait timeout leaves the original job running; query it rather than resubmit.
-The existing paginate flow can consume `items` with offset/limit and a page size
-at most 100. Apply explicit result schemas to redact sensitive App fields.
-No CLI core change is required for these shapes.
+The v2 paginate flow can consume `items` with offset/limit and a page size
+at most 100 for these methods. For a cursor-based method, use `cursorParam`
+and `nextCursor` instead of `offsetParam`. The result schema describes one
+page. The CLI returns the collected items and includes a continuation when
+a collection limit leaves more results.
 
 Executor `root.jobs.*` already has bounded JSON results and phase progress. Its
 protected root-program store, administrator/session checks, job IDs, state names,

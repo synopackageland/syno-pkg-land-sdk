@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- v2 operation registries and descriptors accept authenticated file download declarations and cursor paging metadata for the matching CLI.
+
 ## 0.53.100 (2027-01-01)
 
 - AppShell fill pages preserve the spacing between `SectionTabs` and its content on phones by leaving `.contents` wrappers boxless.

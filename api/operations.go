@@ -15,15 +15,9 @@ type Operation struct {
 	Permission   string          `json:"permission"`
 	ParamsSchema json.RawMessage `json:"paramsSchema"`
 	ResultSchema json.RawMessage `json:"resultSchema"`
-	Flow         struct {
-		Type   string `json:"type"`
-		Method string `json:"method"`
-		Start  string `json:"start"`
-		Poll   string `json:"poll"`
-		Result string `json:"result"`
-	} `json:"flow"`
-	Preview     string `json:"preview,omitempty"`
-	LongRunning bool   `json:"longRunning,omitempty"`
+	Flow         OperationFlow   `json:"flow"`
+	Preview      string          `json:"preview,omitempty"`
+	LongRunning  bool            `json:"longRunning,omitempty"`
 
 	// Optional AI semantics. Omitted fields keep the earlier v2 behaviour;
 	// the SDK runtime and the App enforce them, the metadata grants nothing.
@@ -133,7 +127,15 @@ func ValidateOperationRegistry(raw, permissions []byte, routes ...Route) error {
 			return fmt.Errorf("flow must start at its registered method: %s", name)
 		}
 		switch op.Flow.Type {
-		case "invoke", "paginate", "ndjson", "upload":
+		case "invoke", "ndjson", "upload":
+		case "paginate":
+			if op.Effect != "read" || !op.Flow.validPagination() {
+				return fmt.Errorf("invalid pagination flow: %s", name)
+			}
+		case "download":
+			if !op.validDownload() {
+				return fmt.Errorf("invalid download flow: %s", name)
+			}
 		case "job":
 			for index, helper := range []string{op.Flow.Poll, op.Flow.Result} {
 				if index == 1 && helper == "" {
@@ -153,6 +155,17 @@ func ValidateOperationRegistry(raw, permissions []byte, routes ...Route) error {
 	}
 	return nil
 }
+func (op Operation) validDownload() bool {
+	var parameters struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if json.Unmarshal(op.ParamsSchema, &parameters) != nil {
+		return false
+	}
+	_, output := parameters.Properties["output"]
+	return op.Effect == "read" && op.AI == AIHumanOnly && op.Gateway == "" && !output && op.Flow.validURLField()
+}
+
 func schemaObject(raw json.RawMessage) bool {
 	var value map[string]any
 	return len(raw) > 0 && json.Unmarshal(raw, &value) == nil && value != nil
