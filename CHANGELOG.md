@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.53.108 (2027-01-02)
+
+- **AppShell: a settings tab taller than the window scrolls again on a wide window.** UI kit 0.25.85 and later wrap the tab panel in one more element, and the shell's scroll rule no longer reached it: the end of a long tab was cut off.
+- Maintainers: the shell layout browser check scrolls the long tab to its last line, and the entry preload check says when `ts/dist` has not been built.
+- Reuse the existing executor release and digests.
+
 ## 0.53.107 (2027-01-02)
 
 - **AppShell: a phone page with page actions no longer freezes the browser tab** (regression in 0.53.106). Do not use 0.53.106 for an App with a Vue page; replace it with this release.
