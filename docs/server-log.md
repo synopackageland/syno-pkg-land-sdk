@@ -115,7 +115,8 @@ existed before it failed (for example passed to a job) keeps it; the folded
 line lists up to four distinct numbers in `refs=` and counts additional
 occurrences with unlisted numbers in
 `more=`. When the window ends, one line with `n=` (how many were folded) and
-`ms=` (the longest duration among them) follows, written by a timer even when
+`ms=` (the longest duration among them; left out when none was measured)
+follows, written by a timer even when
 the App writes nothing else. At most 128 faults fold at a time. In a CGI
 (one process per request) folding works across processes with
 `serverlog.Persist`, below.
@@ -133,8 +134,8 @@ the App writes nothing else. At most 128 faults fold at a time. In a CGI
   serverlog.Persist(filepath.Join(varDir, "serverlog")) // lines go to <var>/serverlog/server.log
   ```
 
-  The lines, detail lines included (they count toward the byte limit as
-  before), go to `<dir>/server.log`: a private file (0600), never opened
+  The lines, detail lines included (they count toward the byte limit), go
+  to `<dir>/server.log`: a private file (0600), never opened
   through a link, one write per line, moved to `server.log.1` at 1 MiB (one
   old file). The open folds live in `<dir>/folds.json`, changed under a
   lock during background work and process exit. Each process loads the
@@ -149,6 +150,10 @@ the App writes nothing else. At most 128 faults fold at a time. In a CGI
   and its `--worker` call `Persist(<var>/serverlog)` themselves, and the
   App process's own lines reach the same file through its stderr (see
   [Node and Python Apps in a package](#node-and-python-apps-in-a-package)).
+- **Container App**: each process writes to its stdout/stderr as before,
+  and its Go, Node or Python serverlog package also appends every line to
+  `<var>/serverlog/server.log`, which outlives the container (see
+  [Container Apps: the lines in server.log](#container-apps-the-lines-in-serverlog)).
 
 ### Phases and causes
 
@@ -156,7 +161,7 @@ the App writes nothing else. At most 128 faults fold at a time. In a CGI
 on; the line names the phase it ended in (`phase=`) and the one with the most
 time (`top=name:ms`). Up to 8 names; without an SDK request it does nothing
 and it never allocates. `serverlog.Cause(err, "db.locked")` attaches a cause;
-without one `serverlog.CauseOf` reads a class from the error's type: 
+without one `serverlog.CauseOf` reads a class from the error's type:
 `deadline`, `canceled`, an errno such as `enospc`, `not_exist`,
 `permission`, `net_timeout`, `net`, `fs`, `json`, `sql_no_rows`, `eof`,
 `panic`, else `error`.
@@ -356,6 +361,59 @@ any state, as for the external origins.
 - Node and Python processes only read the file and count their own bytes
   (below), so `bytes_used` on the page stays 0 for a container App.
 
+### Container Apps: the lines in server.log
+
+DSM's Container Manager keeps a container's output in its own store and
+drops it when the container is re-created, at each upgrade: an old error
+number can no longer be found, and DSM's Support Center cannot collect it.
+So a container App's processes also append their lines to the package's
+`<var>/serverlog/server.log` (`/var/packages/<package>/var/serverlog`), the
+file a native App's runtime writes and Support Center collects with
+`server.log.1`. The App's author writes nothing:
+
+- The SDK's Compose plan (`"server_log_file": true` in the plan request, see
+  [CLI](#cli)) mounts `${SYNOPKG_PKGVAR}/serverlog` read-write at
+  `/synopkgland/log` into every service that runs as the package account and
+  sets `SYNOPKGLAND_SERVERLOG_KEEP=/synopkgland/log`. The prepare step creates
+  the directory as the package account (0700), like the App's other private
+  directories under `<var>`. A container-root service binds no host
+  directory: it gets neither and keeps only its output. A service that
+  already mounts `/synopkgland`, `/synopkgland/log` or
+  `${SYNOPKG_PKGVAR}/serverlog` fails with `COMPOSE_SERVER_LOG_INVALID`.
+- With the variable set (an absolute path), the Go package `serverlog`, Node's
+  `serverlog` and Python's `synopkgland_app.serverlog` write every line to
+  stdout/stderr as before and also append it to `server.log` there. Nothing
+  else (a `print`, a traceback) reaches the file.
+- The file follows `Persist`'s rules: private (0600), a regular file never
+  opened through a link, one append per line (a process that ends in the
+  middle of its queue leaves no half line), moved to `server.log.1` at
+  1 MiB (one old file; a concurrent append may pass it by a line). Several processes and containers
+  append at once; the one that finds the file full moves it only if it is
+  still the file it found full, so two never both rotate.
+- It never blocks the App: Python appends from its writer thread, Node with
+  append in flight on libuv's thread pool (at exit synchronously, the line
+  in flight again, so it may be there twice but is never missing), Go in the
+  call that writes, as `Persist` does. A failed append loses the line in the
+  file only.
+- Folding stays per process; `folds.json` is not used.
+
+### Installing the SDK in a container App
+
+A container App puts the SDK into its own image, pinned to the SDK release
+its package uses:
+
+```sh
+npm install @synopackageland/app@<sdk-version>
+pip install "synopkgland-app @ git+https://github.com/synopackageland/syno-pkg-land-sdk@v<sdk-version>#subdirectory=python"
+# or without git in the image:
+pip install "synopkgland-app @ https://github.com/synopackageland/syno-pkg-land-sdk/archive/refs/tags/v<sdk-version>.tar.gz#subdirectory=python"
+```
+
+The Python package (`python/pyproject.toml`) is not on PyPI; it has no
+dependencies, Python 3.8 or later, and brings its type information
+(`py.typed`, `.pyi`). A `requirements.txt` line takes the same form. A native
+App needs neither: the CLI puts the SDK into the package.
+
 ## Browser
 
 ```ts
@@ -430,6 +488,8 @@ an object (Node) or keyword arguments (Python), in the order given.
 | `JobFinished` | `jobFinished(job, ms, pairs?)` | `job_finished(job, ms, **pairs)` |
 | `Recovered` | `recovered(what, downMs, failures)` | `recovered(what, down_ms, failures)` |
 | `Started` / `Stopped` | `started(version)` / `await stopped(reason)` | `started(version)` / `stopped(reason)` |
+| `StartedAs` / `StoppedAs` | `started(version, {program})` / `await stopped(reason, {program}?)` | `started(version, program=…)` / `stopped(reason, program=None)` |
+| `Flush` | `flush()` / `await flush(ms)` | `flush()` / `flush(timeout=…)` |
 | `NewRef` / `ParseRef` / `RefHeader` | `newRef()` / `parseRef(s)` / `REF_HEADER` | `new_ref()` / `parse_ref(s)` / `REF_HEADER` |
 | `WithRef` / `RefOf` | `withRef(ref, fn)` / `refOf()` (AsyncLocalStorage) | `with with_ref(ref):` / `ref_of()` (contextvars) |
 | `Cause` / `CauseOf` | `cause(err, 'db.locked')` / `causeOf(err)` | `cause(err, "db.locked")` / `cause_of(err)` |
@@ -437,7 +497,23 @@ an object (Node) or keyword arguments (Python), in the order given.
 
 `parseRef` returns the number or `undefined` (`None`); `refOf` returns the
 number of the surrounding `withRef`, else `''`. Each call that writes a failure
-returns the number it wrote or folded into.
+returns the number it wrote or folded into. `failed` has no duration, so its
+line has no `ms=` (Go's `Failed` outside a request neither); `ms=0` would read
+as measured.
+
+An App with more than one program (two services in one container, a daemon
+and its helper) names each in its start line; the stop line names it too:
+
+```
+serverlog.started(VERSION, program="agent")       # Python
+serverlog.started(VERSION, {program: 'agent'})    // Node
+serverlog.StartedAs("agent", version)             // Go; Stopped then names it
+2027-01-01T09:30:00.000Z INFO service event=start prog=agent version=1.4.0
+2027-01-01T09:40:00.000Z INFO service event=stop prog=agent reason=signal
+```
+
+`prog` is a token (`[A-Za-z0-9._:/@+,-]`, at most 64 characters), the same
+in every start of that program.
 
 ```ts
 import {serverlog} from '@synopackageland/app'
@@ -547,6 +623,16 @@ never waits for the output.
 - `stopped` writes the open folded lines and the stop line and waits (at
   most 2 s) until the queue is written. Exit handlers never wait longer:
   Python's waits at most 1 s, Node's retries `EAGAIN` five times.
+- A process that ends without those handlers: a Python `multiprocessing`
+  child (fork, forkserver or spawn) ends with `os._exit` after its target
+  returns, so `atexit` never runs there. The SDK registers a
+  `multiprocessing` finalizer (again in every child, whose inherited
+  finalizers `multiprocessing` clears) that does what the exit handler does:
+  the open folds and the queue, at most 1 s. The author writes nothing.
+- `flush(timeout=…)` (Node: `await flush(ms)`) writes the open folds and
+  the queue and waits, at most that long; Python's returns whether all was
+  written. Call it only where nothing else runs: before `os._exit()`, or
+  before a parent kills the process.
 - Nothing in the log keeps a process alive, except a write that is already
   in flight on a stalled blocking pipe.
 
@@ -670,6 +756,15 @@ their format and the priority of failure lines.
   needed; the route audit finds them through the App's route exporter.
 - An App with its own Go Server passes its own directory to `Open` (for
   example `<var>/serverlog`); no other change.
+- Every Compose App passes `"server_log_file": true` in the Compose plan
+  request (from the first SDK release with this section on), with or
+  without a gateway and categories. The SDK then adds the read-write mount
+  of `${SYNOPKG_PKGVAR}/serverlog` and the variable to each service that
+  runs as the package account (above; in that service's `mounts` in
+  `compose.lock.json`), and the prepare step creates the directory.
+  `log_whitelist` needs no change: it already lists `serverlog/server.log`
+  and `server.log.1` for every package. The SDK refuses an App data path
+  `serverlog` (`COMPOSE_SERVER_LOG_INVALID`); the CLI may refuse it earlier.
 - A Compose App with `identity_gateway` may declare top-level
   `server_log.categories` (above). The CLI validates them like `Declare`
   (at most 16, ids `[a-z][a-z0-9_]{0,23}`, an `en` label for an id that is

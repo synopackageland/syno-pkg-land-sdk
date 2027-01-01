@@ -12,6 +12,19 @@ session and never runs as root.
 - One process per call: keep nothing in globals between calls, and expect a
   start-up cost of about 50 ms (x86) to 150 ms (ARM) per request.
 
+## In a container App
+
+A container App installs the package in its own image, pinned to the SDK
+release its package uses (not on PyPI; no dependencies):
+
+```sh
+pip install "synopkgland-app @ git+https://github.com/synopackageland/syno-pkg-land-sdk@v<sdk-version>#subdirectory=python"
+pip install "synopkgland-app @ https://github.com/synopackageland/syno-pkg-land-sdk/archive/refs/tags/v<sdk-version>.tar.gz#subdirectory=python"
+```
+
+It uses `synopkgland_app.serverlog` there (docs/server-log.md); a native App
+installs nothing.
+
 ## Quick start
 
 ```python

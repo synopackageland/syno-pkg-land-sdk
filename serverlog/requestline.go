@@ -50,6 +50,12 @@ func (r *Request) FailureRef(op, code, cause string) Ref {
 // identical line folding now. A request writes at most one line: a second
 // WriteFailure or WriteSlow does nothing.
 func (r *Request) WriteFailure(f Failure, t Timing) {
+	r.writeFailure(f, t, true)
+}
+
+// writeFailure leaves ms out when nothing measured the failure (Failed
+// outside a request): ms=0 would read as measured.
+func (r *Request) writeFailure(f Failure, t Timing, measured bool) {
 	ref := r.FailureRef(f.Op, f.Code, f.Cause)
 	if !r.claim() {
 		return
@@ -60,7 +66,9 @@ func (r *Request) WriteFailure(f Failure, t Timing) {
 	l.add("op", opOrDash(f.Op))
 	l.add("code", f.Code)
 	l.add("ref", ref)
-	l.add("ms", ms(t.Duration))
+	if measured {
+		l.add("ms", ms(t.Duration))
+	}
 	r.addTiming(l, t)
 	if f.Cause != "" {
 		l.add("cause", f.Cause)
@@ -157,6 +165,6 @@ func failed(ctx context.Context, f Failure) Ref {
 	if ref := RefOf(ctx); ref != "" {
 		r.ref = ref
 	}
-	r.WriteFailure(f, Timing{})
+	r.writeFailure(f, Timing{}, false)
 	return r.Ref()
 }

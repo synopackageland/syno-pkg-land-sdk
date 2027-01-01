@@ -225,3 +225,72 @@ func TestDetailLineAndFlushDetailsIgnoreDirectoryLock(t *testing.T) {
 		t.Fatalf("audit %v, other process on=%v", got, other.Category(Database).On())
 	}
 }
+
+func TestKeptLogWritesTheOutputAndTheFile(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "serverlog")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := keptDir
+	keptDir = func() string { return dir }
+	t.Cleanup(func() { keptDir = old })
+	var out bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&out)
+	t.Cleanup(func() {
+		log.SetOutput(prev)
+		outMu.Lock()
+		program = ""
+		outMu.Unlock()
+	})
+	StartedAs("agent", "1.4.0")
+	JobFailed(context.Background(), "kept", fmt.Errorf("secret"))
+	Stopped("signal")
+	kept := readLines(t, filepath.Join(dir, logFileName))
+	if got := strings.Split(strings.TrimSpace(out.String()), "\n"); !slices.Equal(got, kept) || len(kept) != 3 {
+		t.Fatalf("output %q, file %q", got, kept)
+	}
+	if !strings.HasSuffix(kept[0], " INFO service event=start prog=agent version=1.4.0") || !strings.HasSuffix(kept[2], " INFO service event=stop prog=agent reason=signal") {
+		t.Fatal(kept)
+	}
+	if info, _ := os.Stat(filepath.Join(dir, logFileName)); info.Mode().Perm() != 0o600 {
+		t.Fatal(info.Mode())
+	}
+}
+
+func TestAppendLogRotatesOnceBetweenWriters(t *testing.T) {
+	dir := t.TempDir()
+	line := []byte(strings.Repeat("x", 99) + "\n")
+	done := make(chan struct{})
+	for range 4 {
+		go func() {
+			for range 5000 {
+				if _, err := appendLog(dir, line); err != nil {
+					t.Error(err)
+				}
+			}
+			done <- struct{}{}
+		}()
+	}
+	for range 4 {
+		<-done
+	}
+	for _, name := range []string{logFileName, logFileName + ".1"} {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		// The size check and the append are not one step: a concurrent
+		// writer's line may pass 1 MiB, never by more than one line each.
+		if err != nil || len(raw) > MaxLogFile+4*len(line) || len(raw)%len(line) != 0 || bytes.Count(raw, line) != len(raw)/len(line) {
+			t.Fatal(name, len(raw), err)
+		}
+	}
+}
+
+func TestFailedOutsideARequestWritesNoDuration(t *testing.T) {
+	out := capture(t)
+	Failed(context.Background(), "call.start", "internal", "db.locked")
+	Failed(context.Background(), "call.start", "internal", "db.locked")
+	Flush()
+	if strings.Contains(out.String(), " ms=") || !strings.Contains(out.String(), " n=1") {
+		t.Fatal(out.String())
+	}
+}

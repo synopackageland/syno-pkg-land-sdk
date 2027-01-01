@@ -5,9 +5,10 @@ action, detail categories an administrator switches on for 30 minutes, and
 an error number the screen shows. Standard library only.
 
 A call formats its line in memory and hands it to a small bounded queue that
-one daemon thread writes to stderr; it never waits for the output, so it never
-blocks an event loop. An error's text never reaches a line, only a cause
-class.
+one daemon thread writes to stderr (and, in a container App's service, also to
+the package's server.log, see SYNOPKGLAND_SERVERLOG_KEEP); it never waits for
+the output, so it never blocks an event loop. An error's text never reaches a
+line, only a cause class.
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ import os
 import re
 import secrets
 import select
+import stat as _stat
 import threading
 import time
 from typing import Any, Dict, Iterator, List, Optional, Set
@@ -139,6 +141,54 @@ def format_line(at: int, level: str, event: str, pairs) -> str:
 _SOFT_BOUND = 256 << 10
 _MAX_WAIT = 30.0  # seconds a full non-blocking pipe may hold one batch
 _HARD_BOUND = 1 << 20
+_EXIT_WAIT = 1.0  # seconds an exiting process waits for its queue
+
+# ---- the kept file: <dir>/server.log, as Go's serverlog.Persist writes it ----
+
+MAX_LOG_FILE = 1 << 20
+KEEP_ENV = "SYNOPKGLAND_SERVERLOG_KEEP"
+_OPEN_FLAGS = (os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+               | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
+
+
+def _keep_dir() -> str:
+    d = os.environ.get(KEEP_ENV, "")
+    return d if os.path.isabs(d) else ""
+
+
+def _append_kept(dir: str, data: bytes) -> None:
+    """Appends whole lines to <dir>/server.log, one write per line as Go does, so a process
+    that ends mid-batch never leaves half a line: private (0600), a regular file never opened
+    through a link, moved to server.log.1 past MAX_LOG_FILE (one old file) by whichever
+    process finds it full. Any failure loses the lines here only."""
+    path = os.path.join(dir, "server.log")
+    for attempt in range(2):
+        try:
+            fd = os.open(path, _OPEN_FLAGS, 0o600)
+        except OSError:
+            return
+        try:
+            st = os.fstat(fd)
+            if not _stat.S_ISREG(st.st_mode):
+                return
+            if attempt == 0 and st.st_size > 0 and st.st_size + len(data) > MAX_LOG_FILE:
+                try:
+                    now = os.lstat(path)
+                    # Another process may have moved it since.
+                    if (now.st_dev, now.st_ino) == (st.st_dev, st.st_ino):
+                        os.rename(path, path + ".1")
+                except OSError:
+                    pass
+                continue
+            if _stat.S_IMODE(st.st_mode) != 0o600:
+                os.fchmod(fd, 0o600)
+            for line in data.splitlines(True):
+                os.write(fd, line)
+            return
+        except OSError:
+            return
+        finally:
+            os.close(fd)
 
 
 class _Writer:
@@ -149,7 +199,9 @@ class _Writer:
         self.dropped = 0
         self.busy = False
         self.out: Any = None  # None: file descriptor 2
+        self.keep = _keep_dir()  # also append to <keep>/server.log
         self.thread: Optional[threading.Thread] = None
+        self.finalizer: Any = None
         self.details: List["Details"] = []
 
     def start(self) -> None:
@@ -187,21 +239,37 @@ class _Writer:
             if self.thread is None:
                 self._start_locked()
 
-    def write(self, text: str) -> None:
+    def write(self, text: str, max_wait: float = _MAX_WAIT) -> None:
+        raw = text.encode("ascii", "replace")
+        if self.keep:
+            try:
+                # At most 64 KiB per open, so the size check stays close to 1 MiB.
+                chunk: List[bytes] = []
+                size = 0
+                for line in raw.splitlines(True):
+                    if size + len(line) > 64 << 10 and chunk:
+                        _append_kept(self.keep, b"".join(chunk))
+                        chunk, size = [], 0
+                    chunk.append(line)
+                    size += len(line)
+                if chunk:
+                    _append_kept(self.keep, b"".join(chunk))
+            except Exception:
+                pass
         try:
             if self.out is None:
-                data = text.encode("ascii", "replace")
+                data = raw
                 waited = 0.0
                 while data:
                     try:
                         n = os.write(2, data)
                     except BlockingIOError:
                         # The pipe is non-blocking (another writer set it) and
-                        # full: wait until it takes more, at most _MAX_WAIT.
-                        if waited >= _MAX_WAIT:
+                        # full: wait until it takes more, at most max_wait.
+                        if waited >= max_wait:
                             return
                         start = time.monotonic()
-                        select.select([], [2], [], min(0.5, _MAX_WAIT - waited))
+                        select.select([], [2], [], min(0.5, max_wait - waited))
                         waited += time.monotonic() - start
                         continue
                     data = data[n:]
@@ -246,6 +314,29 @@ class _Writer:
         except Exception:
             pass
 
+    def drain(self, timeout: float) -> bool:
+        """Writes what is queued from the calling thread, at most timeout seconds: at exit the
+        writer thread may be gone (a multiprocessing child) or about to be stopped."""
+        end = time.monotonic() + timeout
+        with self.cond:
+            while self.busy:
+                left = end - time.monotonic()
+                if left <= 0:
+                    return False
+                self.cond.wait(min(left, 0.05))
+            batch = list(self.queue)
+            self.queue.clear()
+            self.busy = bool(batch)
+        if batch:
+            try:
+                self.write("".join(batch), max(0.0, end - time.monotonic()))
+            finally:
+                with self.cond:
+                    self.size -= sum(len(t) for t in batch)
+                    self.busy = False
+                    self.cond.notify_all()
+        return True
+
     def wait_idle(self, timeout: float) -> bool:
         end = time.monotonic() + timeout
         with self.cond:
@@ -265,6 +356,11 @@ def set_output(out=None) -> None:
     with _writer.cond:
         _writer.out = out
         _writer.dropped = 0
+
+
+def _set_keep(dir: Optional[str]) -> None:
+    """For tests: also append to <dir>/server.log (None: only SYNOPKGLAND_SERVERLOG_KEEP)."""
+    _writer.keep = dir if dir is not None else _keep_dir()
 
 
 def _wait_idle(timeout: float = 2.0) -> bool:
@@ -370,13 +466,20 @@ def _emit(line: _Line, level: str) -> int:
     return len(text)
 
 
-def flush() -> None:
-    """Writes the folded lines that are still open. stopped() calls it."""
+def flush(timeout: Optional[float] = None) -> bool:
+    """Writes the folded lines that are still open. With timeout, it also writes what is
+    queued and waits, at most timeout seconds; returns whether everything was written
+    (without timeout: whether nothing is left in the queue). Call flush(timeout=1) before
+    os._exit(), which runs no exit handler. stopped() calls it."""
     with _fold_lock:
         for e in list(_folds.values()):
             _close(e)
         lines = _take()
     _put_all(lines)
+    if timeout is None:
+        with _writer.cond:
+            return not _writer.queue and not _writer.busy
+    return _writer.drain(max(0.0, timeout))
 
 
 def _reset() -> None:
@@ -528,7 +631,6 @@ def failed(op: str, code: str, err_or_cause: Any = None) -> str:
     line.add("op", o)
     line.add("code", code)
     line.add("ref", ref)
-    line.add("ms", 0)
     if c:
         line.add("cause", c)
     _emit(line, "ERROR")
@@ -612,22 +714,35 @@ def recovered(what: str, down_ms: int, failures: int) -> None:
     _emit(line, "INFO")
 
 
-def started(version: str) -> None:
-    """The one success line of a service start."""
+_program = ""
+
+
+def started(version: str, program: Optional[str] = None) -> None:
+    """The one success line of a service start. An App with more than one program (two
+    services in one container) names this one: started(VERSION, program="agent") writes
+    prog=agent, and stopped() names it too."""
+    global _program
+    _program = program or ""
     line = _Line(_clock(), "INFO", "service")
     line.add("event", "start")
+    if _program:
+        line.add("prog", _program)
     line.add("version", version)
     _emit(line, "INFO")
 
 
-def stopped(reason: str) -> None:
-    """Writes the open folded lines and the stop line, and waits (at most 2 s) until they are written."""
+def stopped(reason: str, program: Optional[str] = None) -> None:
+    """Writes the open folded lines and the stop line, and waits (at most 2 s) until they are
+    written. The line names program, else the one started() was given."""
     flush()
     line = _Line(_clock(), "INFO", "service")
     line.add("event", "stop")
+    name = program or _program
+    if name:
+        line.add("prog", name)
     line.add("reason", reason)
     _emit(line, "INFO")
-    _writer.wait_idle(2.0)
+    _writer.drain(2.0)
 
 
 def _after_fork_in_child() -> None:
@@ -645,9 +760,41 @@ if hasattr(os, "register_at_fork"):
 
 @atexit.register
 def _at_exit() -> None:
-    flush()
-    if _writer.thread is not None:
-        _writer.wait_idle(1.0)
+    flush(_EXIT_WAIT)
+
+
+# A multiprocessing child (fork, forkserver or spawn) ends with os._exit()
+# after multiprocessing's own exit function, so atexit never runs there: a
+# finalizer writes the open folds and the queue instead. Starting a Process
+# clears the finalizers it inherited, so the after-fork hook registers it
+# again in every child.
+
+class _ExitHook:
+    """Keeps the after-fork registration alive (multiprocessing holds it weakly)."""
+
+    def register(self) -> None:
+        try:
+            from multiprocessing import util
+        except Exception:
+            return
+        if _writer.finalizer is not None:
+            _writer.finalizer.cancel()
+        _writer.finalizer = util.Finalize(None, _at_exit, exitpriority=-100)
+
+
+_exit_hook = _ExitHook()
+
+
+def _register_exit_hook() -> None:
+    try:
+        from multiprocessing import util
+    except Exception:
+        return
+    _exit_hook.register()
+    util.register_after_fork(_exit_hook, lambda hook: hook.register())
+
+
+_register_exit_hook()
 
 
 # ---- detail categories ----

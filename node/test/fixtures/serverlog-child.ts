@@ -16,3 +16,15 @@ if (mode === 'eagain') {
   await serverlog.stopped('done')
   process.exit(0)
 }
+if (mode === 'keep') {
+  // SYNOPKGLAND_SERVERLOG_KEEP is set: lines go to stderr and to <dir>/server.log.
+  const n = Number(process.argv[3])
+  for (let i = 0; i < n; i++) serverlog.jobFailed(`p${process.argv[4]}.${i}`, new Error('x'))
+  await serverlog.stopped('done')
+  process.exit(0)
+}
+if (mode === 'keep-exit') {
+  serverlog.jobFailed('boom', new Error('x'))
+  serverlog.jobFailed('boom', new Error('x'))
+  process.exit(1)
+}

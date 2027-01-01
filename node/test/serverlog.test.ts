@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Writable } from 'node:stream'
@@ -143,9 +143,9 @@ test('the categories follow the state file', async () => {
   }
 })
 
-function child(mode: string, readAfterMs = 0): Promise<{ code: number | null, lines: string[] }> {
+function child(mode: string, readAfterMs = 0, args: string[] = [], env: NodeJS.ProcessEnv = process.env): Promise<{ code: number | null, lines: string[] }> {
   const script = new URL('./fixtures/serverlog-child.js', import.meta.url)
-  const p = spawn(process.execPath, [script.pathname, mode], { stdio: ['ignore', 'ignore', 'pipe'] })
+  const p = spawn(process.execPath, [script.pathname, mode, ...args], { stdio: ['ignore', 'ignore', 'pipe'], env })
   let text = ''
   p.stderr!.pause()
   setTimeout(() => { p.stderr!.on('data', (b) => { text += String(b) }); p.stderr!.resume() }, readAfterMs)
@@ -165,4 +165,97 @@ test('a full non-blocking pipe is retried, not lost', async () => {
   assert.equal(code, 0)
   assert.equal(lines.filter((l) => / ERROR job op=j\d+ /.test(l)).length, 2000)
   assert.ok(lines.at(-1)!.endsWith('INFO service event=stop reason=done'))
+})
+
+test('failed without a duration writes no ms; started and stopped name the program', async () => {
+  const { lines, stream } = collect()
+  serverlog.setOutput(stream)
+  try {
+    serverlog.failed('call.start', 'internal', 'db.locked')
+    serverlog.failed('call.start', 'internal', 'db.locked')
+    serverlog.started('1.4.0', { program: 'worker' })
+    await serverlog.stopped('signal')
+    serverlog.started('1.4.0')
+    await serverlog.stopped('signal', { program: 'agent' })
+  } finally {
+    serverlog.setOutput()
+    serverlog.reset()
+  }
+  assert.ok(!lines.some((l) => l.includes(' ms=')), lines.join('\n'))
+  assert.ok(lines[1]!.endsWith(' INFO service event=start prog=worker version=1.4.0'), lines.join('\n'))
+  assert.ok(lines[2]!.endsWith(' n=1'), lines.join('\n'))
+  assert.ok(lines[3]!.endsWith(' INFO service event=stop prog=worker reason=signal'), lines.join('\n'))
+  assert.ok(lines[4]!.endsWith(' INFO service event=start version=1.4.0'), lines.join('\n'))
+  assert.ok(lines[5]!.endsWith(' INFO service event=stop prog=agent reason=signal'), lines.join('\n'))
+})
+
+test('flush(ms) writes the open folds and waits for them', async () => {
+  const { lines, stream } = collect()
+  serverlog.setOutput(stream)
+  try {
+    serverlog.jobFailed('f', new Error('x'))
+    serverlog.jobFailed('f', new Error('x'))
+    await serverlog.flush(1000)
+  } finally {
+    serverlog.setOutput()
+    serverlog.reset()
+  }
+  assert.equal(lines.length, 2, lines.join('\n'))
+  assert.ok(lines[1]!.endsWith(' n=1'))
+})
+
+test('lines also go to the kept server.log: private, never through a link, one old file', async () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'serverlog-keep-')), 'serverlog')
+  mkdirSync(dir, { mode: 0o700 })
+  const { lines, stream } = collect()
+  serverlog.setOutput(stream)
+  serverlog.setKeep(dir)
+  try {
+    serverlog.jobFailed('kept', new Error('x'))
+    await serverlog.flush(2000)
+    const path = join(dir, 'server.log')
+    assert.deepEqual(readFileSync(path, 'utf8').split('\n').filter(Boolean), lines)
+    assert.equal(statSync(path).mode & 0o777, 0o600)
+    rmSync(path)
+    const elsewhere = join(dir, '..', 'elsewhere')
+    writeFileSync(elsewhere, '')
+    symlinkSync(elsewhere, path)
+    serverlog.jobFailed('linked', new Error('x'))
+    await serverlog.flush(2000)
+    assert.equal(readFileSync(elsewhere, 'utf8'), '')
+    rmSync(path)
+    writeFileSync(path, 'x'.repeat(serverlog.MAX_LOG_FILE - 10) + '\n')
+    serverlog.jobFailed('after', new Error('x'))
+    await serverlog.flush(2000)
+    assert.match(readFileSync(path, 'utf8'), /^\S+ ERROR job op=after ref=\S+ cause=error\n$/)
+    assert.equal(statSync(path + '.1').size, serverlog.MAX_LOG_FILE - 9)
+  } finally {
+    serverlog.setKeep()
+    serverlog.setOutput()
+    serverlog.reset()
+    rmSync(join(dir, '..'), { recursive: true, force: true })
+  }
+})
+
+test('several processes append whole lines to the kept server.log, and process.exit keeps the folds', async () => {
+  const dir = join(mkdtempSync(join(tmpdir(), 'serverlog-keep-')), 'serverlog')
+  mkdirSync(dir, { mode: 0o700 })
+  const env = { ...process.env, SYNOPKGLAND_SERVERLOG_KEEP: dir }
+  try {
+    const runs = await Promise.all([0, 1, 2, 3].map((n) => child('keep', 0, ['5000', String(n)], env)))
+    for (const r of runs) assert.equal(r.code, 0)
+    const kept = ['server.log.1', 'server.log'].flatMap((f) => existsSync(join(dir, f)) ? readFileSync(join(dir, f), 'utf8').split('\n').filter(Boolean) : [])
+    assert.ok(statSync(join(dir, 'server.log.1')).size > serverlog.MAX_LOG_FILE / 2)
+    assert.ok(statSync(join(dir, 'server.log')).size <= serverlog.MAX_LOG_FILE + 4 * 1024)
+    for (const l of kept) assert.match(l, /^\S+Z (ERROR job op=p\d\.\d+ ref=\S+ cause=error|INFO service event=stop reason=done)$/)
+    rmSync(dir, { recursive: true })
+    mkdirSync(dir, { mode: 0o700 })
+    const { code } = await child('keep-exit', 0, [], env)
+    assert.equal(code, 1)
+    const text = readFileSync(join(dir, 'server.log'), 'utf8')
+    assert.match(text, / ERROR job op=boom ref=\S+ cause=error\n/)
+    assert.match(text, / ERROR job op=boom ref=\S+ cause=error n=1\n/)
+  } finally {
+    rmSync(join(dir, '..'), { recursive: true, force: true })
+  }
 })

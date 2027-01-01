@@ -524,8 +524,8 @@
     }
    ],
    "want": [
-    "2027-01-01T09:30:00.000Z ERROR request op=call.start code=internal ref=AAAA-AAAA ms=0 cause=db.locked",
-    "2027-01-01T09:30:00.700Z ERROR request op=- code=internal ref=BBBB-BBBB ms=0",
+    "2027-01-01T09:30:00.000Z ERROR request op=call.start code=internal ref=AAAA-AAAA cause=db.locked",
+    "2027-01-01T09:30:00.700Z ERROR request op=- code=internal ref=BBBB-BBBB",
     "2027-01-01T09:30:00.900Z INFO job op=import event=finished ref=CCCC-CCCC ms=1500 files=1200",
     "2027-01-01T09:30:01.000Z INFO service event=start version=1.4.0",
     "2027-01-01T09:30:02.000Z ERROR request op=call.start code=internal ref=AAAA-AAAA cause=db.locked n=1",

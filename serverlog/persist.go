@@ -180,11 +180,22 @@ func flushPersistedFolds(dir string) {
 type logFile string
 
 func (dir logFile) Write(p []byte) (int, error) {
-	path := filepath.Join(string(dir), logFileName)
+	if n, err := appendLog(string(dir), p); err == nil {
+		return n, nil
+	}
+	return log.Writer().Write(p)
+}
+
+// appendLog appends p, whole lines, to <dir>/server.log and moves a full
+// file to server.log.1 first. Several processes (and containers) may append
+// and rotate at once: each write is one append, and only the file that was
+// found full is moved.
+func appendLog(dir string, p []byte) (int, error) {
+	path := filepath.Join(dir, logFileName)
 	for try := 0; try < 2; try++ {
 		f, err := openPrivate(path, os.O_WRONLY|os.O_APPEND)
 		if err != nil {
-			break
+			return 0, err
 		}
 		info, err := f.Stat()
 		if err == nil && info.Size() > 0 && info.Size()+int64(len(p)) > MaxLogFile && try == 0 {
@@ -198,6 +209,28 @@ func (dir logFile) Write(p []byte) (int, error) {
 		defer f.Close()
 		return f.Write(p)
 	}
+	return 0, errors.New("serverlog: log file busy")
+}
+
+// KeepEnv names the directory whose server.log a container App's service
+// also appends to; the SDK's Compose plan sets it (docs/server-log.md).
+const KeepEnv = "SYNOPKGLAND_SERVERLOG_KEEP"
+
+// keptDir is $SYNOPKGLAND_SERVERLOG_KEEP when it is absolute, read once.
+var keptDir = sync.OnceValue(func() string {
+	if d := os.Getenv(KeepEnv); filepath.IsAbs(d) {
+		return d
+	}
+	return ""
+})
+
+// keptLog writes to log.Writer() (the container's output) and also appends
+// to <dir>/server.log, which outlives the container. A failed append loses
+// the line there only.
+type keptLog string
+
+func (dir keptLog) Write(p []byte) (int, error) {
+	_, _ = appendLog(string(dir), p)
 	return log.Writer().Write(p)
 }
 

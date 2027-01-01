@@ -60,6 +60,9 @@ func writer() io.Writer {
 	if persisted != nil {
 		return logFile(persisted.dir)
 	}
+	if d := keptDir(); d != "" {
+		return keptLog(d)
+	}
 	return nil
 }
 
@@ -200,20 +203,49 @@ func Flush() {
 	writeLines(w, lines)
 }
 
+// program names this process in its start and stop lines (StartedAs);
+// under outMu.
+var program string
+
 // Started writes the one success line of a service start.
 func Started(version string) {
+	StartedAs("", version)
+}
+
+// StartedAs is Started for an App with more than one program (two services
+// in one container, a daemon and its helper): name, a token such as
+// "agent", goes into the line as prog= and into the stop line of Stopped.
+func StartedAs(name, version string) {
+	outMu.Lock()
+	program = name
+	outMu.Unlock()
 	l := newLine(clock(), levelInfo, "service")
 	l.add("event", "start")
+	if name != "" {
+		l.add("prog", name)
+	}
 	l.add("version", version)
 	emit(l)
 }
 
 // Stopped writes the folded lines still open and the stop line. reason is a
-// token such as "signal" or "update".
+// token such as "signal" or "update". The line names the program StartedAs
+// gave.
 func Stopped(reason string) {
+	outMu.Lock()
+	p := program
+	outMu.Unlock()
+	StoppedAs(p, reason)
+}
+
+// StoppedAs is Stopped with the program named in the line (prog=).
+func StoppedAs(name, reason string) {
 	Flush()
 	l := newLine(clock(), levelInfo, "service")
 	l.add("event", "stop")
+	if name != "" {
+		l.add("prog", name)
+	}
 	l.add("reason", reason)
 	emit(l)
 }
