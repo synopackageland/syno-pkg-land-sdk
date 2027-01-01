@@ -377,9 +377,26 @@ export function withRef(ref, fn) {
     const r = parseRef(ref);
     return r ? refs.run(r, fn) : fn();
 }
-/** The number of the surrounding withRef, else ''. */
+/**
+ * The number of the surrounding withRef, else ''. Inside a handler of the App
+ * class it is the request's number, which the browser gets with an error.
+ */
 export function refOf() {
     return refs.getStore() ?? '';
+}
+const logged = new Set();
+function noteLogged(ref) {
+    if (logged.size >= 64)
+        logged.clear();
+    logged.add(ref);
+}
+/**
+ * Whether failed() wrote (or folded) a line with ref, the number of its
+ * surrounding withRef, in this process. The App class asks it so the runtime
+ * writes no second line for the call.
+ */
+export function loggedFailure(ref) {
+    return logged.has(ref);
 }
 // ---- causes ----
 const CAUSE = Symbol.for('synopkgland.serverlog.cause');
@@ -472,6 +489,8 @@ export function failed(op, code, errOrCause) {
     const now = clock();
     const key = foldKey('ERROR', 'request', o, code, c);
     let ref = refOf();
+    if (ref !== '')
+        noteLogged(ref);
     if (ref === '')
         ref = active(key, now) ?? newRef();
     if (hit(key, ref, now, 0) !== undefined)
@@ -579,7 +598,8 @@ export function stopped(reason) {
     emit(l, 'INFO');
     return drained(2000);
 }
-function drained(ms) {
+/** Resolves once the queued lines are written, at most ms later. */
+export function drained(ms) {
     if (sink) {
         const s = sink;
         if (s.writableLength === 0)

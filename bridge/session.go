@@ -83,6 +83,10 @@ type Context struct {
 	// OnBehalf is an administrator's api.OnBehalfHeader attribution, for the
 	// App's audit and display only; omitted for everyone else.
 	OnBehalf *api.OnBehalf `json:"on_behalf,omitempty"`
+	// Ref is the request's error number (serverlog.RefOf): the App's
+	// failure lines carry it, and an error result that carries it too says
+	// the App wrote the line, so the runtime writes none.
+	Ref string `json:"ref,omitempty"`
 }
 
 // Call is one verified request on its way to the App. The App sees only
@@ -131,6 +135,7 @@ type frame struct {
 type appError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	Ref     string `json:"ref,omitempty"` // result only: see Context.Ref
 }
 
 // Call runs method in the App and returns its data as raw JSON.
@@ -141,6 +146,7 @@ func (s *Session) Call(ctx context.Context, method string, params json.RawMessag
 	if d, ok := ctx.Deadline(); ok {
 		call.DeadlineMS = max(time.Until(d).Milliseconds(), 0)
 	}
+	call.Ref = string(serverlog.RefOf(ctx))
 	timeout := s.StartTimeout
 	if timeout <= 0 {
 		timeout = DefaultStartTimeout
@@ -196,7 +202,7 @@ func (s *Session) Call(ctx context.Context, method string, params json.RawMessag
 		}
 		switch f.T {
 		case "result":
-			return result(f)
+			return result(f, call.Ref)
 		case "svc":
 			if err := writeFrame(conn, s.serve(ctx, call, f)); err != nil {
 				return nil, s.stop(conn, next, writeFailed(ctx, err))
@@ -282,7 +288,7 @@ func (s *Session) serve(ctx context.Context, call *Call, f frame) map[string]any
 			serverlog.FailedWith(ctx, "bridge.service", "internal", err)
 			apiErr = &api.Error{Code: "internal", Message: "internal error"}
 		}
-		reply["ok"], reply["error"] = false, appError{serviceCode(apiErr.Code), apiErr.Message}
+		reply["ok"], reply["error"] = false, appError{Code: serviceCode(apiErr.Code), Message: apiErr.Message}
 		return reply
 	}
 	reply["ok"], reply["result"] = true, out
@@ -330,13 +336,18 @@ func appCode(code string) bool {
 	return errorCode.MatchString(code) && !reservedCodes[code] || protocolRefusals[code]
 }
 
-func result(f frame) (json.RawMessage, error) {
+// result is the App's answer to the call whose error number is ref.
+func result(f frame, ref string) (json.RawMessage, error) {
 	if f.OK == nil {
 		return nil, fmt.Errorf("%w: result without ok", ErrProtocol)
 	}
 	if !*f.OK {
-		if f.Error == nil || !appCode(f.Error.Code) || len(f.Error.Message) > 1024 {
+		if f.Error == nil || !appCode(f.Error.Code) || len(f.Error.Message) > 1024 || f.Error.Ref != "" && f.Error.Ref != ref {
 			return nil, fmt.Errorf("%w: error %+v", ErrProtocol, f.Error)
+		}
+		if f.Error.Ref != "" {
+			// The App wrote the line with the request's number.
+			return nil, api.Relay(f.Error.Code, f.Error.Message, nil, ref)
 		}
 		return nil, &api.Error{Code: f.Error.Code, Message: f.Error.Message}
 	}

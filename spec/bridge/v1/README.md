@@ -53,7 +53,9 @@ every CGI start. Nothing in it comes from a request.
    Application Privileges for the App.
 5. The App's environment is exactly: `PATH=/usr/local/bin:/usr/bin:/bin`,
    `SYNOPKGLAND_BRIDGE=stdio`, `SYNOPKGLAND_PACKAGE=<package>`,
-   `SYNOPKGLAND_DATA_DIR=/var/packages/<package>/var`, for `python` also
+   `SYNOPKGLAND_DATA_DIR=/var/packages/<package>/var`,
+   `SYNOPKGLAND_SERVERLOG_DIR=/var/packages/<package>/var/serverlog`
+   (the server log and detail state, see Server log), for `python` also
    `PYTHONUTF8=1`, `PYTHONDONTWRITEBYTECODE=1` and `PYTHONNOUSERSITE=1`,
    and then `env` from the manifest, which cannot override these. Nothing is
    inherited from the CGI.
@@ -64,6 +66,9 @@ every CGI start. Nothing in it comes from a request.
 7. `capabilities` also offer the App services (Services, added in v1), and
    `delegate` the browser its `delegate.*` routes. `transfers` and
    `max_upload_bytes` (added in v1) make methods HTTP transfers (Transfers).
+8. `server_log` (added in v1) declares the App's detail
+   categories; the runtime then serves `log.detail.status` and
+   `log.detail.set` (Server log).
 
 
 ## Transport
@@ -112,6 +117,8 @@ app → runtime   {"t":"result","id":"1","ok":true,"data":…}
   [`X-Synopkgland-On-Behalf`](../../../api/REQUESTS.md#on-behalf-attribution).
   It is audit and display data: an App MUST NOT base a permission decision
   on it, and an App library MUST accept a `ctx` with or without it.
+- `ctx` MAY also carry `ref` (added in v1), the request's error number
+  (Server log). An App library MUST accept a `ctx` with or without it.
 - The App MAY send `svc` frames before `result`; the runtime answers each with
   a `svc_result` carrying the same `id`. An `op` the runtime does not offer is
   `unknown_service`.
@@ -142,6 +149,10 @@ app → runtime   {"t":"result","id":"1","ok":true,"data":…}
   Other upper-case codes, such as the `outcome` kind, are protocol errors
   (`client` codes). `message` has at most 1024 bytes. The browser
   sees them as `{"success":false,"error":{…}}`.
+- `error.ref` (added in v1, optional) says the App wrote the failure's
+  server log line with the number `ctx.ref`. An App sends it only when `ctx`
+  carried `ref`, and only with that value; any other value is a protocol
+  error. The runtime writes no second line and the browser gets the number.
 - The runtime's own refusals are reserved and an App MUST NOT return them:
   `session_required`, `admin_required`, `app_privilege_denied`,
   `auth_unavailable`, `unknown_method`, `cross_origin`, `origin_required`,
@@ -346,3 +357,21 @@ in one batch frame and receives independent result frames on the same process.
 Service frames must carry the current `batch_id` so a public method cannot
 borrow another method's verified Caller. Without negotiation, the original
 single-call exchange is unchanged.
+
+## Server log
+
+Added in v1; see [docs/server-log.md](../../../docs/server-log.md#node-and-python-apps-in-a-package).
+
+- The runtime writes its lines to `<data>/serverlog/server.log`
+  (`serverlog.Persist`). It writes the one line of a failed call unless the
+  result's `error.ref` says the App wrote it.
+- The App's stderr is a pipe the runtime reads. Each whole line of at most
+  1024 bytes in the server log line format goes to the same file, at most
+  256 KiB per App process, then one `WARN log event=dropped n=<lines>`. Any
+  other output goes to the runtime's stderr, which DSM does not keep. The
+  runtime waits at most 250 ms for the rest of the stderr output after it
+  kills the process group, so an App library writes its queued lines before
+  `result`.
+- With `server_log` in `bridge.json`, the runtime keeps the detail state in
+  `<data>/serverlog/detail.json`, and it audits each change in
+  `<data>/serverlog-audit.log` (`serverlog.FileAudit`).

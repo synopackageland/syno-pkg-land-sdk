@@ -51,6 +51,32 @@
       "$comment": "Added in v1 (additive). Methods of `methods` the browser calls as an HTTP transfer (?method=): upload streams the request body into the spool, download streams the file the App wrote there (README, Transfers)."
     },
     "max_upload_bytes": { "type": "integer", "minimum": 1, "maximum": 17179869184, "$comment": "Added in v1 (additive). Upload limit. Absent: 16 GiB (filestation.MaxUploadBytes)." },
+    "server_log": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["categories"],
+      "properties": {
+        "categories": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,23}$" },
+              "label": {
+                "type": "object",
+                "propertyNames": { "enum": ["en", "zh-TW", "zh-CN", "ja", "ko", "de", "fr", "es", "it"] },
+                "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 64 }
+              }
+            }
+          }
+        }
+      },
+      "$comment": "Added in v1 (additive). The App's detail categories (docs/server-log.md), copied from the App manifest's top-level server_log: ids unique, an en label for an id that is not standard (debug, perf, db, outbound, ai). The runtime serves log.detail.status and log.detail.set for administrators."
+    },
     "capabilities": {
       "type": "object",
       "additionalProperties": false,

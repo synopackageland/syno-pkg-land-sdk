@@ -54,6 +54,11 @@
         "message": {
           "type": "string",
           "maxLength": 1024
+        },
+        "ref": {
+          "type": "string",
+          "pattern": "^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$",
+          "$comment": "optional, added in v1, result only: the App wrote the failure line with this number, which MUST be ctx.ref; the runtime writes no second line and the browser gets it. Sent only when ctx carried ref."
         }
       }
     },
@@ -166,6 +171,11 @@
           "type": "integer",
           "minimum": 0,
           "$comment": "time left when the call was sent"
+        },
+        "ref": {
+          "type": "string",
+          "pattern": "^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$",
+          "$comment": "optional, added in v1: the request's error number (docs/server-log.md), the same for every call of a batch; the App's failure lines carry it"
         },
         "on_behalf": {
           "$comment": "optional, SDK 0.53.80: an administrator's X-Synopkgland-On-Behalf attribution, audit and display only; absent for other callers",

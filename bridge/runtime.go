@@ -25,6 +25,7 @@ import (
 	"github.com/synopackageland/syno-pkg-land-sdk/filestation"
 	"github.com/synopackageland/syno-pkg-land-sdk/identity"
 	"github.com/synopackageland/syno-pkg-land-sdk/portal"
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 )
 
 // PermissionsFile is the App's method policy in the App directory.
@@ -77,6 +78,11 @@ func NewRuntime(cfg Config) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	// DSM keeps no CGI stderr: this process's lines and the App's go to
+	// the package's own file.
+	if err := serverlog.Persist(cfg.serverLogDir()); err != nil {
+		return nil, err
+	}
 	permissions, err := readBound(filepath.Join(cfg.AppDir, PermissionsFile), cfg.PermissionsDigest, api.MaxPermissionsBytes)
 	if err != nil {
 		return nil, err
@@ -92,6 +98,13 @@ func NewRuntime(cfg Config) (http.Handler, error) {
 	session := &Session{Dial: cfg.exec(m), Methods: m.Methods, StartTimeout: cfg.StartTimeout, Services: sv.table(),
 		Transfers: m.Transfers, Spool: filepath.Join(cfg.DataDir, SpoolDir), MaxUploadBytes: m.MaxUploadBytes}
 	routes := append(Routes(session), sv.routes()...)
+	if m.ServerLog != nil {
+		d, err := cfg.serverLogDetails(m.ServerLog)
+		if err != nil {
+			return nil, err
+		}
+		routes = append(routes, api.LogDetailRoutes(d)...)
+	}
 	auth := cfg.Auth
 	var standalone *identity.Service
 	if m.Capabilities.Identity == "standalone" {
@@ -226,7 +239,8 @@ func (cfg Config) env(m Manifest) []string {
 	env = append(env,
 		"PATH=/usr/local/bin:/usr/bin:/bin",
 		"SYNOPKGLAND_PACKAGE="+cfg.PackageID,
-		"SYNOPKGLAND_DATA_DIR="+cfg.DataDir)
+		"SYNOPKGLAND_DATA_DIR="+cfg.DataDir,
+		"SYNOPKGLAND_SERVERLOG_DIR="+cfg.serverLogDir())
 	if m.Runtime == "python" {
 		env = append(env, "PYTHONUTF8=1", "PYTHONDONTWRITEBYTECODE=1", "PYTHONNOUSERSITE=1")
 	}
@@ -278,6 +292,33 @@ func (cfg Config) executor() *delegate.Client {
 		c.Socket = cfg.ExecutorSocket
 	}
 	return c
+}
+
+// ServerLogDir holds the package's server log (server.log, folds.json) and
+// the detail state (detail.json) in its data directory; the App process
+// gets it as SYNOPKGLAND_SERVERLOG_DIR. ServerLogAuditFile, beside it,
+// records each detail change (serverlog.FileAudit).
+const (
+	ServerLogDir       = "serverlog"
+	ServerLogAuditFile = "serverlog-audit.log"
+)
+
+func (cfg Config) serverLogDir() string { return filepath.Join(cfg.DataDir, ServerLogDir) }
+
+// serverLogDetails declares the manifest's categories and follows the state
+// the App process reads; each change is audited in the data directory.
+func (cfg Config) serverLogDetails(s *ServerLog) (*serverlog.Details, error) {
+	categories := make([]serverlog.Category, 0, len(s.Categories))
+	for _, c := range s.Categories {
+		categories = append(categories, serverlog.Category{ID: c.ID, Label: c.Label})
+	}
+	d := serverlog.Declare(categories...)
+	// Before Open: a switch-off Open makes is audited too.
+	d.SetAudit(serverlog.FileAudit(filepath.Join(cfg.DataDir, ServerLogAuditFile)))
+	if err := d.Open(cfg.serverLogDir()); err != nil {
+		return nil, err
+	}
+	return d, nil
 }
 
 // IdempotencyDir holds Idempotency-Key replies in the package's data directory.

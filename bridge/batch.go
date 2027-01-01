@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/synopackageland/syno-pkg-land-sdk/api"
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 )
 
 // CallBatch uses the negotiated v1 batch extension. Old Apps refuse batches
@@ -59,6 +60,7 @@ func (s *Session) CallBatch(ctx context.Context, input []api.AuthorizedCall) (ou
 	wire := make([]map[string]any, len(input))
 	for i, in := range input {
 		c := s.newCall(in.Caller, in.Request)
+		c.Ref = string(serverlog.RefOf(ctx))
 		calls[i] = c
 		defer c.spool.remove()
 		if d, ok := ctx.Deadline(); ok {
@@ -94,7 +96,7 @@ func (s *Session) CallBatch(ctx context.Context, input []api.AuthorizedCall) (ou
 			if f.ID != strconv.Itoa(current) {
 				return fail(ErrProtocol)
 			}
-			data, err := result(f)
+			data, err := result(f, calls[current].Ref)
 			if err != nil {
 				out[current] = api.BatchFailure(err)
 			} else {

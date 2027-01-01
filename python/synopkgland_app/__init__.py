@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Callable, Dict, List, NamedTupl
 from ._refusals import REFUSALS
 from ._version import SDK_VERSION
 from ._limits import MAX_REPLY_FRAME
+from . import serverlog
 
 if TYPE_CHECKING:
     from . import frames
@@ -238,7 +239,7 @@ class App:
 
         The handler gets the Context and the request's params and returns
         any JSON value; raising Error sends that error, and any other
-        exception sends internal (only a redacted event goes to stderr).
+        exception sends internal, and the runtime writes its server log line.
         """
         if not _METHOD.match(name):
             raise ValueError("not a method name: %r" % name)
@@ -274,18 +275,26 @@ class App:
         for i, call in enumerate(calls):
             if call.get("t") != "call": return
             ctx = Context(call["ctx"], channel, i if batch else None, started_at if batch else None)
-            channel.send(self._result(ctx, call))
+            result = self._result(ctx, call)
+            # The runtime ends the process after the result: its lines go first.
+            serverlog.drained(0.5)
+            channel.send(result)
 
     def _result(self, ctx: Context, call: Dict[str, Any]) -> bytes:
+        # The handler runs with the request's number as serverlog.ref_of(); an error
+        # after serverlog.failed() wrote that number's line carries it, and the
+        # runtime writes no second line (nor does the App: the runtime's line covers it).
         frame = {"t": "result", "id": call["id"]}
+        ref = serverlog.parse_ref(call["ctx"].get("ref"))
         try:
-            data = self._methods[call["method"]](ctx, call["params"])
+            with serverlog.with_ref(ref):
+                data = self._methods[call["method"]](ctx, call["params"])
             return _encode(dict(frame, ok=True, data=data))
-        except Error as e:
-            return _encode(dict(frame, ok=False, error=_error(e)))
-        except Exception:
-            print("synopkgland_app: handler error: [redacted]", file=sys.stderr)
-            return _encode(dict(frame, ok=False, error=_INTERNAL))
+        except Exception as e:
+            error = dict(_error(e) if isinstance(e, Error) else _INTERNAL)
+            if ref is not None and serverlog.logged_failure(ref):
+                error["ref"] = ref
+            return _encode(dict(frame, ok=False, error=error))
 
     def describe(self) -> Dict[str, Any]:
         """What --describe prints: the App's methods, for the package build."""

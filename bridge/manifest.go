@@ -12,6 +12,7 @@ import (
 
 	"github.com/synopackageland/syno-pkg-land-sdk/api"
 	"github.com/synopackageland/syno-pkg-land-sdk/dsm"
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 )
 
 // ManifestFile is the manifest's name in the App directory.
@@ -37,6 +38,20 @@ type Manifest struct {
 	Transfers       map[string]string `json:"transfers,omitempty"`
 	MaxUploadBytes  int64             `json:"max_upload_bytes,omitempty"`
 	Capabilities    Capabilities      `json:"capabilities,omitzero"`
+	// ServerLog declares the App's detail categories (docs/server-log.md).
+	ServerLog *ServerLog `json:"server_log,omitempty"`
+}
+
+// ServerLog is bridge.json's server_log: the detail categories an
+// administrator switches on through log.detail.set.
+type ServerLog struct {
+	Categories []ServerLogCategory `json:"categories"`
+}
+
+// ServerLogCategory is one category, as serverlog.Category.
+type ServerLogCategory struct {
+	ID    string            `json:"id"`
+	Label map[string]string `json:"label,omitempty"`
 }
 
 // NodeRuntime names the Package Center Node.js package the App runs on.
@@ -133,6 +148,9 @@ func (m Manifest) check() error {
 	if err := m.Capabilities.Delegate.check(); err != nil {
 		return err
 	}
+	if err := m.ServerLog.check(); err != nil {
+		return err
+	}
 	return checkMethods(m.Methods)
 }
 
@@ -166,6 +184,43 @@ func (d *DelegateCapability) check() error {
 		seen[key] = true
 	}
 	return nil
+}
+
+var categoryID = regexp.MustCompile(`^[a-z][a-z0-9_]{0,23}$`)
+
+// check applies serverlog.Declare's rules, so the runtime never panics on
+// what the build wrote; the build also checks the label locales.
+func (s *ServerLog) check() error {
+	if s == nil {
+		return nil
+	}
+	if len(s.Categories) == 0 || len(s.Categories) > serverlog.MaxCategories {
+		return fmt.Errorf("server_log needs 1..%d categories", serverlog.MaxCategories)
+	}
+	seen := map[string]bool{}
+	for _, c := range s.Categories {
+		if !categoryID.MatchString(c.ID) || seen[c.ID] {
+			return fmt.Errorf("server_log: category %q is invalid or listed twice", c.ID)
+		}
+		seen[c.ID] = true
+		if !standardCategory(c.ID) && c.Label["en"] == "" {
+			return fmt.Errorf("server_log: category %s needs an en label", c.ID)
+		}
+		for _, label := range c.Label {
+			if label == "" || len(label) > 64 {
+				return fmt.Errorf("server_log: category %s has an invalid label", c.ID)
+			}
+		}
+	}
+	return nil
+}
+
+func standardCategory(id string) bool {
+	switch id {
+	case serverlog.Debug, serverlog.Performance, serverlog.Database, serverlog.Outbound, serverlog.AI:
+		return true
+	}
+	return false
 }
 
 func checkEnv(env map[string]string) error {

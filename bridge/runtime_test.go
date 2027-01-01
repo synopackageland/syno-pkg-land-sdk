@@ -127,7 +127,7 @@ func TestTheAppGetsOnlyTheRuntimeEnvironment(t *testing.T) {
 	var reply struct{ Data []string }
 	json.Unmarshal([]byte(body), &reply)
 	slices.Sort(reply.Data)
-	want := []string{"BRIDGE_TEST_APP=env", "PATH=/usr/local/bin:/usr/bin:/bin", "SYNOPKGLAND_BRIDGE=stdio", "SYNOPKGLAND_DATA_DIR=" + data, "SYNOPKGLAND_PACKAGE=hello"}
+	want := []string{"BRIDGE_TEST_APP=env", "PATH=/usr/local/bin:/usr/bin:/bin", "SYNOPKGLAND_BRIDGE=stdio", "SYNOPKGLAND_DATA_DIR=" + data, "SYNOPKGLAND_PACKAGE=hello", "SYNOPKGLAND_SERVERLOG_DIR=" + filepath.Join(data, "serverlog")}
 	if !slices.Equal(reply.Data, want) {
 		t.Fatalf("env %v (%s)", reply.Data, body)
 	}

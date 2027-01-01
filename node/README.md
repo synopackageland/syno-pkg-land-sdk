@@ -48,9 +48,9 @@ App.
 
 ### `new App(options?)`
 
-- `options.log(error)`: where an unexpected error goes. The default writes it
-  to stderr, which DSM keeps in the package's log. The browser only sees
-  `internal`.
+- `options.log(error)`: called with a redacted event when a handler fails
+  unexpectedly; nothing by default, because the runtime writes the failure's
+  server log line. The browser only sees `internal` and the error number.
 
 ### `app.method(name, handler)`
 
@@ -117,7 +117,7 @@ one call.
   `SCOPE_DENIED`, which `@synopackageland/sdk` translates.
 
 Any other code throws `TypeError`, which, like any other error, answers the
-browser `internal` and writes why to stderr. `message` is cut to 1024 bytes
+browser `internal` with an error number in the server log. `message` is cut to 1024 bytes
 of UTF-8. `AppError.badRequest(message)` is `new AppError('bad_request', message)`.
 
 Anything else a handler throws, data JSON cannot encode (a `BigInt`, a
@@ -186,7 +186,15 @@ import {serverlog} from '@synopackageland/app'
 const ref = serverlog.jobFailed('stt', serverlog.cause(err, 'stt.upstream'))
 ```
 
-See [Server log](../docs/server-log.md#node-and-python).
+In a package an author does only this:
+
+1. Throw: an unexpected error is one server log line, and the browser shows its number.
+2. To write the line yourself (with a cause), call `serverlog.failed(method, 'internal', serverlog.cause(e, 'db.locked'))` and rethrow. The runtime then writes no second line.
+3. `serverlog.refOf()` in a handler is the request's number; detail lines carry it.
+4. For detail categories, declare them under `server_log.categories` in the App manifest, then call `serverlog.declare([...])` with the same ids and `await details.open()` before `app.run()`.
+5. Guard each detail line: `if (dbLog.on) dbLog.line('query', {rows})`. An administrator switches the categories on (`log.detail.set`).
+
+See [Server log](../docs/server-log.md#node-and-python-apps-in-a-package).
 
 ## Testing an App
 

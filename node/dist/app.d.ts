@@ -12,8 +12,9 @@ export declare const SDK = "node/0.53.104";
 export type Handler<P = unknown> = (ctx: Context, params: P) => unknown;
 export interface AppOptions {
     /**
-     * Where a redacted failure event goes (stderr by default). Original
-     * exceptions and request bodies are never passed to this callback.
+     * Called with a redacted event when a handler fails unexpectedly; nothing
+     * by default, as the runtime writes the failure's server log line.
+     * Original exceptions and request bodies are never passed to it.
      */
     log?: (error: unknown) => void;
 }

@@ -111,7 +111,8 @@ threads.
   SDK writes why to stderr.
 - `message` is cut at 1024 bytes.
 - Any other exception sends `internal` with the message `internal error`; the
-  traceback goes to stderr only.
+  runtime writes its one server log line with the error number the browser
+  shows. Nothing about it goes to stderr.
 
 ## Server log
 
@@ -125,7 +126,15 @@ from synopkgland_app import serverlog
 ref = serverlog.job_failed("stt", serverlog.cause(err, "stt.upstream"))
 ```
 
-See [Server log](../docs/server-log.md#node-and-python).
+In a package an author does only this:
+
+1. Raise: an unexpected exception is one server log line, and the browser shows its number.
+2. To write the line yourself (with a cause), call `serverlog.failed(method, "internal", serverlog.cause(e, "db.locked"))` and re-raise. The runtime then writes no second line.
+3. `serverlog.ref_of()` in a handler is the request's number; detail lines carry it.
+4. For detail categories, declare them under `server_log.categories` in the App manifest, then call `serverlog.declare(...)` with the same ids and `details.open()` at import.
+5. Guard each detail line: `if db_log.on: db_log.line("query", rows=n)`. An administrator switches the categories on (`log.detail.set`).
+
+See [Server log](../docs/server-log.md#node-and-python-apps-in-a-package).
 
 ## Types
 
