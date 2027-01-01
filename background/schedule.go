@@ -19,6 +19,7 @@ var ErrScheduleFull = errors.New("background schedule limit reached")
 var ErrInputUnavailable = errors.New("the imported private copy is unavailable")
 
 type Schedule struct {
+	Kind            string    `json:"kind,omitempty"`
 	ID              string    `json:"id"`
 	Key             string    `json:"key"`
 	Owner           Submitter `json:"owner"`
@@ -135,7 +136,7 @@ func (s *Store) CreateSchedule(ctx context.Context, r ScheduleRequest, a Access)
 			return false, err
 		}
 		now := s.now().UTC()
-		out = Schedule{ID: id, Key: r.Key, Owner: a.Owner, SourceJobID: job.ID, Name: job.Name, InputDigest: job.InputDigest, InputBytes: job.InputBytes, WorkerRevision: s.revision, IntervalSeconds: r.IntervalSeconds, Enabled: true, CreatedAt: now, NextAt: now.Add(time.Duration(r.IntervalSeconds) * time.Second)}
+		out = Schedule{ID: id, Key: r.Key, Owner: a.Owner, SourceJobID: job.ID, Name: job.Name, Kind: job.Kind, InputDigest: job.InputDigest, InputBytes: job.InputBytes, WorkerRevision: s.revision, IntervalSeconds: r.IntervalSeconds, Enabled: true, CreatedAt: now, NextAt: now.Add(time.Duration(r.IntervalSeconds) * time.Second)}
 		j.Schedules = append(j.Schedules, out)
 		return true, nil
 	})
@@ -300,7 +301,7 @@ func (s *Store) reconcileSchedules(root *os.Root, j *journal, recovering bool, c
 		}
 		sc.LastTriggeredAt = due
 		sc.Reason = ""
-		j.Jobs = append(j.Jobs, Job{ID: id, Key: "schedule-" + id, Name: sc.Name, State: StateQueued, Submitter: sc.Owner, Worker: WorkerSHA256V1, WorkerRevision: s.revision, InputDigest: sc.InputDigest, InputBytes: sc.InputBytes, SubmittedAt: now, ScheduleID: sc.ID, ScheduledAt: due})
+		j.Jobs = append(j.Jobs, Job{ID: id, Key: "schedule-" + id, Name: sc.Name, Kind: sc.Kind, State: StateQueued, Submitter: sc.Owner, Worker: WorkerSHA256V1, WorkerRevision: s.revision, InputDigest: sc.InputDigest, InputBytes: sc.InputBytes, SubmittedAt: now, ScheduleID: sc.ID, ScheduledAt: due})
 	}
 	j.trim()
 	return changed

@@ -238,7 +238,7 @@ func (sv services) submit(ctx context.Context, call *Call, params json.RawMessag
 	if err != nil {
 		return nil, err
 	}
-	job, duplicate, err := sv.jobs.Submit(ctx, background.SubmitRequest{Key: in.Key, Name: in.Name, Data: data, Submitter: access.Owner})
+	job, duplicate, err := sv.jobs.Submit(ctx, background.SubmitRequest{Kind: "hash", Key: in.Key, Name: in.Name, Data: data, Submitter: access.Owner})
 	if err != nil {
 		return nil, delegate.JobError(err)
 	}

@@ -11,7 +11,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/synopackageland/syno-pkg-land-sdk/internal/runtimebudget"
 	"io"
 	"os"
 	"regexp"
@@ -23,7 +22,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/synopackageland/syno-pkg-land-sdk/internal/runtimebudget"
 	"github.com/synopackageland/syno-pkg-land-sdk/secret"
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 )
 
 // Product limits, not DSM limits.
@@ -128,6 +129,7 @@ type Result struct {
 }
 
 type Job struct {
+	Kind             string    `json:"kind,omitempty"`
 	Singleton        string    `json:"singleton,omitempty"`
 	AdmissionPending bool      `json:"admission_pending,omitempty"`
 	DelegationID     string    `json:"delegation_id,omitempty"`
@@ -160,6 +162,9 @@ type Job struct {
 }
 
 type SubmitRequest struct {
+	// Kind is the App's registered job name for server logs. Set it from the
+	// App's code, using a token, and keep request data in Name or Data.
+	Kind      string
 	Key       string
 	Name      string
 	Data      []byte
@@ -244,6 +249,10 @@ var (
 	keyRE  = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 	inputs = "inputs"
 )
+
+func validKind(kind string) bool {
+	return kind == "" || serverlog.Token(jobOpPrefix+kind)
+}
 
 func validName(name string) bool {
 	if n := utf8.RuneCountInString(name); n < 1 || n > 128 || !utf8.ValidString(name) {
@@ -524,7 +533,7 @@ func (s *Store) submit(ctx context.Context, req SubmitRequest, singleton string)
 	if len(req.Data) > MaxInputBytes {
 		return Job{}, false, ErrTooLarge
 	}
-	if !keyRE.MatchString(req.Key) || !validName(req.Name) || len(req.Data) == 0 || !req.Submitter.Valid() {
+	if !keyRE.MatchString(req.Key) || !validName(req.Name) || !validKind(req.Kind) || len(req.Data) == 0 || !req.Submitter.Valid() {
 		return Job{}, false, ErrInvalid
 	}
 	digest := sha256hex(req.Data)
@@ -572,7 +581,7 @@ func (s *Store) submit(ctx context.Context, req SubmitRequest, singleton string)
 			return false, err
 		}
 		created = Job{
-			ID: id, Key: req.Key, Name: req.Name, Singleton: singleton, CopyRetained: true, State: StateQueued, Submitter: req.Submitter,
+			ID: id, Key: req.Key, Name: req.Name, Kind: req.Kind, Singleton: singleton, CopyRetained: true, State: StateQueued, Submitter: req.Submitter,
 			Worker: WorkerSHA256V1, WorkerRevision: s.revision, InputDigest: digest,
 			InputBytes: len(req.Data), SubmittedAt: s.now().UTC(),
 		}

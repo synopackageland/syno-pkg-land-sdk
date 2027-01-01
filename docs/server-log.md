@@ -68,6 +68,26 @@ batch call and a transfer that fails before its response starts carry a
 number; a transfer that fails after it started writes its line with
 `started=true` (the browser saw no error).
 
+### Errors from a custom HTTP handler
+
+A `HandleHTTP` handler that writes its own error response calls
+`api.NoteHTTPError` before sending the status and body. Include the returned
+number when it is nonempty. The request observer carries that same number and
+the SDK writes one failure line. An expected refusal returns an empty number
+and keeps the log quiet.
+
+```go
+func answerStorageError(w http.ResponseWriter, err error) {
+	ref := api.NoteHTTPError(w, err)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_ = json.NewEncoder(w).Encode(struct {
+		Code string        `json:"code"`
+		Ref  serverlog.Ref `json:"ref,omitempty"`
+	}{Code: "unavailable", Ref: ref})
+}
+```
+
 ### The error number
 
 `serverlog.Ref`: two groups of four characters from Crockford's base 32
@@ -92,7 +112,8 @@ at once. Identical failures in the next `serverlog.FoldWindow` (one minute)
 only count, and **take the number of the line that was written**, so the
 number a user reads for a repeat leads to that line. A request whose number
 existed before it failed (for example passed to a job) keeps it; the folded
-line lists up to four such numbers in `refs=` and counts the rest in
+line lists up to four distinct numbers in `refs=` and counts additional
+occurrences with unlisted numbers in
 `more=`. When the window ends, one line with `n=` (how many were folded) and
 `ms=` (the longest duration among them) follows, written by a timer even when
 the App writes nothing else. At most 128 faults fold at a time. In a CGI
@@ -116,13 +137,14 @@ the App writes nothing else. At most 128 faults fold at a time. In a CGI
   before), go to `<dir>/server.log`: a private file (0600), never opened
   through a link, one write per line, moved to `server.log.1` at 1 MiB (one
   old file). The open folds live in `<dir>/folds.json`, changed under a
-  lock, so repeats fold across the CGI's processes by the same rule: the
-  first line at once, the rest counted, and one summary after the window,
-  written by the next process that fails or by the App's long-running
-  process that opened the directory (its two-second check). A request that
-  writes nothing touches neither file; a process waits at most 200 ms for
-  the lock, then writes its line without folding. When the directory
-  cannot be written, lines go to `log.Writer()`.
+  lock during background work and process exit. Each process loads the
+  open folds in the background and uses the numbers it already knows when
+  a request fails. If the cache is cold, the request writes its own line and
+  returns its number. The two-second watcher in a long-running process writes
+  due summaries. A short CGI calls `serverlog.Flush()` after `cgi.Serve`
+  returns and before exiting, so it publishes its fold updates and detail
+  usage after the response has been flushed. When the log directory cannot
+  be written, lines go to `log.Writer()`.
 
 ### Phases and causes
 
@@ -140,6 +162,12 @@ the first frame that is not in the Go runtime, for request, batch, bridge
 and `serverlog.PanicError` job panics alike; never the panic value.
 
 ## Jobs and background work
+
+Pass the App's registered job kind as `background.SubmitRequest.Kind`. The
+runner uses that token in `op=bg.job.<kind>`, and folds repeat failures
+within each kind. A schedule keeps the source job's kind. Job failures
+follow `api.IsUnexpected`: an expected refusal carries no number and writes
+no line.
 
 ```go
 serverlog.JobFailed(ctx, "sync.nightly", err)                          // ERROR, folded, returns the number
@@ -197,10 +225,16 @@ if dbLog.On() { dbLog.Line(ctx, "query", "table", table, "rows", n, "ms", ms) }
   from zero in every process.
 - The state is the file `<dir>/detail.json`; every process of the App that
   `Open`s the same directory (a front CGI, its daemon, a child process) follows
-  it within two seconds, so no parent has to pass it on. Bytes count per
-  process and add up in the state file at the end of each request and every
-  16 KiB. An App without a long-running process relies on the 30 minutes
-  and the byte limit.
+  it on its two-second check. `Open("")` keeps the state in memory and runs
+  the same time and byte checks. A detail line reserves its bytes in memory
+  and switches off its process at the byte limit. The watcher publishes usage
+  and records automatic switch-off. Each process accounts for the shared usage
+  it has observed, so concurrent processes can cross the shared limit before
+  their next reconciliation.
+- `Stopped` flushes usage on orderly shutdown. A short CGI may finish before
+  its first watcher tick, so it calls `serverlog.Flush()` once after
+  `cgi.Serve` has flushed the response, even if it never called `Persist`.
+  Abrupt termination can lose usage since the last successful publication.
 - Detail lines carry the request's number: `DETAIL db.query ref=… rows=…`.
 - Values: counts, durations, ids and codes only (rule 4).
 

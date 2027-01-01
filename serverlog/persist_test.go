@@ -10,18 +10,26 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 )
 
-func persistIn(t *testing.T, dir string) {
+func persistIn(t *testing.T, dir string) *persistentFolds {
 	t.Helper()
 	if err := Persist(dir); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { outMu.Lock(); persistDir = ""; outMu.Unlock() })
+	p := persisted
+	t.Cleanup(func() {
+		<-p.ready
+		outMu.Lock()
+		persisted = nil
+		outMu.Unlock()
+	})
+	return p
 }
 
 func readLines(t *testing.T, path string) []string {
@@ -40,8 +48,10 @@ func TestPersistChild(t *testing.T) {
 		t.Skip("run by TestPersistFoldsAcrossProcesses")
 	}
 	foldWindow = 5 * time.Second
-	persistIn(t, dir)
+	p := persistIn(t, dir)
+	<-p.ready
 	os.Stdout.WriteString("REF=" + string(Failed(context.Background(), "files.list", "internal", "db.locked")) + "\n")
+	Flush()
 }
 
 func TestPersistFoldsAcrossProcesses(t *testing.T) {
@@ -124,13 +134,17 @@ func TestPersistLockedFoldsDoNotStall(t *testing.T) {
 		t.Fatal(err)
 	}
 	persistIn(t, dir)
-	start := time.Now()
-	Failed(context.Background(), "files.list", "internal", "db.locked")
-	Failed(context.Background(), "files.list", "internal", "db.locked")
-	if took := time.Since(start); took > 2*time.Second {
-		t.Fatalf("took %v", took)
+	done := make(chan struct{})
+	go func() {
+		Failed(context.Background(), "files.list", "internal", "db.locked")
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(150 * time.Millisecond):
+		t.Fatal("a request waited for fold bookkeeping")
 	}
-	if lines := readLines(t, filepath.Join(dir, logFileName)); len(lines) != 2 {
+	if lines := readLines(t, filepath.Join(dir, logFileName)); len(lines) != 1 {
 		t.Fatalf("%q", lines)
 	}
 }
@@ -158,5 +172,56 @@ func TestPersistClockSetBackDoesNotHideFailures(t *testing.T) {
 	out, _ := os.ReadFile(filepath.Join(dir, logFileName))
 	if !strings.Contains(string(out), "n=2") {
 		t.Fatalf("summary not written: %q", out)
+	}
+}
+
+func TestDetailLineAndFlushDetailsIgnoreDirectoryLock(t *testing.T) {
+	capture(t)
+	dir := t.TempDir()
+	d, _ := declared(t, dir)
+	d.SetByteLimit(64 << 10)
+	var audit auditLog
+	d.SetAudit(audit.hook)
+	ctx := context.Background()
+	if _, err := d.Set(ctx, "admin", []string{Database}); err != nil {
+		t.Fatal(err)
+	}
+	db := d.Category(Database)
+	db.Line(ctx, "query", "rows", 1)
+	Flush()
+	d, _ = declared(t, dir)
+	d.SetByteLimit(64 << 10)
+	d.SetAudit(audit.hook)
+	d.check()
+	if d.Status().BytesUsed == 0 {
+		t.Fatal("the first process exited without publishing usage")
+	}
+	db = d.Category(Database)
+	locked := lockDir(dir)
+	done := make(chan struct{})
+	go func() {
+		for db.On() {
+			db.Line(ctx, "query", "rows", 1)
+			FlushDetails()
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+		if got := audit.reasons(); len(got) != 1 {
+			t.Errorf("audit ran on the request path: %v", got)
+		}
+		locked()
+	case <-time.After(2 * time.Second):
+		locked()
+		<-done
+		t.Fatal("detail accounting waited for the state lock")
+	}
+	// No watcher ran: the orderly exit still publishes the automatic stop.
+	Flush()
+	other, _ := declared(t, dir)
+	other.check()
+	if got := audit.reasons(); !slices.Equal(got, []string{"admin", "bytes"}) || other.Category(Database).On() {
+		t.Fatalf("audit %v, other process on=%v", got, other.Category(Database).On())
 	}
 }
