@@ -3,13 +3,13 @@ package api
 import (
 	"bufio"
 	"context"
-	"log"
 	"net"
 	"net/http"
 	"sync"
 	"time"
 
 	"github.com/synopackageland/syno-pkg-land-sdk/secret"
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 )
 
 // Outcome is what the SDK decided about one request to the App's server, as
@@ -37,6 +37,9 @@ type Outcome struct {
 	// accepted for the request (for a batch, the one its calls carried); nil
 	// for other callers and requests without one.
 	OnBehalf *OnBehalf
+	// Ref is the error number the response carried (see serverlog.Ref); ""
+	// when the request did not fail unexpectedly.
+	Ref string
 }
 
 type observation struct {
@@ -48,6 +51,17 @@ type observation struct {
 	admin    bool
 	code     string
 	onBehalf *OnBehalf
+
+	// The server log record of the request (see serverlog.go).
+	log      *serverlog.Request
+	response *observedResponse
+	record   serverlog.Request // log points here
+	writer   observedResponse  // response points here
+	slow     *serverLogOptions
+	ref      serverlog.Ref
+	failure  *serverlog.Failure
+	cause    string // a cause noted before the failure is written
+	transfer bool   // an HTTP transfer: never slow
 }
 
 type observationKey struct{}
@@ -96,17 +110,18 @@ type observerHandler struct {
 
 func (h *observerHandler) Unwrap() http.Handler { return h.next }
 func (h *observerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	r = arrived(r)
-	seen := &observation{}
-	r = r.WithContext(context.WithValue(r.Context(), observationKey{}, seen))
-	response := &observedResponse{ResponseWriter: w, seen: seen}
-	started := IngressTime(r.Context())
-	h.next.ServeHTTP(response, r)
+	w, r, seen, owner := observe(w, r)
+	if owner {
+		// Deferred, so a handler that aborts (http.ErrAbortHandler) keeps a
+		// line it noted; the panic goes on.
+		defer seen.finish()
+	}
+	h.next.ServeHTTP(w, r)
 	if h.observe == nil {
 		return
 	}
 	seen.mu.Lock()
-	o := Outcome{Method: seen.method, Batch: append([]string(nil), seen.batch...), User: seen.user, Admin: seen.admin, Code: seen.code, Status: response.status, Duration: time.Since(started), OnBehalf: seen.onBehalf}
+	o := Outcome{Method: seen.method, Batch: append([]string(nil), seen.batch...), User: seen.user, Admin: seen.admin, Code: seen.code, Status: seen.response.status, Duration: time.Since(IngressTime(r.Context())), OnBehalf: seen.onBehalf, Ref: string(seen.ref)}
 	seen.mu.Unlock()
 	if o.Status == 0 {
 		o.Status = http.StatusOK
@@ -116,10 +131,31 @@ func (h *observerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() {
 		if p := recover(); p != nil {
-			log.Print("request observer panic: [redacted]")
+			serverlog.FailedWith(r.Context(), o.Method, "observer", serverlog.PanicError(p))
 		}
 	}()
 	h.observe(secret.RequestMetadata(r), o)
+}
+
+// observe joins the request's record, or starts it when this is the
+// outermost SDK handler (owner), which then writes the line at the end.
+func observe(w http.ResponseWriter, r *http.Request) (http.ResponseWriter, *http.Request, *observation, bool) {
+	r = arrived(r)
+	if seen := observationOf(r); seen != nil {
+		if observationIn(w) != seen {
+			// A writer in between hides the record's writer; record through
+			// this one too.
+			w = &observedResponse{ResponseWriter: w, seen: seen}
+		}
+		return w, r, seen, false
+	}
+	// One allocation holds the record, its log state and its writer.
+	seen := &observation{}
+	seen.log, seen.response = &seen.record, &seen.writer
+	ctx := seen.log.Start(r.Context(), IngressTime(r.Context()))
+	r = r.WithContext(context.WithValue(ctx, observationKey{}, seen))
+	seen.writer = observedResponse{ResponseWriter: w, seen: seen}
+	return seen.response, r, seen, true
 }
 
 // IntegrationRoute and HTTPRoute let SDK middleware look through the observer.
@@ -190,17 +226,24 @@ func noteOnBehalf(r *http.Request, o *OnBehalf) {
 
 // noteCode finds the observer through any SDK response wrappers.
 func noteCode(w http.ResponseWriter, code string) {
+	if seen := observationIn(w); seen != nil {
+		seen.mu.Lock()
+		seen.code = code
+		seen.mu.Unlock()
+	}
+}
+
+// observationIn finds the request's record through SDK response wrappers.
+func observationIn(w http.ResponseWriter) *observation {
 	for range 16 {
 		if o, ok := w.(*observedResponse); ok {
-			o.seen.mu.Lock()
-			o.seen.code = code
-			o.seen.mu.Unlock()
-			return
+			return o.seen
 		}
 		u, ok := w.(interface{ Unwrap() http.ResponseWriter })
 		if !ok {
-			return
+			return nil
 		}
 		w = u.Unwrap()
 	}
+	return nil
 }

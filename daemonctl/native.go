@@ -227,8 +227,14 @@ func (c *controller) superviseNative(ready *os.File, signals <-chan os.Signal, l
 						if err == nil {
 							cmd := c.child(c.Args)
 							cmd.Env = append(cmd.Env, "TMPDIR="+temp)
-							cmd.Stdout, cmd.Stderr = log.output, log.output
-							proc, err = supervision.Start(cmd)
+							// Each child writes to its own pipe, so a line a
+							// crashed child left unfinished ends there.
+							var out *os.File
+							if out, err = log.childOutput(); err == nil {
+								cmd.Stdout, cmd.Stderr = out, out
+								proc, err = supervision.Start(cmd)
+								out.Close()
+							}
 						}
 					}
 					lock.Close()

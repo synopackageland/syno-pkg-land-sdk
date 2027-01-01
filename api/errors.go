@@ -3,11 +3,12 @@ package api
 import (
 	"context"
 	"errors"
-	"log"
 )
 
 // Error is an API error the browser may see. Any other error a handler
-// returns is logged and reported only as "internal". Errors travel in the
+// returns is reported only as "internal", with an error number (ref) whose
+// server log line names its cause class (see IsUnexpected and
+// docs/server-log.md). Errors travel in the
 // JSON envelope with HTTP 200 for JSON calls, as DSM's own WebAPI does.
 // HTTP transfers use the status documented on HandleStream; DSM nginx may
 // replace a CGI error body, so clients must check the status before saving it.
@@ -57,7 +58,8 @@ func asError(err error) *Error {
 	if errors.As(err, &apiErr) {
 		return apiErr
 	}
-	log.Print("handler error: [redacted]")
+	// The server log line comes from noteError, with a cause class, never
+	// the error's text.
 	return internalError
 }
 

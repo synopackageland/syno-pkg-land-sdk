@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/synopackageland/syno-pkg-land-sdk/internal/runtimebudget"
 	"github.com/synopackageland/syno-pkg-land-sdk/ipc"
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -117,7 +118,7 @@ func ingressSetup(h http.Handler, opts []IngressOption) (ingressOptions, error) 
 
 // serveIngress serves ln until ctx is canceled and closes it.
 func serveIngress(ctx context.Context, ln net.Listener, h http.Handler) error {
-	srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second}
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second, ErrorLog: serverlog.ErrorLog("ingress")}
 	srv.ConnContext = accepted
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(ln) }()

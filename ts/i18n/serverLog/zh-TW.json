@@ -1,0 +1,18 @@
+{
+  "title": "伺服器記錄詳細資料",
+  "description": "排查問題時，在伺服器記錄中寫入更多詳細資料。30 分鐘後或達到大小上限時會自動關閉",
+  "errorNumber": "錯誤編號 {ref}",
+  "category.debug": "除錯",
+  "category.perf": "效能",
+  "category.db": "資料庫",
+  "category.outbound": "對外連線",
+  "category.ai": "AI",
+  "allOff": "所有詳細資料都已關閉",
+  "remaining": "還會開啟 {minutes} 分鐘",
+  "used": "已使用 {used}／{limit}",
+  "apply": "套用",
+  "switchOff": "立即關閉",
+  "unavailable": "無法使用伺服器記錄設定",
+  "admin_required": "只有管理員可以變更此設定",
+  "audit_unavailable": "無法將此變更寫入稽核記錄，因此未套用"
+}

@@ -1,0 +1,18 @@
+{
+  "title": "Details im Serverprotokoll",
+  "description": "Schreibt mehr Details ins Serverprotokoll, während Sie ein Problem untersuchen. Schaltet sich nach 30 Minuten oder bei Erreichen der Größengrenze selbst aus",
+  "errorNumber": "Fehlernummer {ref}",
+  "category.debug": "Fehlersuche",
+  "category.perf": "Leistung",
+  "category.db": "Datenbank",
+  "category.outbound": "Ausgehende Verbindungen",
+  "category.ai": "KI",
+  "allOff": "Alle Details sind aus",
+  "remaining": "Noch {minutes} Min. an",
+  "used": "{used} von {limit} belegt",
+  "apply": "Übernehmen",
+  "switchOff": "Jetzt ausschalten",
+  "unavailable": "Die Einstellungen des Serverprotokolls sind nicht verfügbar",
+  "admin_required": "Nur ein Administrator kann dies ändern",
+  "audit_unavailable": "Die Änderung konnte nicht im Prüfprotokoll festgehalten werden und wurde daher nicht übernommen"
+}

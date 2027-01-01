@@ -176,7 +176,7 @@ func TestADownloadOnlyStreamsARegularFileAtItsSpoolPath(t *testing.T) {
 		}}
 		srv, spool := transferServer(t, app, 0)
 		w := transfer(srv, "GET", "?method=demo.download", "", "")
-		if w.Body.String() != `{"error":{"code":"internal","message":"internal error"},"success":false}`+"\n" {
+		if withoutRef(w.Body.String()) != `{"error":{"code":"internal","message":"internal error"},"success":false}`+"\n" {
 			t.Errorf("%s: %q", name, w.Body)
 		}
 		if left := spoolEntries(t, spool); len(left) != 0 {

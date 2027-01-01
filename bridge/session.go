@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"github.com/synopackageland/syno-pkg-land-sdk/internal/runtimebudget"
 	"github.com/synopackageland/syno-pkg-land-sdk/internal/wirelimits"
-	"log"
 	"net"
 	"net/http"
 	"os"
@@ -25,6 +24,7 @@ import (
 
 	"github.com/synopackageland/syno-pkg-land-sdk/api"
 	"github.com/synopackageland/syno-pkg-land-sdk/jsonlimits"
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 )
 
 // Version is the channel protocol version this runtime speaks.
@@ -56,9 +56,10 @@ func AppUnavailable() *api.Error {
 	return &api.Error{Code: "app_unavailable", Message: "The App is not available right now. Try again later"}
 }
 
+// unavailable keeps only the class of cause for the server log line the
+// SDK writes for app_unavailable; its text never reaches the log.
 func unavailable(cause error) error {
-	log.Print("bridge: app unavailable: [redacted]")
-	return AppUnavailable()
+	return serverlog.Cause(AppUnavailable(), "app."+serverlog.CauseOf(cause))
 }
 
 // Dialer opens one channel to the App: in v1 a fresh process per call (Exec).
@@ -278,7 +279,7 @@ func (s *Session) serve(ctx context.Context, call *Call, f frame) map[string]any
 	if err != nil {
 		var apiErr *api.Error
 		if !errors.As(err, &apiErr) {
-			log.Print("bridge: service failed: [redacted]")
+			serverlog.FailedWith(ctx, "bridge.service", "internal", err)
 			apiErr = &api.Error{Code: "internal", Message: "internal error"}
 		}
 		reply["ok"], reply["error"] = false, appError{serviceCode(apiErr.Code), apiErr.Message}
@@ -298,7 +299,7 @@ func (s *Session) run(ctx context.Context, call *Call, f frame) (out any, err er
 	}
 	defer func() {
 		if p := recover(); p != nil {
-			out, err = nil, fmt.Errorf("panic: %v", p)
+			out, err = nil, serverlog.PanicError(p)
 		}
 	}()
 	return service(ctx, call, f.Params)

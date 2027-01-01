@@ -3,8 +3,11 @@ import {createBatch} from './batch.js'
 import {clientTimeout, type CallOptions} from './context'
 import type {createDsmSession} from './dsm/session.js'
 
+import type {ApiError} from './server-log'
+
 export interface BatchCall {method: string; params?: Record<string, unknown>}
-export type BatchResult<T = unknown> = {success: true; data: T} | {success: false; error: {code: string; message: string}}
+/** A failed item carries ref (its error number) when it failed unexpectedly. */
+export type BatchResult<T = unknown> = {success: true; data: T} | {success: false; error: ApiError}
 export type Batch = <T = unknown>(calls: readonly BatchCall[], options?: CallOptions) => Promise<BatchResult<T>[]>
 /** Trusted App metadata, never inferred from method names or request params.
  * Use the CLI-generated sessionRetryOperations; unknown kinds never retry. */
@@ -24,7 +27,9 @@ export interface ClientOptions {
  sessionRetry?: SessionRetryOptions
 }
 
-/** A same-origin JSON client. Batch results stay independent and ordered. */
+/** A same-origin JSON client. Batch results stay independent and ordered.
+ * A call rejects with the server's ApiError as it came: code, message,
+ * details and ref (the error number of an unexpected failure). */
 export function createClient(options: ClientOptions) {
  const request = options.fetch ?? globalThis.fetch
  const session = options.sessionRetry?.session

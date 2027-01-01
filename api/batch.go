@@ -3,9 +3,11 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"log"
+	"errors"
 	"net/http"
 	"sync"
+
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 )
 
 // MaxBatchMethods bounds one authenticated request, including failed methods.
@@ -24,11 +26,49 @@ type BatchError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
 	Details any    `json:"details,omitempty"`
+	// Ref is the error number of an unexpected failure (serverlog.Ref): the
+	// server log line of the request carries it. Absent for an expected
+	// refusal.
+	Ref string `json:"ref,omitempty"`
+
+	fault int8   // faultByCode, faultUnexpected, faultExpected or faultRelayed
+	cause string // for the server log line
+	at    string // where a panic happened
 }
 
+const (
+	faultByCode int8 = iota
+	faultUnexpected
+	faultExpected
+	faultRelayed
+)
+
+// unexpected applies IsUnexpected's rule to a result: BatchFailure's
+// decision, or the code of an error an App built itself.
+func (e *BatchError) unexpected() bool {
+	switch e.fault {
+	case faultUnexpected:
+		return true
+	case faultExpected, faultRelayed:
+		return false
+	}
+	return unexpectedCode(e.Code)
+}
+
+// BatchFailure is the result of a failed call. The Server gives an
+// unexpected failure (IsUnexpected) the request's error number and writes its
+// line; a relayed error (Relay) keeps its number.
 func BatchFailure(err error) BatchResult {
 	e := asError(err)
-	return BatchResult{Error: &BatchError{Code: e.Code, Message: e.Message, Details: errorDetails(err)}}
+	out := &BatchError{Code: e.Code, Message: e.Message, Details: errorDetails(err), fault: faultExpected}
+	var relayed *relayedError
+	switch {
+	case errors.As(err, &relayed):
+		out.fault, out.Ref = faultRelayed, string(relayed.ref)
+	case IsUnexpected(err):
+		out.fault, out.cause, out.at = faultUnexpected, causeOf(err, ""), serverlog.AtOf(err)
+	}
+	return BatchResult{Error: out}
 }
 func BatchSuccess(data any) BatchResult { return BatchResult{Success: true, Data: data} }
 
@@ -153,12 +193,16 @@ func (s *Server) serveBatch(w http.ResponseWriter, r *http.Request, calls []Batc
 					ready[j] = false
 				}
 			}
-			results := runBatchGroup(ctx, group, selected)
+			results, panicked := runBatchGroup(ctx, group, selected)
+			missing := error(internalError)
+			if panicked != nil {
+				missing = panicked
+			}
 			for j, index := range indexes {
 				if j < len(results) {
 					out[index] = results[j]
 				} else {
-					out[index] = BatchFailure(internalError)
+					out[index] = BatchFailure(missing)
 				}
 			}
 			continue
@@ -166,13 +210,13 @@ func (s *Server) serveBatch(w http.ResponseWriter, r *http.Request, calls []Batc
 		out[i] = invokeBatch(ctx, routes[i], authorized[i])
 		ready[i] = false
 	}
+	noteBatchFailures(w, calls, out)
 	WriteData(w, map[string]any{"v": 1, "results": out})
 }
 func invokeBatch(ctx context.Context, route Route, call AuthorizedCall) (out BatchResult) {
 	defer func() {
 		if p := recover(); p != nil {
-			log.Print("batch handler panic")
-			out = BatchFailure(internalError)
+			out = BatchFailure(serverlog.PanicError(p))
 		}
 	}()
 	if ctx.Err() != nil {
@@ -188,14 +232,13 @@ func invokeBatch(ctx context.Context, route Route, call AuthorizedCall) (out Bat
 	}
 	return BatchSuccess(data)
 }
-func runBatchGroup(ctx context.Context, g *BatchGroup, calls []AuthorizedCall) (out []BatchResult) {
+func runBatchGroup(ctx context.Context, g *BatchGroup, calls []AuthorizedCall) (out []BatchResult, panicked error) {
 	defer func() {
-		if recover() != nil {
-			log.Print("batch group panic")
-			out = nil
+		if p := recover(); p != nil {
+			out, panicked = nil, serverlog.PanicError(p)
 		}
 	}()
-	return g.Run(ctx, calls)
+	return g.Run(ctx, calls), nil
 }
 
 func (r BatchResult) MarshalJSON() ([]byte, error) {

@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log"
 	"mime"
 	"net/http"
 	"os"
@@ -24,6 +23,7 @@ import (
 
 	"github.com/synopackageland/syno-pkg-land-sdk/api"
 	"github.com/synopackageland/syno-pkg-land-sdk/filestation"
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 )
 
 // SpoolDir is the spool's name in the package's data directory: on the
@@ -207,8 +207,11 @@ func (s *Session) download(method string) api.StreamHandler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(http.StatusOK)
 		// Once headers are sent a failed transfer stays truncated.
-		if _, err := io.Copy(w, io.LimitReader(contextReader{ctx, body}, info.Size())); err != nil {
-			log.Printf("bridge: download of %s interrupted: [redacted]", method)
+		// A failed write means the browser went away, which is normal; only a
+		// failed read of the file writes a line.
+		src := &readSide{r: io.LimitReader(contextReader{ctx, body}, info.Size())}
+		if _, err := io.Copy(writeOnly{w}, src); err != nil && src.err != nil && !errors.Is(src.err, context.Canceled) {
+			serverlog.Failed(ctx, method, "transfer_interrupted", serverlog.CauseOf(src.err))
 		}
 		return nil
 	}
@@ -261,3 +264,23 @@ func (s *Session) maxUpload() int64 {
 	}
 	return MaxUploadBytes
 }
+
+// readSide remembers the error of the source, so a copy can tell a failed
+// read from a failed write.
+type readSide struct {
+	r   io.Reader
+	err error
+}
+
+func (r *readSide) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if err != nil && err != io.EOF {
+		r.err = err
+	}
+	return n, err
+}
+
+// writeOnly hides ReaderFrom, so io.Copy reads through readSide.
+type writeOnly struct{ w io.Writer }
+
+func (w writeOnly) Write(p []byte) (int, error) { return w.w.Write(p) }

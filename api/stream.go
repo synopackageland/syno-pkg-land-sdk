@@ -2,6 +2,7 @@ package api
 
 import (
 	"bufio"
+	"errors"
 	"net"
 	"net/http"
 )
@@ -11,6 +12,9 @@ import (
 type transferResponse struct {
 	http.ResponseWriter
 	started bool
+	// clientGone is set when a write to the browser failed: it went away,
+	// which is normal and writes no failure line.
+	clientGone bool
 }
 
 func (w *transferResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
@@ -22,11 +26,19 @@ func (w *transferResponse) WriteHeader(status int) {
 }
 func (w *transferResponse) Write(p []byte) (int, error) {
 	w.started = true
-	return w.ResponseWriter.Write(p)
+	n, err := w.ResponseWriter.Write(p)
+	if err != nil {
+		w.clientGone = true
+	}
+	return n, err
 }
 func (w *transferResponse) FlushError() error {
 	w.started = true
-	return http.NewResponseController(w.ResponseWriter).Flush()
+	err := http.NewResponseController(w.ResponseWriter).Flush()
+	if err != nil && !errors.Is(err, http.ErrNotSupported) {
+		w.clientGone = true
+	}
+	return err
 }
 func (w *transferResponse) Flush() { _ = w.FlushError() }
 func (w *transferResponse) Hijack() (net.Conn, *bufio.ReadWriter, error) {
@@ -57,14 +69,13 @@ func streamStatus(code string) int {
 }
 
 func writeStreamError(w http.ResponseWriter, err error) {
-	e := asError(err)
-	noteCode(w, e.Code)
+	e, ref := noteError(w, err)
 	// Prepared file headers must not turn a JSON refusal into a saved attachment.
 	for _, name := range []string{"Content-Disposition", "Content-Encoding", "Content-Range", "Accept-Ranges"} {
 		w.Header().Del(name)
 	}
 	writeJSON(w, streamStatus(e.Code), map[string]any{
 		"success": false,
-		"error":   BatchError{Code: e.Code, Message: e.Message, Details: errorDetails(err)},
+		"error":   BatchError{Code: e.Code, Message: e.Message, Details: errorDetails(err), Ref: string(ref)},
 	})
 }

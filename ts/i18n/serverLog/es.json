@@ -1,0 +1,18 @@
+{
+  "title": "Detalles del registro del servidor",
+  "description": "Escribe más detalles en el registro del servidor mientras investiga un problema. Se desactiva solo tras 30 minutos o al alcanzar el límite de tamaño",
+  "errorNumber": "Número de error {ref}",
+  "category.debug": "Depuración",
+  "category.perf": "Rendimiento",
+  "category.db": "Base de datos",
+  "category.outbound": "Conexiones salientes",
+  "category.ai": "IA",
+  "allOff": "Todos los detalles están desactivados",
+  "remaining": "Activo {minutes} min más",
+  "used": "{used} de {limit} usados",
+  "apply": "Aplicar",
+  "switchOff": "Desactivar ahora",
+  "unavailable": "La configuración del registro del servidor no está disponible",
+  "admin_required": "Solo un administrador puede cambiar esto",
+  "audit_unavailable": "No se pudo anotar el cambio en el registro de auditoría, así que no se aplicó"
+}

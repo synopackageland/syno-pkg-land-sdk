@@ -1,0 +1,18 @@
+{
+  "title": "服务器日志详细信息",
+  "description": "排查问题时，在服务器日志中写入更多详细信息。30 分钟后或达到大小上限时会自动关闭",
+  "errorNumber": "错误编号 {ref}",
+  "category.debug": "调试",
+  "category.perf": "性能",
+  "category.db": "数据库",
+  "category.outbound": "外部连接",
+  "category.ai": "AI",
+  "allOff": "所有详细信息均已关闭",
+  "remaining": "还将开启 {minutes} 分钟",
+  "used": "已使用 {used}／{limit}",
+  "apply": "应用",
+  "switchOff": "立即关闭",
+  "unavailable": "无法使用服务器日志设置",
+  "admin_required": "只有管理员可以更改此设置",
+  "audit_unavailable": "无法将此更改写入审计日志，因此未应用"
+}

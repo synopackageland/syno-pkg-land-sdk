@@ -1,0 +1,18 @@
+{
+  "title": "Détails du journal du serveur",
+  "description": "Écrit plus de détails dans le journal du serveur pendant que vous examinez un problème. Se désactive seul après 30 minutes ou une fois la taille limite atteinte",
+  "errorNumber": "Numéro d’erreur {ref}",
+  "category.debug": "Débogage",
+  "category.perf": "Performances",
+  "category.db": "Base de données",
+  "category.outbound": "Connexions sortantes",
+  "category.ai": "IA",
+  "allOff": "Tous les détails sont désactivés",
+  "remaining": "Encore {minutes} min",
+  "used": "{used} sur {limit} utilisés",
+  "apply": "Appliquer",
+  "switchOff": "Désactiver maintenant",
+  "unavailable": "Les réglages du journal du serveur sont indisponibles",
+  "admin_required": "Seul un administrateur peut modifier ce réglage",
+  "audit_unavailable": "La modification n’a pas pu être consignée dans le journal d’audit ; elle n’a donc pas été appliquée"
+}

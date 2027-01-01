@@ -45,6 +45,8 @@ export {encodeRequest, decodeResponse, type ProtocolAuth, type ProtocolResponse}
 export {appDenial,appRefusal,type AppDenial} from './authorization/refusal'
 export {createEntryCheck, type EntryCheck, type EntryFailure, type EntryMode} from './entry/check'
 
+export {errorRef, errorNumberText, withErrorNumber, createLogDetailAccess, logCategoryLabel, ERROR_REF, type ApiError, type LogDetailAccess, type LogDetailCategory, type LogDetailMethod, type LogDetailStatus, type StandardLogCategory} from './server-log'
+export {serverLogCatalogs} from './server-log/i18n'
 export {createClient, type Batch, type BatchCall, type BatchResult, type ClientOptions, type SessionRetryOptions, type SessionRetryOperation} from './client'
 
 export {readDsmPorts, type DsmPort, type DsmPortRange} from './dsm/service-ports'

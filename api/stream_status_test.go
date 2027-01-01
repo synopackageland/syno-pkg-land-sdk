@@ -8,9 +8,14 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 )
+
+var errorNumber = regexp.MustCompile(`,"ref":"[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}"`)
 
 func TestStreamErrorStatus(t *testing.T) {
 	for _, tc := range []struct {
@@ -67,8 +72,16 @@ func TestStreamErrorsBeforeAndAfterCommit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
 			newTestServer(t, &fakeAuth{admin: true}, HandleStream("demo.file", tc.handler)).ServeHTTP(w, httptest.NewRequest("GET", "/api.cgi?method=demo.file", nil))
-			if w.Code != tc.status || w.Body.String() != tc.body {
-				t.Fatalf("%d %q", w.Code, w.Body.String())
+			body := w.Body.String()
+			if tc.name == "untyped" || tc.name == "panic" {
+				// An unexpected failure carries its random error number.
+				if !errorNumber.MatchString(body) {
+					t.Fatalf("no error number: %q", body)
+				}
+				body = errorNumber.ReplaceAllString(body, "")
+			}
+			if w.Code != tc.status || body != tc.body {
+				t.Fatalf("%d %q", w.Code, body)
 			}
 		})
 	}
@@ -85,6 +98,7 @@ func TestStreamPanicsBeforeAndAfterCommit(t *testing.T) {
 	} {
 		for _, started := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/started=%t", tc.name, started), func(t *testing.T) {
+				serverlog.Flush() // no folding across subtests
 				var logs bytes.Buffer
 				output := log.Writer()
 				log.SetOutput(&logs)
@@ -113,12 +127,12 @@ func TestStreamPanicsBeforeAndAfterCommit(t *testing.T) {
 					if recovered != nil {
 						t.Fatalf("real panic escaped: %v", recovered)
 					}
-					if !strings.Contains(logs.String(), "handler panic: [redacted]") {
-						t.Fatalf("missing panic log: %s", &logs)
+					// One line: the panic, and whether the transfer had started.
+					if strings.Count(logs.String(), "\n") != 1 || !strings.Contains(logs.String(), " ERROR request op=demo.file code=internal ref=") || !strings.Contains(logs.String(), "cause=panic") {
+						t.Fatalf("missing panic line: %s", &logs)
 					}
-					transferFailed := strings.Contains(logs.String(), "transfer failed after response started: [redacted]")
-					if transferFailed != started {
-						t.Fatalf("transfer failure log: started=%t logs=%s", started, &logs)
+					if strings.Contains(logs.String(), "started=true") != started {
+						t.Fatalf("transfer failure line: started=%t logs=%s", started, &logs)
 					}
 				}
 				status, body := http.StatusOK, ""
@@ -126,7 +140,8 @@ func TestStreamPanicsBeforeAndAfterCommit(t *testing.T) {
 					body = "file"
 				} else if !tc.abort {
 					status = http.StatusInternalServerError
-					body = `{"error":{"code":"internal","message":"internal error"},"success":false}` + "\n"
+					ref := strings.SplitN(strings.SplitN(logs.String(), "ref=", 2)[1], " ", 2)[0]
+					body = `{"error":{"code":"internal","message":"internal error","ref":"` + ref + `"},"success":false}` + "\n"
 				}
 				if w.Code != status || w.Body.String() != body {
 					t.Fatalf("response = %d %q, want %d %q", w.Code, w.Body.String(), status, body)

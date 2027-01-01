@@ -815,6 +815,188 @@
         "type": "invoke",
         "method": "gateway.passthrough.set"
       }
+    },
+    "log.detail.status": {
+      "summary": "Read which server log detail categories are on",
+      "ai": "hidden",
+      "cli": [
+        "log",
+        "detail",
+        "status"
+      ],
+      "effect": "read",
+      "permission": "administrators",
+      "paramsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "resultSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "categories",
+          "remaining_seconds",
+          "byte_limit",
+          "bytes_used"
+        ],
+        "properties": {
+          "categories": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "standard",
+                "on"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,23}$",
+                  "description": "Category id; debug, perf, db, outbound and ai are standard."
+                },
+                "label": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "maxProperties": 16,
+                  "description": "The App's labels by UI locale; absent for a standard id."
+                },
+                "standard": {
+                  "type": "boolean"
+                },
+                "on": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the categories switch off by themselves; absent when all are off."
+          },
+          "remaining_seconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "byte_limit": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "bytes_used": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "flow": {
+        "type": "invoke",
+        "method": "log.detail.status"
+      }
+    },
+    "log.detail.set": {
+      "summary": "Switch server log detail categories on for 30 minutes, or all off",
+      "ai": "hidden",
+      "cli": [
+        "log",
+        "detail",
+        "set"
+      ],
+      "effect": "write",
+      "permission": "administrators",
+      "paramsSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "categories"
+        ],
+        "properties": {
+          "categories": {
+            "type": "array",
+            "maxItems": 16,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,23}$"
+            },
+            "description": "Categories to switch on for 30 minutes; [] switches all off now."
+          }
+        }
+      },
+      "resultSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "categories",
+          "remaining_seconds",
+          "byte_limit",
+          "bytes_used"
+        ],
+        "properties": {
+          "categories": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "standard",
+                "on"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,23}$",
+                  "description": "Category id; debug, perf, db, outbound and ai are standard."
+                },
+                "label": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string",
+                    "maxLength": 64
+                  },
+                  "maxProperties": 16,
+                  "description": "The App's labels by UI locale; absent for a standard id."
+                },
+                "standard": {
+                  "type": "boolean"
+                },
+                "on": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the categories switch off by themselves; absent when all are off."
+          },
+          "remaining_seconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "byte_limit": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "bytes_used": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "flow": {
+        "type": "invoke",
+        "method": "log.detail.set"
+      }
     }
   }
 }

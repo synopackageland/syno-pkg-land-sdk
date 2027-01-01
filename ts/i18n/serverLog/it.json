@@ -1,0 +1,18 @@
+{
+  "title": "Dettagli del registro del server",
+  "description": "Scrive più dettagli nel registro del server mentre esamini un problema. Si disattiva da solo dopo 30 minuti o al raggiungimento del limite di dimensione",
+  "errorNumber": "Numero di errore {ref}",
+  "category.debug": "Debug",
+  "category.perf": "Prestazioni",
+  "category.db": "Database",
+  "category.outbound": "Connessioni in uscita",
+  "category.ai": "IA",
+  "allOff": "Tutti i dettagli sono disattivati",
+  "remaining": "Attivo per altri {minutes} min",
+  "used": "{used} di {limit} usati",
+  "apply": "Applica",
+  "switchOff": "Disattiva ora",
+  "unavailable": "Le impostazioni del registro del server non sono disponibili",
+  "admin_required": "Solo un amministratore può modificarlo",
+  "audit_unavailable": "Non è stato possibile annotare la modifica nel registro di controllo, quindi non è stata applicata"
+}

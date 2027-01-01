@@ -79,6 +79,9 @@ func openNoFollow(target string) (int, error) {
 	return fd, nil
 }
 
+// packageUID is the owner scratch must have; a test replaces it.
+var packageUID = os.Geteuid
+
 // resetScratchDirectory empties a package-owned scratch mount and sets it to
 // mode 0700, so tools that check their temp parent (owner and no group/other
 // write) accept it whatever the host's default permissions were.
@@ -95,7 +98,7 @@ func resetScratchDirectory(target string) error {
 	if err := unix.Fstat(fd, &st); err != nil {
 		return err
 	}
-	if st.Uid != uint32(os.Geteuid()) {
+	if st.Uid != uint32(packageUID()) {
 		return fmt.Errorf("scratch must be owned by the package UID, found UID %d", st.Uid)
 	}
 	if err := unix.Fchmod(fd, 0700); err != nil {

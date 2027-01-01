@@ -69,5 +69,9 @@
   "gateway": {
     "gateway.passthrough.status": "administrators",
     "gateway.passthrough.set": "administrators"
+  },
+  "serverLog": {
+    "log.detail.status": "administrators",
+    "log.detail.set": "administrators"
   }
 }

@@ -1,0 +1,18 @@
+{
+  "title": "サーバーログの詳細",
+  "description": "問題を調べる間、サーバーログに詳しい情報を書き込みます。30 分後、またはサイズ上限に達すると自動的にオフになります",
+  "errorNumber": "エラー番号 {ref}",
+  "category.debug": "デバッグ",
+  "category.perf": "パフォーマンス",
+  "category.db": "データベース",
+  "category.outbound": "外部接続",
+  "category.ai": "AI",
+  "allOff": "詳細はすべてオフです",
+  "remaining": "あと {minutes} 分オン",
+  "used": "{limit} 中 {used} 使用",
+  "apply": "適用",
+  "switchOff": "今すぐオフにする",
+  "unavailable": "サーバーログの設定を利用できません",
+  "admin_required": "この設定を変更できるのは管理者だけです",
+  "audit_unavailable": "変更を監査ログに記録できなかったため、適用されませんでした"
+}

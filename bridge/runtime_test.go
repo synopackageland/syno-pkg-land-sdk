@@ -21,6 +21,7 @@ import (
 	"github.com/synopackageland/syno-pkg-land-sdk/api"
 	"github.com/synopackageland/syno-pkg-land-sdk/delegate"
 	"github.com/synopackageland/syno-pkg-land-sdk/delegate/delegatetest"
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 )
 
 // appDir writes an App directory: bridge.json from manifest, permissions.json
@@ -265,11 +266,12 @@ func TestPythonOlderThan38IsUnavailable(t *testing.T) {
 			t.Fatalf("interpreter %s: want Python %s rejection, got %v", python, version, err)
 		}
 		var logged bytes.Buffer
+		serverlog.Flush() // a new fault for each interpreter, not a folded repeat
 		log.SetOutput(&logged)
 		dir := appDir(t, `{"schema":1,"runtime":"python","entry":"app.py","mode":"exec","methods":["hello.greet","hello.save"]}`, helloPolicy, nil)
 		got := serve(t, runtimeFor(t, Config{AppDir: dir, Python: python}), `{"method":"hello.greet"}`, nil)
 		log.SetOutput(os.Stderr)
-		if !strings.Contains(got, `"code":"app_unavailable"`) || strings.Contains(got, version) || !strings.Contains(logged.String(), "bridge: app unavailable: [redacted]") || strings.Contains(logged.String(), version) || strings.Contains(logged.String(), python) {
+		if !strings.Contains(got, `"code":"app_unavailable"`) || strings.Contains(got, version) || !strings.Contains(logged.String(), "code=app_unavailable") || strings.Contains(logged.String(), version) || strings.Contains(logged.String(), python) {
 			t.Errorf("%s: %s (log %q)", python, got, logged.String())
 		}
 	}
