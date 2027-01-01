@@ -77,5 +77,17 @@
   "https_title": "Se requiere HTTPS",
   "https_required": "Abra esta aplicación con HTTPS para iniciar sesión",
   "https_open": "Abrir con HTTPS",
-  "https_unknown": "Abra DSM con HTTPS y vuelva a abrir esta aplicación o pida la dirección HTTPS al administrador"
+  "https_unknown": "Abra DSM con HTTPS y vuelva a abrir esta aplicación o pida la dirección HTTPS al administrador",
+  "log_title": "Detalles del registro del servidor",
+  "log_description": "Escribe más detalles en el registro del servidor mientras investiga un problema. Se desactiva solo tras 30 minutos o al alcanzar el límite de tamaño",
+  "log_debug": "Depuración",
+  "log_perf": "Rendimiento",
+  "log_db": "Base de datos",
+  "log_outbound": "Conexiones salientes",
+  "log_ai": "IA",
+  "log_all_off": "Todos los detalles están desactivados",
+  "log_remaining": "Activo {minutes} min más",
+  "log_apply": "Aplicar",
+  "log_switch_off": "Desactivar ahora",
+  "log_audit_unavailable": "No se pudo anotar el cambio en el registro de auditoría, así que no se aplicó"
 }

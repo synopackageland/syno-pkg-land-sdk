@@ -77,5 +77,17 @@
   "https_title": "HTTPS 필요",
   "https_required": "로그인하려면 HTTPS로 이 앱을 여십시오",
   "https_open": "HTTPS로 열기",
-  "https_unknown": "HTTPS로 DSM을 연 다음 이 앱을 다시 열거나 관리자에게 HTTPS 주소를 문의하십시오"
+  "https_unknown": "HTTPS로 DSM을 연 다음 이 앱을 다시 열거나 관리자에게 HTTPS 주소를 문의하십시오",
+  "log_title": "서버 로그 세부 정보",
+  "log_description": "문제를 조사하는 동안 서버 로그에 더 자세한 정보를 기록합니다. 30분 후 또는 크기 한도에 도달하면 자동으로 꺼집니다",
+  "log_debug": "디버그",
+  "log_perf": "성능",
+  "log_db": "데이터베이스",
+  "log_outbound": "외부 연결",
+  "log_ai": "AI",
+  "log_all_off": "모든 세부 정보가 꺼져 있습니다",
+  "log_remaining": "{minutes}분 더 켜져 있음",
+  "log_apply": "적용",
+  "log_switch_off": "지금 끄기",
+  "log_audit_unavailable": "변경 내용을 감사 로그에 기록할 수 없어 적용하지 않았습니다"
 }

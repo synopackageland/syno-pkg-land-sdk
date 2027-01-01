@@ -175,6 +175,19 @@ ends early, `signal` aborts with `'canceled'`.
 An App gets values, not JSON literals: `2.50` arrives as `2.5`, and integers
 above 2^53 lose precision. Carry 64-bit IDs and sizes as strings.
 
+## Server log
+
+`serverlog` writes the App's server log in the SDK's shared format: one line
+per failure or slow action with an error number, detail categories an
+administrator switches on for 30 minutes. It never blocks the event loop.
+
+```ts
+import {serverlog} from '@synopackageland/app'
+const ref = serverlog.jobFailed('stt', serverlog.cause(err, 'stt.upstream'))
+```
+
+See [Server log](../docs/server-log.md#node-and-python).
+
 ## Testing an App
 
 `serve` takes any streams, so a test can play the runtime:

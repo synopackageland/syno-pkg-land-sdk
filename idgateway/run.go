@@ -131,6 +131,7 @@ func Run(ctx context.Context, cfg Config, ports DSMPorts, app []string) error {
 	if err := cfg.validate(); err != nil {
 		return err
 	}
+	cfg.switchServerLogOff()
 	if socket := os.Getenv("SYNOPKGLAND_DAEMON_SOCKET"); socket != "" {
 		cfg.Ready = daemonReadiness(socket, os.Getenv("SYNOPKGLAND_DAEMON_DIGEST"), cfg.operationBudget())
 	}

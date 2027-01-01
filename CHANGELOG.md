@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.53.104 (2027-01-02)
+
+- The server log for Node (`serverlog` in `@synopackageland/app`) and Python (`synopkgland_app.serverlog`): the same lines, error numbers, folding and detail categories as Go. A call never waits for the output. See [Server log](docs/server-log.md#node-and-python).
+- Container Apps: an administrator switches the detail categories on the DSM-origin settings page of the identity gateway; the services read the state from a read-only mount. Declare `server_log.categories` in the manifest with a CLI that supports it.
+- `serverlog.Audit` has a `Reason`, and an automatic switch-off (30 minutes, size limit, restart) reaches the audit hook too. Set the hook before `Open`. With a hook, the log line no longer names the administrator.
+- Reuse the existing executor release and digests.
+
 ## 0.53.103 (2027-01-01)
 
 - `serverlog.Persist(dir)`: a CGI, whose output DSM does not keep, writes its server log lines to `<dir>/server.log` (1 MiB and one old file), and repeats of one fault fold across its processes. Call it once at the start with the directory given to `Details.Open`. See [Server log](docs/server-log.md).

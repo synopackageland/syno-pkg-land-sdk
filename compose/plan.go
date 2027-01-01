@@ -56,6 +56,9 @@ type Request struct {
 	Architecture        string                   `json:"architecture,omitempty"`
 	ImageProofs         map[string]ImageProof    `json:"image_proofs,omitempty"`
 	ImageDigests        map[string]string        `json:"image_digests,omitempty"`
+	// ServerLog mounts the server log state directory read-only into every
+	// service (manifest server_log.categories; see docs/server-log.md).
+	ServerLog bool `json:"server_log,omitempty"`
 }
 type Web struct {
 	Service  string  `json:"service"`
@@ -687,6 +690,11 @@ func Build(ctx context.Context, r Request) (*Plan, error) {
 		}
 		if err := applyStorageInit(r.Package, &s, storageInit, rootContainer); err != nil {
 			return nil, err
+		}
+		if r.ServerLog {
+			if err := addServerLogMount(r.Package, &s); err != nil {
+				return nil, err
+			}
 		}
 		img := Image{Service: name, Source: original, Reference: s.Image, Pinned: digestImage.MatchString(s.Image)}
 		if archived {

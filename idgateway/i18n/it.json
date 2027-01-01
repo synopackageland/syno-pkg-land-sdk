@@ -77,5 +77,17 @@
   "https_title": "HTTPS obbligatorio",
   "https_required": "Aprire questa app tramite HTTPS per accedere",
   "https_open": "Apri tramite HTTPS",
-  "https_unknown": "Apri DSM tramite HTTPS e riapri questa app oppure chiedi l’indirizzo HTTPS all’amministratore"
+  "https_unknown": "Apri DSM tramite HTTPS e riapri questa app oppure chiedi l’indirizzo HTTPS all’amministratore",
+  "log_title": "Dettagli del registro del server",
+  "log_description": "Scrive più dettagli nel registro del server mentre esamini un problema. Si disattiva da solo dopo 30 minuti o al raggiungimento del limite di dimensione",
+  "log_debug": "Debug",
+  "log_perf": "Prestazioni",
+  "log_db": "Database",
+  "log_outbound": "Connessioni in uscita",
+  "log_ai": "IA",
+  "log_all_off": "Tutti i dettagli sono disattivati",
+  "log_remaining": "Attivo per altri {minutes} min",
+  "log_apply": "Applica",
+  "log_switch_off": "Disattiva ora",
+  "log_audit_unavailable": "Non è stato possibile annotare la modifica nel registro di controllo, quindi non è stata applicata"
 }

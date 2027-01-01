@@ -113,6 +113,20 @@ threads.
 - Any other exception sends `internal` with the message `internal error`; the
   traceback goes to stderr only.
 
+## Server log
+
+`synopkgland_app.serverlog` writes the App's server log in the SDK's shared
+format: one line per failure or slow action with an error number, detail
+categories an administrator switches on for 30 minutes. One daemon thread
+writes; a call never blocks an event loop.
+
+```python
+from synopkgland_app import serverlog
+ref = serverlog.job_failed("stt", serverlog.cause(err, "stt.upstream"))
+```
+
+See [Server log](../docs/server-log.md#node-and-python).
+
 ## Types
 
 `synopkgland_app/frames.pyi` has a `TypedDict` for every frame of

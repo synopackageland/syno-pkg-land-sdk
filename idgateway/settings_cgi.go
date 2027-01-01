@@ -17,6 +17,7 @@ import (
 
 	"github.com/synopackageland/syno-pkg-land-sdk/installsettings"
 	"github.com/synopackageland/syno-pkg-land-sdk/internal/externalorigin"
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 )
 
 // SettingsCGI manages external origins on the DSM origin only. GET is an
@@ -26,6 +27,8 @@ type SettingsCGI struct {
 	Verifier   SessionVerifier
 	Membership GroupMembership
 	Projection func() ExternalProjection
+
+	logDetails *serverlog.Details // declared on first use, for Config.ServerLog
 }
 
 func (h *SettingsCGI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -82,6 +85,10 @@ func (h *SettingsCGI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	state, err := LoadExternalState(h.Config)
 	if err != nil {
 		fail(503, "unavailable")
+		return
+	}
+	if action := r.PostForm.Get("action"); strings.HasPrefix(action, "log.detail.") && h.Config.ServerLog != nil {
+		h.serveLogDetail(w, r, id.User, action, locale, messages, state, projection)
 		return
 	}
 	if action := r.PostForm.Get("action"); action != "" {
@@ -220,7 +227,7 @@ func (h *SettingsCGI) save(r *http.Request, previous ExternalState, projection E
 	return dir.Sync()
 }
 
-var externalSettingsPage = template.Must(template.New("external").Parse(`<!doctype html><html lang="{{.Locale}}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{index .M "external_title"}}</title><h1>{{index .M "external_title"}}</h1><p>{{.Summary}}</p>{{if .Passthrough}}<p>{{index .M "external_passthrough"}} {{.Passthrough}}</p>{{end}}{{if .Optional}}<p>{{index .M "external_optional"}} {{.Optional}}</p>{{end}}<p>{{index .M "external_warning"}}</p><dl><dt>{{index .M "external_lan"}}</dt><dd>{{.LAN}}</dd><dt>{{index .M "external_manual"}}</dt><dd>{{.Effective.Manual}}</dd><dt>{{index .M "external_connect"}}</dt><dd>{{.Effective.Connect}}</dd><dt>{{index .M "external_private"}}</dt><dd>{{index .M "external_private_hint"}}</dd><dt>{{index .M "external_dsm"}}</dt><dd>{{.Effective.DSM}}</dd></dl><form method="post" action="?"><input type="hidden" name="SynoToken" value="{{.Token}}"><input type="hidden" name="action" value="save"><input type="hidden" name="revision" value="{{.Revision}}"><p><label>{{index .M "external_manual"}} <input type="url" name="manual_origin" maxlength="2048" value="{{.State.ManualOrigin}}"></label></p><p><label>{{index .M "external_dsm"}} <input type="url" name="dsm_origin" maxlength="2048" value="{{.State.DSMOrigin}}"></label></p><p>{{if .Single}}{{index .M "external_format_single"}}{{else}}{{index .M "external_format"}}{{end}}</p>{{if .Confirm}}<p><label><input type="checkbox" name="confirm" value="yes" required>{{if .Single}}{{index .M "external_confirm_single"}}{{else}}{{index .M "external_confirm"}}{{end}}</label></p>{{end}}{{if .Single}}<p id="tailnet"{{if not .Tailnet}} hidden{{end}}>{{index .M "external_tailnet"}}</p><script nonce="{{.Nonce}}">var i=document.querySelector('input[name=manual_origin]'),p=document.getElementById('tailnet');i.addEventListener('input',function(){var h='';try{h=new URL(i.value).hostname}catch(e){}p.hidden=!/\.ts\.net\.?$/i.test(h)})</script>{{end}}{{if .Container}}<p>{{index .M "external_restart"}}</p>{{end}}<button type="submit">{{index .M "external_save"}}</button></form></html>`))
+var externalSettingsPage = template.Must(template.New("external").Parse(`<!doctype html><html lang="{{.Locale}}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{index .M "external_title"}}</title><h1>{{index .M "external_title"}}</h1><p>{{.Summary}}</p>{{if .Passthrough}}<p>{{index .M "external_passthrough"}} {{.Passthrough}}</p>{{end}}{{if .Optional}}<p>{{index .M "external_optional"}} {{.Optional}}</p>{{end}}<p>{{index .M "external_warning"}}</p><dl><dt>{{index .M "external_lan"}}</dt><dd>{{.LAN}}</dd><dt>{{index .M "external_manual"}}</dt><dd>{{.Effective.Manual}}</dd><dt>{{index .M "external_connect"}}</dt><dd>{{.Effective.Connect}}</dd><dt>{{index .M "external_private"}}</dt><dd>{{index .M "external_private_hint"}}</dd><dt>{{index .M "external_dsm"}}</dt><dd>{{.Effective.DSM}}</dd></dl><form method="post" action="?"><input type="hidden" name="SynoToken" value="{{.Token}}"><input type="hidden" name="action" value="save"><input type="hidden" name="revision" value="{{.Revision}}"><p><label>{{index .M "external_manual"}} <input type="url" name="manual_origin" maxlength="2048" value="{{.State.ManualOrigin}}"></label></p><p><label>{{index .M "external_dsm"}} <input type="url" name="dsm_origin" maxlength="2048" value="{{.State.DSMOrigin}}"></label></p><p>{{if .Single}}{{index .M "external_format_single"}}{{else}}{{index .M "external_format"}}{{end}}</p>{{if .Confirm}}<p><label><input type="checkbox" name="confirm" value="yes" required>{{if .Single}}{{index .M "external_confirm_single"}}{{else}}{{index .M "external_confirm"}}{{end}}</label></p>{{end}}{{if .Single}}<p id="tailnet"{{if not .Tailnet}} hidden{{end}}>{{index .M "external_tailnet"}}</p><script nonce="{{.Nonce}}">var i=document.querySelector('input[name=manual_origin]'),p=document.getElementById('tailnet');i.addEventListener('input',function(){var h='';try{h=new URL(i.value).hostname}catch(e){}p.hidden=!/\.ts\.net\.?$/i.test(h)})</script>{{end}}{{if .Container}}<p>{{index .M "external_restart"}}</p>{{end}}<button type="submit">{{index .M "external_save"}}</button></form>{{with .Log}}<h2>{{index $.M "log_title"}}</h2><p>{{index $.M "log_description"}}</p><form method="post" action="?"><input type="hidden" name="SynoToken" value="{{$.Token}}">{{range .Categories}}<p><label><input type="checkbox" name="categories" value="{{.ID}}"{{if .On}} checked{{end}}> {{.Label}}</label></p>{{end}}<p>{{.State}}</p><button type="submit" name="action" value="log.detail.set">{{index $.M "log_apply"}}</button></form><form method="post" action="?"><input type="hidden" name="SynoToken" value="{{$.Token}}"><button type="submit" name="action" value="log.detail.set">{{index $.M "log_switch_off"}}</button></form>{{end}}</html>`))
 
 func (h *SettingsCGI) page(w http.ResponseWriter, r *http.Request, locale string, m map[string]string, state ExternalState, projection ExternalProjection) {
 	summary := m["external_protected"]
@@ -251,7 +258,8 @@ func (h *SettingsCGI) page(w http.ResponseWriter, r *http.Request, locale string
 		State                                                               ExternalState
 		Effective                                                           External
 		Confirm, Container, Single, Tailnet                                 bool
-	}{locale, r.PostForm.Get("SynoToken"), strconv.FormatUint(state.Revision, 10), lan, summary, strings.Join(h.Config.Passthrough, ", "), strings.Join(optional, ", "), nonce, m, state, EffectiveExternal(h.Config, state, projection), h.Config.External != nil && h.Config.External.OriginChange == "confirm", h.Config.ContainerApp, single, tailnetOrigin(state.ManualOrigin)})
+		Log                                                                 *logDetailPage
+	}{locale, r.PostForm.Get("SynoToken"), strconv.FormatUint(state.Revision, 10), lan, summary, strings.Join(h.Config.Passthrough, ", "), strings.Join(optional, ", "), nonce, m, state, EffectiveExternal(h.Config, state, projection), h.Config.External != nil && h.Config.External.OriginChange == "confirm", h.Config.ContainerApp, single, tailnetOrigin(state.ManualOrigin), h.logDetailPage(locale, m)})
 }
 
 // tailnetOrigin reports a Tailscale MagicDNS HTTPS name, reachable only from

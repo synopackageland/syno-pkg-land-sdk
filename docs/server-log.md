@@ -174,9 +174,9 @@ var logDetails = serverlog.Declare(
 var dbLog = logDetails.Category(serverlog.Database)
 
 // main: before serving
+logDetails.SetAudit(func(ctx context.Context, a serverlog.Audit) error { return audit.Write(ctx, a) }) // every process, before Open
 logDetails.Open(filepath.Join(varDir, "serverlog"))
 logDetails.Restarted()                   // long-running service only
-logDetails.SetAudit(func(ctx context.Context, a serverlog.Audit) error { return audit.Write(ctx, a) })
 routes = append(routes, api.LogDetailRoutes(logDetails)...)
 
 // at a place worth it
@@ -215,10 +215,91 @@ if dbLog.On() { dbLog.Line(ctx, "query", "table", table, "rows", n, "ms", ms) }
 "remaining_seconds", "byte_limit", "bytes_used"}`. Both routes are in the SDK
 policy (`api/sdk-permissions.json`, group `serverLog`) and catalog
 (`api/operations.json`), like `gateway.passthrough.*`; each also refuses a
-caller who is not an administrator (`admin_required`). `log.detail.set` calls
-the audit hook (who, what, when, until) before the change; if it fails the
-change is refused with `audit_unavailable` and nothing changes. Every change
-also writes `INFO detail event=on|off … by=<user>`.
+caller who is not an administrator (`admin_required`).
+
+### Audit
+
+`SetAudit` sets the hook. Every process that opens the details sets it,
+before `Open`, because any of them may be the one that switches off.
+`serverlog.Audit` carries `User`, `At`, `Categories` (on after the change,
+empty for off), `Until` and `Reason`:
+
+- `"admin"`: a person's change through `log.detail.set` (`Set`). The hook
+  runs first; if it fails the change is refused with `audit_unavailable` and
+  nothing changes.
+- `"expired"`, `"bytes"`, `"restart"`: the categories switched off by
+  themselves (the 30 minutes ended, the byte limit, `Restarted` or a machine
+  restart). `User` is empty and `Categories` empty. The hook runs once, in
+  the process that switched off, after the state is written and without a
+  lock held. It cannot refuse: an error never turns the categories back on,
+  and writes one folded failure line (`ERROR job op=detail.audit`).
+
+Every change also writes `INFO detail event=on|off … reason=<reason>`. The
+line names the person (`by=<user>`) only when the App has no audit hook;
+with a hook the audit trail names them and the server log does not:
+
+```
+2027-01-01T09:00:00.000Z INFO detail event=on cats=db until=2027-01-01T09:30:00Z reason=admin
+2027-01-01T09:30:01.000Z INFO detail event=off reason=expired
+```
+
+### Container Apps: the switch
+
+A container App has no SDK Server of its own, and its processes never learn
+who the administrator is. The package's own Go side serves the switch:
+`sso/settings.cgi` (the gateway executable, DSM origin), the page where an
+administrator already manages external access. It authenticates the DSM
+session with its token and checks administrator membership before it reads
+any state, as for the external origins.
+
+- **Declare** the categories in the App manifest (the CLI copies them into
+  `target/sso/gateway.json`):
+
+  ```yaml
+  server_log:
+    categories:
+      - id: ai
+      - id: calls
+        label: {en: Calls, de: Anrufe}
+  ```
+
+  ```json
+  "server_log": {
+    "dir": "/var/packages/<package>/target/compose/serverlog",
+    "categories": [{"id": "ai"}, {"id": "calls", "label": {"en": "Calls", "de": "Anrufe"}}]
+  }
+  ```
+
+  Same ids, labels and limits as `serverlog.Declare`.
+- **Status and set** (`log.detail.status`, `log.detail.set`) are actions of
+  the same token-bearing POST: `action=log.detail.set` with one `categories`
+  field per id (none: all off now). The page shows the checkboxes, the
+  minutes left, Apply and "Switch off now"; with `format=json` the answer is
+  the `Status` of the administrator routes above.
+- **Audit**: the gateway's hook appends one line per change to the private
+  `<state_dir>/serverlog-audit.log` (kept at most 256 KiB, one previous
+  file): time, on or off, categories, until, reason and, for a person's
+  change, `by=<user>`. If it cannot be written a person's change is refused
+  and nothing changes. The gateway daemon sets the same hook, so the
+  switch-off after 30 minutes, at the byte limit or at a restart is in the
+  file too:
+
+  ```
+  2027-01-01T09:00:00.000Z INFO detail event=on cats=calls until=2027-01-01T09:30:00Z reason=admin by=admin
+  2027-01-01T09:30:01.000Z INFO detail event=off reason=expired
+  ```
+- **State**: `<dir>/detail.json`, the same file and format. The package
+  account creates `<dir>` (0700) before the containers start; every service
+  mounts it read-only at `/synopkgland/serverlog` and gets
+  `SYNOPKGLAND_SERVERLOG_DIR=/synopkgland/serverlog`, so `details.open()` in
+  Node and Python finds it. Services run as the package account (or
+  container-root), which can read it.
+- The gateway daemon switches the categories off when it starts
+  (`reason=restart`), like `Restarted`, and follows the file afterwards, so
+  it is the process that switches them off when the 30 minutes end
+  (`INFO detail event=off reason=expired` in the gateway's output).
+- Node and Python processes only read the file and count their own bytes
+  (below), so `bytes_used` on the page stays 0 for a container App.
 
 ## Browser
 
@@ -257,6 +338,137 @@ number.
 4. Diagnostic prints become detail lines behind a category guard.
 5. Prints with paths, names, queries or error text go (rule 4).
 
+## Node and Python
+
+The same lines from `@synopackageland/app` (`serverlog`, Node 22 or later)
+and `synopkgland_app.serverlog` (standard library only, Python 3.8 or
+later). Names follow Go; durations are milliseconds (numbers), summary pairs
+an object (Node) or keyword arguments (Python), in the order given.
+
+| Go | Node | Python |
+| --- | --- | --- |
+| `Failed` / `FailedWith` | `failed(op, code, errOrCause?)` | `failed(op, code, err_or_cause=None)` |
+| `SlowAction` | `slowAction(op, ms, pairs?)` | `slow_action(op, ms, **pairs)` |
+| `JobFailed` | `jobFailed(job, err)` | `job_failed(job, err)` |
+| `JobRecovered` | `jobRecovered(job, downMs, failures)` | `job_recovered(job, down_ms, failures)` |
+| `JobFinished` | `jobFinished(job, ms, pairs?)` | `job_finished(job, ms, **pairs)` |
+| `Recovered` | `recovered(what, downMs, failures)` | `recovered(what, down_ms, failures)` |
+| `Started` / `Stopped` | `started(version)` / `await stopped(reason)` | `started(version)` / `stopped(reason)` |
+| `NewRef` / `ParseRef` / `RefHeader` | `newRef()` / `parseRef(s)` / `REF_HEADER` | `new_ref()` / `parse_ref(s)` / `REF_HEADER` |
+| `WithRef` / `RefOf` | `withRef(ref, fn)` / `refOf()` (AsyncLocalStorage) | `with with_ref(ref):` / `ref_of()` (contextvars) |
+| `Cause` / `CauseOf` | `cause(err, 'db.locked')` / `causeOf(err)` | `cause(err, "db.locked")` / `cause_of(err)` |
+| `Declare` / `Category` / `On` / `Line` | `declare([...])` / `.category(id)` / `.on` / `.line(event, pairs?)` | `declare(...)` / `.category(id)` / `.on` / `.line(event, **pairs)` |
+
+`parseRef` returns the number or `undefined` (`None`); `refOf` returns the
+number of the surrounding `withRef`, else `''`. Each call that writes a failure
+returns the number it wrote or folded into.
+
+```ts
+import {serverlog} from '@synopackageland/app'
+
+const details = serverlog.declare([{id: 'ai'}, {id: 'calls', label: {en: 'Calls'}}])
+const aiLog = details.category('ai')
+details.open()                                   // SYNOPKGLAND_SERVERLOG_DIR, or a directory
+serverlog.started(VERSION)
+
+try { await transcribe(job) } catch (e) {
+  const ref = serverlog.jobFailed('stt', serverlog.cause(e, 'stt.upstream'))   // ERROR job op=stt ref=… cause=stt.upstream
+}
+if (aiLog.on) aiLog.line('reply', {ms: took, tokens: n})                     // DETAIL ai.reply ms=… tokens=…
+process.on('SIGTERM', async () => { await serverlog.stopped('signal'); process.exit(0) })
+```
+
+```python
+from synopkgland_app import serverlog
+
+details = serverlog.declare({"id": "ai"}, {"id": "calls", "label": {"en": "Calls"}})
+ai_log = details.category("ai")
+details.open()                                   # SYNOPKGLAND_SERVERLOG_DIR, or a directory
+serverlog.started(VERSION)
+
+try:
+    await transcribe(job)
+except Exception as e:
+    ref = serverlog.job_failed("stt", serverlog.cause(e, "stt.upstream"))
+if ai_log.on:
+    ai_log.line("reply", ms=took, tokens=n)
+# at exit: serverlog.stopped("signal")
+```
+
+The aiohttp web server behind the gateway answers a failure with the
+number in its own error body and writes no second line:
+`ref = serverlog.failed("call.start", "internal", e)`.
+
+### Never blocking
+
+A call formats its line in memory and hands it to a small bounded queue; it
+never waits for the output.
+
+- Python: one daemon thread drains the queue to stderr (file descriptor 2).
+  The same thread follows the detail state. After `os.fork()` the child
+  starts with an empty queue, free locks and no folds, and its own thread.
+- Node: the SDK's own queue, written to file descriptor 2 with one
+  `fs.write` in flight (libuv's thread pool, not the event loop;
+  `process.stderr` on a pipe is synchronous on Linux and is not used). A
+  process `exit` handler (also after `process.exit()` or a crash) closes the
+  open folds and writes what is still queued synchronously.
+- Bounds: 256 KiB for every level, 1 MiB for `ERROR` and `WARN`. Full:
+  `DETAIL` and `INFO` lines are dropped first, `ERROR` and `WARN` are kept up
+  to the larger bound; what was dropped is counted and written as one
+  `WARN log event=dropped n=<lines>` line once the queue drains.
+- A pipe another writer made non-blocking (the App's own `process.stderr`)
+  answers `EAGAIN` when full: Node retries after 20 ms (an unref'd timer),
+  Python waits with `select` (at most 30 s per batch); only a closed reader
+  (`EPIPE`, `EBADF`) ends the output. A partial write continues with the rest.
+- `stopped` writes the open folded lines and the stop line and waits (at
+  most 2 s) until the queue is written. Exit handlers never wait longer:
+  Python's waits at most 1 s, Node's retries `EAGAIN` five times.
+- Nothing in the log keeps a process alive, except a write that is already
+  in flight on a stalled blocking pipe.
+
+`setOutput(stream)` (`set_output(fileobj)`) replaces stderr, for tests.
+
+### Detail state
+
+`details.open(dir)` follows `<dir>/detail.json` exactly as Go does:
+stat every two seconds (Node: `fs.promises.stat`, Python: the writer thread),
+read only when its signature (inode, size, modification time) changed.
+`open()` without a directory uses `SYNOPKGLAND_SERVERLOG_DIR`; without one
+the categories stay off. `category.on` is one property read.
+
+Node and Python only read the file. Each process counts the bytes of its own
+detail lines, adds the `used` of the file and switches its categories off at
+the byte limit (8 MiB) until the next switch-on (`gen`). A process that
+switches off because the time ran out or at the limit writes one
+`INFO detail event=off reason=expired|bytes|restart` line.
+
+### A number between processes
+
+Across HTTP: the header `X-Spl-Log-Ref` (`REF_HEADER`). Across anything else
+(a job's metadata, a queue message, argv): a plain string field `ref`, read
+back only through `parseRef`, never from a browser. A child process per call
+(a job process of a voice agent framework) gets its number from its job's
+metadata:
+
+```python
+# parent, when it dispatches the call
+metadata = json.dumps({"ref": serverlog.new_ref(), ...})
+
+# child job process
+ref = serverlog.parse_ref(json.loads(job.metadata).get("ref", ""))
+with serverlog.with_ref(ref):           # None: no number; the first failure makes one
+    await run_call(job)                 # its failure lines carry the parent's number
+```
+
+The child calls `declare(...)` and `open()` itself and follows the same file;
+nothing else passes between the processes. Folding is per process.
+
+### Shared test vectors
+
+`serverlog/testdata/vectors.json` holds the value, key, line, cut, ref,
+cause, folding and detail state cases; the Go, Node and Python tests read the
+same file.
+
 ## Wire contract (all runtimes)
 
 - **Error object** in every failed response and batch item:
@@ -286,8 +498,8 @@ number.
   then ordinary output, and drops `DETAIL` lines first; it writes whole lines
   only and reports what it dropped (`DAEMON_LOG_DROPPED bytes=…`).
 
-Node, Python and Rust runtimes follow this contract; the SDK builds it for Go
-only for now.
+The SDK builds it for Go, Node and Python; a Rust runtime follows the same
+contract.
 
 ## What the SDK writes itself
 
@@ -318,5 +530,18 @@ their format and the priority of failure lines.
   registers them with `api.LogDetailRoutes` and does not list them in its own
   permissions. They belong to no capability, so no manifest change is
   needed; the route audit finds them through the App's route exporter.
-- No other CLI change: the App passes its own directory to `Open` (for
-  example `<var>/serverlog`).
+- An App with its own Go Server passes its own directory to `Open` (for
+  example `<var>/serverlog`); no other change.
+- A Compose App with `identity_gateway` may declare top-level
+  `server_log.categories` (above). The CLI validates them like `Declare`
+  (at most 16, ids `[a-z][a-z0-9_]{0,23}`, an `en` label for an id that is
+  not standard, labels in the UI locales), writes `server_log` into
+  `target/sso/gateway.json` with
+  `dir: /var/packages/<package>/target/compose/serverlog`, and passes
+  `"server_log": true` in the Compose plan request. The SDK's plan adds the
+  read-only mount and the variable to every service (the mount is in each
+  service's `mounts` in `compose.lock.json`), and the SDK's prepare step
+  creates the directory when it finds that mount. A service that already
+  mounts `/synopkgland` or `/synopkgland/serverlog` fails with
+  `COMPOSE_SERVER_LOG_INVALID`. `inspect` shows the categories. Without a
+  gateway the key is rejected.

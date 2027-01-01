@@ -1,0 +1,168 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Writable } from 'node:stream'
+import { spawn } from 'node:child_process'
+import { serverlog } from '../src/index.js'
+
+// Shared with the Go and Python tests.
+const vectors = JSON.parse(readFileSync(new URL('../../../serverlog/testdata/vectors.json', import.meta.url), 'utf8'))
+const BASE = Date.parse('2027-01-01T09:30:00.000Z')
+
+function collect() {
+  const lines: string[] = []
+  let part = ''
+  const stream = new Writable({
+    write(chunk, _enc, cb) {
+      part += String(chunk)
+      const all = part.split('\n')
+      part = all.pop()!
+      lines.push(...all)
+      cb()
+    },
+  })
+  return { lines, stream }
+}
+
+test('values, keys, causes, numbers and lines follow the shared vectors', () => {
+  for (const [s, want] of vectors.tokens) assert.equal(serverlog.isToken(s), want, s)
+  for (const [s, want] of vectors.keys) assert.equal(serverlog.validKey(s), want, s)
+  for (const [s, want] of vectors.causes) assert.equal(serverlog.validCause(s), want, s)
+  for (const [s, want] of vectors.refs) assert.equal(serverlog.parseRef(s) !== undefined, want, s)
+  for (const c of vectors.lines) assert.equal(serverlog.formatLine(Date.parse(c.time), c.level, c.event, c.pairs), c.want)
+  for (let i = 0; i < 20; i++) assert.ok(serverlog.parseRef(serverlog.newRef()))
+})
+
+test('folding follows the shared vectors', async () => {
+  try {
+    for (const c of vectors.folding) {
+      const { lines, stream } = collect()
+      serverlog.setOutput(stream)
+      serverlog.reset()
+      for (const s of c.steps) {
+        serverlog.setClock(() => BASE + s.at)
+        const got = serverlog.withRef(s.ref, () => {
+          switch (s.call) {
+            case 'job_failed': return serverlog.jobFailed(s.op, serverlog.cause(new Error('x'), s.cause))
+            case 'slow_action': return serverlog.slowAction(s.op, s.ms, Object.fromEntries(s.pairs))
+            case 'failed': return serverlog.failed(s.op, s.code, s.cause)
+            case 'job_recovered': return serverlog.jobRecovered(s.op, s.down_ms, s.failures)
+            case 'job_finished': return serverlog.jobFinished(s.op, s.ms, Object.fromEntries(s.pairs))
+            case 'started': return serverlog.started(s.version)
+            case 'stopped': return void serverlog.stopped(s.reason)
+            case 'flush': return serverlog.flush()
+          }
+          throw new Error('unknown call ' + s.call)
+        })
+        if (s.want_ref) assert.equal(got, s.want_ref, `${c.name} at ${s.at}`)
+      }
+      serverlog.flush()
+      await new Promise((r) => setImmediate(r))
+      assert.deepEqual(lines, c.want, c.name)
+    }
+  } finally {
+    serverlog.setClock()
+    serverlog.setOutput()
+    serverlog.reset()
+  }
+})
+
+test('detail state follows the shared vectors', () => {
+  const v = vectors.detail_state
+  serverlog.setClock(() => Date.parse(v.now))
+  try {
+    for (const c of v.cases) {
+      const d = serverlog.declare(v.declared.map((id: string) => ({ id, label: { en: id } })))
+      d.byteLimit = v.byte_limit
+      d.setBoot(v.boot)
+      d.apply(serverlog.parseState(c.file ?? undefined))
+      const on = v.declared.filter((id: string) => d.category(id).on).sort()
+      assert.deepEqual(on, c.want, c.name)
+    }
+  } finally {
+    serverlog.setClock()
+  }
+})
+
+test('a cause class comes from the type, never the text', () => {
+  const enospc = Object.assign(new Error('disk /volume1/secret full'), { code: 'ENOSPC', errno: -28 })
+  assert.equal(serverlog.causeOf(enospc), 'enospc')
+  assert.equal(serverlog.causeOf(new DOMException('x', 'AbortError')), 'canceled')
+  assert.equal(serverlog.causeOf(new TypeError('fetch failed', { cause: Object.assign(new Error('x'), { code: 'UND_ERR_CONNECT_TIMEOUT' }) })), 'net_timeout')
+  assert.equal(serverlog.causeOf(new Error('x', { cause: serverlog.cause(new Error('y'), 'stt.upstream') })), 'stt.upstream')
+  assert.equal(serverlog.causeOf(serverlog.cause(new Error('x'), 'Bad Cause')), 'app')
+  assert.equal(serverlog.causeOf(new Error('password=hunter2')), 'error')
+  assert.equal(serverlog.causeOf(undefined), '')
+})
+
+test('a stalled output never blocks: detail goes first, errors stay, drops are counted', () => {
+  let written = 0
+  const stalled = new Writable({ highWaterMark: 16 << 10, write(_c, _e, _cb) { written++ /* never calls back */ } })
+  serverlog.setOutput(stalled)
+  try {
+    const d = serverlog.declare([{ id: 'ai' }])
+    d.apply({ on: ['ai'], until: 0, boot: '', gen: 'AAAA-AAAA', used: 0 })
+    d.byteLimit = 1 << 30
+    const ai = d.category('ai')
+    const start = performance.now()
+    for (let i = 0; i < 20000; i++) ai.line('reply', { ms: i, tokens: i })
+    const afterDetail = serverlog.droppedLines()
+    assert.ok(afterDetail > 0, 'detail lines were dropped')
+    assert.ok(stalled.writableLength <= 256 << 10, 'detail stays within the smaller bound')
+    const before = stalled.writableLength
+    for (let i = 0; i < 100; i++) serverlog.jobFailed('job' + i, new Error('x'))
+    assert.ok(stalled.writableLength > before, 'errors are still taken when detail is dropped')
+    assert.equal(serverlog.droppedLines(), afterDetail)
+    for (let i = 0; i < 20000; i++) serverlog.jobFailed('many' + i, new Error('x'))
+    assert.ok(stalled.writableLength <= 1 << 20, 'errors stay within the larger bound')
+    assert.ok(performance.now() - start < 10000, 'no call waited for the output')
+    assert.equal(written, 1)
+  } finally {
+    serverlog.setOutput()
+    serverlog.reset()
+  }
+})
+
+test('the categories follow the state file', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'serverlog-'))
+  const d = serverlog.declare([{ id: 'db' }, { id: 'calls', label: { en: 'Calls' } }])
+  const until = new Date(Date.now() + 60_000).toISOString().replace(/\.\d+Z$/, 'Z')
+  try {
+    await d.open(dir)
+    assert.equal(d.category('db').on, false)
+    writeFileSync(join(dir, 'detail.json'), JSON.stringify({ v: 1, on: ['calls'], until, gen: 'AAAA-AAAA' }))
+    await d.check()
+    assert.deepEqual([d.category('db').on, d.category('calls').on], [false, true])
+    writeFileSync(join(dir, 'detail.json'), JSON.stringify({ v: 1, on: [] }) + '  ')
+    await d.check()
+    assert.equal(d.category('calls').on, false)
+  } finally {
+    d.close()
+  }
+})
+
+function child(mode: string, readAfterMs = 0): Promise<{ code: number | null, lines: string[] }> {
+  const script = new URL('./fixtures/serverlog-child.js', import.meta.url)
+  const p = spawn(process.execPath, [script.pathname, mode], { stdio: ['ignore', 'ignore', 'pipe'] })
+  let text = ''
+  p.stderr!.pause()
+  setTimeout(() => { p.stderr!.on('data', (b) => { text += String(b) }); p.stderr!.resume() }, readAfterMs)
+  return new Promise((resolve) => p.on('close', (code) => resolve({ code, lines: text.split('\n').filter(Boolean) })))
+}
+
+test('lines written just before process.exit reach the output, with the open folds', async () => {
+  const { code, lines } = await child('exit')
+  assert.equal(code, 1)
+  assert.equal(lines.filter((l) => / ERROR job op=boom ref=\S+ cause=error$/.test(l)).length, 1, lines.join('\n'))
+  assert.equal(lines.filter((l) => / ERROR job op=boom ref=\S+ cause=error n=1$/.test(l)).length, 1, lines.join('\n'))
+  assert.ok(!lines.some((l) => l.includes('secret')))
+})
+
+test('a full non-blocking pipe is retried, not lost', async () => {
+  const { code, lines } = await child('eagain', 500)
+  assert.equal(code, 0)
+  assert.equal(lines.filter((l) => / ERROR job op=j\d+ /.test(l)).length, 2000)
+  assert.ok(lines.at(-1)!.endsWith('INFO service event=stop reason=done'))
+})

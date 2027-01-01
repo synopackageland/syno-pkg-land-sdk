@@ -39,6 +39,7 @@ func Prepare(project, pkg, pkgvar string) error {
 	}
 	var directories, scratch []string
 	var shareEnvironment string
+	serverLog := false
 	if raw, err := os.ReadFile(filepath.Join(project, "compose.lock.json")); err == nil {
 		var lock struct {
 			Devices             *DeviceInventory     `json:"devices"`
@@ -114,6 +115,12 @@ func Prepare(project, pkg, pkgvar string) error {
 		scratchPrefix := "/var/packages/" + pkg + "/target/compose/"
 		for _, s := range lock.Services {
 			for _, v := range s.Mounts {
+				if v.Source == serverLogSource(pkg) && !serverLog {
+					serverLog = true
+					if err := prepareServerLog(project); err != nil {
+						return err
+					}
+				}
 				if rel, ok := strings.CutPrefix(v.Source, scratchPrefix+ScratchDirectory+"/"); ok {
 					if !safeRelative(rel) || strings.Count(rel, "/") != 1 {
 						return problem("COMPOSE_SCRATCH_NOT_READY", "unsafe scratch directory")

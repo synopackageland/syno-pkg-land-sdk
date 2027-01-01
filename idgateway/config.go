@@ -113,15 +113,18 @@ type Config struct {
 	AuthorizeCGI                 string                             `json:"authorize_cgi"`
 	StateDir                     string                             `json:"state_dir"`
 	OptionalPassthrough          map[string]OptionalPassthroughRule `json:"optional_passthrough,omitempty"`
-	Passthrough                  []string                           `json:"passthrough"`
-	Redirects                    map[string]string                  `json:"redirects"`
-	EmailDomain                  string                             `json:"email_domain"`
-	SessionTTLSeconds            int                                `json:"session_ttl_seconds"`
-	Roles                        Roles                              `json:"roles"`
-	Headers                      HeaderNames                        `json:"headers"`
-	OIDC                         *OIDCConfig                        `json:"oidc"`
-	Token                        *TokenConfig                       `json:"token"`
-	Account                      *AccountConfig                     `json:"account"`
+	// ServerLog declares a container App's detail categories; settings.cgi
+	// switches them (see docs/server-log.md).
+	ServerLog         *ServerLogConfig  `json:"server_log,omitempty"`
+	Passthrough       []string          `json:"passthrough"`
+	Redirects         map[string]string `json:"redirects"`
+	EmailDomain       string            `json:"email_domain"`
+	SessionTTLSeconds int               `json:"session_ttl_seconds"`
+	Roles             Roles             `json:"roles"`
+	Headers           HeaderNames       `json:"headers"`
+	OIDC              *OIDCConfig       `json:"oidc"`
+	Token             *TokenConfig      `json:"token"`
+	Account           *AccountConfig    `json:"account"`
 	// Origin is an optional second, administrator-only HTTPS origin.
 	Origin *OriginConfig `json:"origin,omitempty"`
 }
@@ -203,6 +206,9 @@ func (c Config) validate() error {
 		return err
 	}
 	if err := validateOptional(c.OptionalPassthrough, c.Passthrough); err != nil {
+		return err
+	}
+	if err := c.ServerLog.validate(c.Package); err != nil {
 		return err
 	}
 	if c.OperationSeconds < 0 || c.OperationSeconds > 3600 || c.StopSeconds < 0 || c.StopSeconds > 3600 {
