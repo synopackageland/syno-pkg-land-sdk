@@ -26,8 +26,7 @@ const (
 )
 
 // DetailDuration is how long categories stay on after an administrator
-// switches them on. A restart of the service and the byte limit switch them
-// off earlier.
+// switches them on. The byte limit switches them off earlier.
 const DetailDuration = 30 * time.Minute
 
 // DefaultDetailBytes is the byte limit of one switch-on unless
@@ -66,22 +65,44 @@ type Audit struct {
 }
 
 // Details are an App's declared detail categories and their switch state.
+//
+// Locks, outermost first: setMu serializes Set and Restarted (the audit hook
+// runs under it only); fileMu with the directory's flock serializes changes
+// of the state file; mu guards the in-memory copy and is never held across
+// file I/O or a call out of the package.
 type Details struct {
 	list []*Detail
 	byID map[string]*Detail
 
+	setMu  sync.Mutex
+	fileMu sync.Mutex
+
 	mu       sync.Mutex
 	dir      string
-	limit    int64
-	audit    func(context.Context, Audit) error
-	until    time.Time
 	boot     string
-	loaded   time.Time // mtime of the state file last read
-	base     int64     // bytes other processes had used at the last read
-	used     atomic.Int64
-	reported int64 // of used, already added to the usage file
+	audit    func(context.Context, Audit) error
+	cur      state     // the state last applied
+	until    time.Time // cur.Until
+	sig      fileSig   // of the file cur came from
 	watching bool
 	now      func() time.Time
+
+	limit    atomic.Int64
+	base     atomic.Int64 // bytes in the file not reported by this process
+	used     atomic.Int64 // bytes this process wrote in the current switch-on
+	reported atomic.Int64 // of used, already added to the file
+}
+
+// fileSig tells whether the state file changed without reading it.
+type fileSig struct {
+	info os.FileInfo
+}
+
+func (a fileSig) same(b os.FileInfo) bool {
+	if a.info == nil || b == nil {
+		return a.info == nil && b == nil
+	}
+	return os.SameFile(a.info, b) && a.info.ModTime().Equal(b.ModTime()) && a.info.Size() == b.Size()
 }
 
 // Detail is one declared category. On is one atomic load.
@@ -94,7 +115,7 @@ type Detail struct {
 
 var (
 	registryMu sync.Mutex
-	registry   []*Details
+	registry   atomic.Pointer[[]*Details] // copied on Declare, read without a lock
 )
 
 // Declare declares the App's detail categories once, at startup. A category
@@ -105,7 +126,8 @@ func Declare(categories ...Category) *Details {
 	if len(categories) > MaxCategories {
 		panic("serverlog: too many detail categories")
 	}
-	d := &Details{byID: map[string]*Detail{}, limit: DefaultDetailBytes, now: time.Now}
+	d := &Details{byID: map[string]*Detail{}, now: time.Now}
+	d.limit.Store(DefaultDetailBytes)
 	for _, c := range categories {
 		if !validKey(c.ID) || strings.ContainsRune(c.ID, '.') {
 			panic("serverlog: invalid detail category id " + strconv.Quote(c.ID))
@@ -125,7 +147,12 @@ func Declare(categories ...Category) *Details {
 		d.byID[c.ID] = x
 	}
 	registryMu.Lock()
-	registry = append(registry, d)
+	var list []*Details
+	if old := registry.Load(); old != nil {
+		list = append(list, *old...)
+	}
+	list = append(list, d)
+	registry.Store(&list)
 	registryMu.Unlock()
 	return d
 }
@@ -150,9 +177,7 @@ func (d *Details) Category(id string) *Detail {
 // SetByteLimit sets the bytes one switch-on may write before all categories
 // switch off by themselves (at least 64 KiB).
 func (d *Details) SetByteLimit(n int64) {
-	d.mu.Lock()
-	d.limit = max(n, 64<<10)
-	d.mu.Unlock()
+	d.limit.Store(max(n, 64<<10))
 }
 
 // SetAudit sets the App's audit hook. It runs before a change takes effect;
@@ -171,8 +196,12 @@ func (d *Details) SetAudit(audit func(context.Context, Audit) error) {
 func (c *Detail) On() bool { return c != nil && c.on.Load() }
 
 // Line writes one DETAIL line "<id>.<event>" with the ref of ctx and the
-// pairs (values as in JobFinished). It does nothing when the category is
-// off. Lines count toward the byte limit.
+// pairs. It does nothing when the category is off. Lines count toward the
+// byte limit.
+//
+// Pass counts, durations, ids and codes only. Never pass names, paths,
+// addresses, search words or anything a user typed, even when such a value
+// looks like a token and would be written as it is.
 func (c *Detail) Line(ctx context.Context, event string, kv ...any) {
 	if !c.On() {
 		return
@@ -192,7 +221,9 @@ type state struct {
 	On    []string `json:"on"`
 	Until string   `json:"until,omitempty"`
 	Boot  string   `json:"boot,omitempty"`
-	Used  int64    `json:"used,omitempty"`
+	// Gen identifies one switch-on; Used counts its bytes.
+	Gen  string `json:"gen,omitempty"`
+	Used int64  `json:"used,omitempty"`
 }
 
 const stateFile = "detail.json"
@@ -204,20 +235,18 @@ const stateFile = "detail.json"
 // and the process that switches it off writes the one INFO line that says so.
 // With dir "" the state lives in this process only.
 func (d *Details) Open(dir string) error {
-	d.mu.Lock()
-	d.dir = dir
-	d.boot = bootID()
-	d.mu.Unlock()
 	if dir != "" {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
 		}
 	}
-	d.check()
 	d.mu.Lock()
+	d.dir, d.boot = dir, bootID()
+	d.sig = fileSig{}
 	start := !d.watching && dir != ""
-	d.watching = true
+	d.watching = d.watching || start
 	d.mu.Unlock()
+	d.check()
 	if start {
 		go d.watch()
 	}
@@ -233,8 +262,7 @@ func (d *Details) watch() {
 }
 
 // Restarted switches every category off because the service (re)started.
-// A long-running App calls it once at start, after Open; a CGI App relies
-// on the package start removing the state (see docs/server-log.md).
+// A long-running App calls it once at start, after Open.
 func (d *Details) Restarted() error {
 	return d.transition(context.Background(), "", nil, "restart", false)
 }
@@ -265,7 +293,7 @@ func (d *Details) Status() Status {
 	d.check()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	s := Status{Categories: []CategoryStatus{}, ByteLimit: d.limit, BytesUsed: d.base + d.used.Load()}
+	s := Status{Categories: []CategoryStatus{}, ByteLimit: d.limit.Load(), BytesUsed: d.base.Load() + d.used.Load()}
 	any := false
 	for _, c := range d.list {
 		cs := CategoryStatus{ID: c.id, Standard: standardCategory(c.id), On: c.on.Load()}
@@ -274,6 +302,9 @@ func (d *Details) Status() Status {
 		}
 		any = any || cs.On
 		s.Categories = append(s.Categories, cs)
+	}
+	if !any {
+		s.BytesUsed = 0
 	}
 	if any && !d.until.IsZero() {
 		s.Until = d.until.UTC().Format(time.RFC3339)
@@ -305,46 +336,55 @@ func (d *Details) Set(ctx context.Context, user string, ids []string) (Status, e
 	return d.Status(), nil
 }
 
-// transition changes the state under the directory lock. audited changes
-// call the audit hook; the others switch off only when something is on.
+// transition audits, then changes the state. The hook runs without mu and
+// without the directory lock, so it may write detail lines itself.
 func (d *Details) transition(ctx context.Context, user string, on []string, reason string, audited bool) error {
+	d.setMu.Lock()
+	defer d.setMu.Unlock()
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	unlock := lockDir(d.dir)
-	defer unlock()
-	cur, _ := d.readState()
-	now := d.now()
-	if !audited && len(cur.On) == 0 && !d.anyOnLocked() {
-		return nil
-	}
-	next := state{V: 1, On: on, Boot: d.boot}
+	audit, now := d.audit, d.now()
+	d.mu.Unlock()
 	var until time.Time
 	if len(on) > 0 {
 		until = now.Add(DetailDuration).Truncate(time.Second)
-		next.Until = until.UTC().Format(time.RFC3339)
 	}
-	if audited && d.audit != nil {
-		if err := d.audit(ctx, Audit{User: user, At: now, Categories: append([]string(nil), on...), Until: until}); err != nil {
+	if audited && audit != nil {
+		if err := audit(ctx, Audit{User: user, At: now, Categories: append([]string(nil), on...), Until: until}); err != nil {
 			return fmt.Errorf("%w: %w", ErrAudit, err)
 		}
 	}
-	if err := d.writeState(next); err != nil {
+	unlock := d.lock()
+	defer unlock()
+	cur := d.load(true)
+	if !audited && len(cur.On) == 0 {
+		return nil
+	}
+	next := state{V: 1, On: on, Boot: d.bootID()}
+	if len(on) > 0 {
+		next.Until = until.UTC().Format(time.RFC3339)
+		next.Gen = string(NewRef())
+	}
+	if err := d.write(next); err != nil {
 		return err
 	}
-	d.applyLocked(next, until)
-	d.base, d.reported = 0, 0
-	d.used.Store(0)
 	d.logChange(on, until, reason, user)
 	return nil
 }
 
-func (d *Details) anyOnLocked() bool {
-	for _, c := range d.list {
-		if c.on.Load() {
-			return true
-		}
-	}
-	return false
+func (d *Details) bootID() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.boot
+}
+
+// lock takes the in-process and the directory lock.
+func (d *Details) lock() func() {
+	d.fileMu.Lock()
+	d.mu.Lock()
+	dir := d.dir
+	d.mu.Unlock()
+	unlock := lockDir(dir)
+	return func() { unlock(); d.fileMu.Unlock() }
 }
 
 func (d *Details) logChange(on []string, until time.Time, reason, user string) {
@@ -363,7 +403,60 @@ func (d *Details) logChange(on []string, until time.Time, reason, user string) {
 	emit(l)
 }
 
-func (d *Details) applyLocked(s state, until time.Time) {
+// load returns the current state: the file read and applied when it changed
+// since the last read (or always with force), else the state last applied.
+// It is the one way this process learns the file.
+func (d *Details) load(force bool) state {
+	d.mu.Lock()
+	dir, sig, cur := d.dir, d.sig, d.cur
+	d.mu.Unlock()
+	if dir == "" {
+		return cur
+	}
+	path := filepath.Join(dir, stateFile)
+	info, err := os.Stat(path)
+	if err != nil {
+		info = nil
+	}
+	if !force && sig.same(info) {
+		return cur
+	}
+	var s state
+	if info != nil {
+		raw, err := os.ReadFile(path)
+		if err != nil || len(raw) > 64<<10 || json.Unmarshal(raw, &s) != nil || s.V != 1 {
+			s = state{}
+		}
+	}
+	d.apply(s, fileSig{info})
+	return d.snapshot()
+}
+
+func (d *Details) snapshot() state {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.cur
+}
+
+// apply makes s the state of this process. A new switch-on (Gen) starts
+// this process's byte count from zero.
+func (d *Details) apply(s state, sig fileSig) {
+	kept := make([]string, 0, len(s.On))
+	for _, id := range s.On {
+		if d.byID[id] != nil {
+			kept = append(kept, id)
+		}
+	}
+	s.On = kept
+	until, _ := time.Parse(time.RFC3339, s.Until)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if s.Gen != d.cur.Gen || len(s.On) == 0 {
+		d.used.Store(0)
+		d.reported.Store(0)
+	}
+	d.base.Store(max(0, s.Used-d.reported.Load()))
+	d.cur, d.until, d.sig = s, until, sig
 	set := map[string]bool{}
 	for _, id := range s.On {
 		set[id] = true
@@ -371,157 +464,22 @@ func (d *Details) applyLocked(s state, until time.Time) {
 	for _, c := range d.list {
 		c.on.Store(set[c.id])
 	}
-	d.until = until
 }
 
-// check reloads a changed state file and switches off what ran out.
-func (d *Details) check() {
+// write stores s and applies it. The caller holds lock().
+func (d *Details) write(s state) error {
 	d.mu.Lock()
-	s, changed := d.readState()
-	if changed {
-		until, _ := time.Parse(time.RFC3339, s.Until)
-		d.applyLocked(s, until)
-		d.base = s.Used - d.reported
-		if d.base < 0 {
-			d.base = 0
-		}
-	}
-	reason := ""
-	switch {
-	case !d.anyOnLocked():
-	case d.boot != "" && s.Boot != "" && s.Boot != d.boot:
-		reason = "restart"
-	case !d.until.IsZero() && !d.now().Before(d.until):
-		reason = "expired"
-	case d.base+d.used.Load() >= d.limit:
-		reason = "bytes"
-	}
+	dir := d.dir
 	d.mu.Unlock()
-	d.flushUsage()
-	if reason != "" {
-		_ = d.switchOff(reason)
-	}
-}
-
-// switchOff turns everything off unless another process already did.
-func (d *Details) switchOff(reason string) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	unlock := lockDir(d.dir)
-	defer unlock()
-	cur, _ := d.readState()
-	if d.dir != "" && len(cur.On) == 0 {
-		d.applyLocked(cur, time.Time{})
-		return nil
-	}
-	if err := d.writeState(state{V: 1, On: []string{}, Boot: d.boot}); err != nil {
-		// Off in this process at least; the file stays for the next try.
-		d.applyLocked(state{}, time.Time{})
-		return err
-	}
-	d.applyLocked(state{}, time.Time{})
-	d.logChange(nil, time.Time{}, reason, "")
-	return nil
-}
-
-// count adds the bytes of one detail line and switches off at the limit.
-func (d *Details) count(n int64) {
-	used := d.used.Add(n)
-	d.mu.Lock()
-	over := d.base+used >= d.limit
-	d.mu.Unlock()
-	if over {
-		d.flushUsage()
-		_ = d.switchOff("bytes")
-		return
-	}
-	if used-d.reportedLoad() >= 16<<10 {
-		d.flushUsage()
-	}
-}
-
-func (d *Details) reportedLoad() int64 {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.reported
-}
-
-// flushUsage adds this process's new bytes to the state file, so the byte
-// limit holds across the App's processes.
-func (d *Details) flushUsage() {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	add := d.used.Load() - d.reported
-	if add <= 0 || d.dir == "" {
-		d.reported += max(add, 0)
-		return
-	}
-	unlock := lockDir(d.dir)
-	defer unlock()
-	cur, _ := d.readState()
-	if len(cur.On) == 0 {
-		return
-	}
-	cur.Used += add
-	if d.writeState(cur) == nil {
-		d.reported += add
-		d.base = cur.Used - d.reported
-	}
-}
-
-// FlushDetails adds the detail bytes of every declared Details to their
-// state files. The SDK calls it at the end of a request.
-func FlushDetails() {
-	registryMu.Lock()
-	list := append([]*Details(nil), registry...)
-	registryMu.Unlock()
-	for _, d := range list {
-		if d.used.Load() != d.reportedLoad() {
-			d.flushUsage()
-		}
-	}
-}
-
-// readState returns the file's state and whether it changed since the last
-// read. The caller holds d.mu.
-func (d *Details) readState() (state, bool) {
-	if d.dir == "" {
-		return state{}, false
-	}
-	path := filepath.Join(d.dir, stateFile)
-	st, err := os.Stat(path)
-	if err != nil {
-		changed := !d.loaded.IsZero()
-		d.loaded = time.Time{}
-		return state{}, changed
-	}
-	raw, err := os.ReadFile(path)
-	var s state
-	if err != nil || len(raw) > 64<<10 || json.Unmarshal(raw, &s) != nil || s.V != 1 {
-		return state{}, false
-	}
-	changed := !st.ModTime().Equal(d.loaded)
-	d.loaded = st.ModTime()
-	// Drop ids this build no longer declares.
-	kept := s.On[:0]
-	for _, id := range s.On {
-		if d.byID[id] != nil {
-			kept = append(kept, id)
-		}
-	}
-	s.On = kept
-	return s, changed
-}
-
-func (d *Details) writeState(s state) error {
-	if d.dir == "" {
+	if dir == "" {
+		d.apply(s, fileSig{})
 		return nil
 	}
 	raw, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(d.dir, ".detail-")
+	f, err := os.CreateTemp(dir, ".detail-")
 	if err != nil {
 		return err
 	}
@@ -530,15 +488,130 @@ func (d *Details) writeState(s state) error {
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
+	path := filepath.Join(dir, stateFile)
 	if err == nil {
-		err = os.Rename(f.Name(), filepath.Join(d.dir, stateFile))
+		err = os.Rename(f.Name(), path)
 	}
-	if err == nil {
-		if st, serr := os.Stat(filepath.Join(d.dir, stateFile)); serr == nil {
-			d.loaded = st.ModTime()
+	if err != nil {
+		return err
+	}
+	info, _ := os.Stat(path)
+	d.apply(s, fileSig{info})
+	return nil
+}
+
+// offReason says why s must switch off now, or "".
+func (d *Details) offReason(s state) string {
+	if len(s.On) == 0 {
+		return ""
+	}
+	d.mu.Lock()
+	boot, until, now := d.boot, d.until, d.now()
+	d.mu.Unlock()
+	switch {
+	case boot != "" && s.Boot != "" && s.Boot != boot:
+		return "restart"
+	case !until.IsZero() && !now.Before(until):
+		return "expired"
+	case d.base.Load()+d.used.Load() >= d.limit.Load():
+		return "bytes"
+	}
+	return ""
+}
+
+// check follows the file (a stat when nothing changed) and switches off what
+// ran out.
+func (d *Details) check() {
+	s := d.load(false)
+	if d.offReason(s) != "" {
+		d.switchOff()
+	}
+	if d.used.Load() != d.reported.Load() {
+		d.flushUsage()
+	}
+}
+
+// switchOff turns everything off when the state read under the lock still
+// calls for it; another process may have renewed it or switched it off.
+func (d *Details) switchOff() {
+	unlock := d.lock()
+	defer unlock()
+	d.addUsage(d.load(true))
+	s := d.snapshot()
+	reason := d.offReason(s)
+	if reason == "" {
+		return
+	}
+	if err := d.write(state{V: 1, On: []string{}, Boot: d.bootID()}); err != nil {
+		// Off in this process at least; the file stays for the next try.
+		d.apply(state{}, fileSig{})
+		return
+	}
+	d.logChange(nil, time.Time{}, reason, "")
+}
+
+// count adds the bytes of one detail line and switches off at the limit.
+func (d *Details) count(n int64) {
+	used := d.used.Add(n)
+	if d.base.Load()+used >= d.limit.Load() {
+		d.switchOff()
+		return
+	}
+	if used-d.reported.Load() >= 16<<10 {
+		d.flushUsage()
+	}
+}
+
+// flushUsage adds this process's new bytes to the state file, so the byte
+// limit holds across the App's processes.
+func (d *Details) flushUsage() {
+	unlock := d.lock()
+	defer unlock()
+	d.addUsage(d.load(true))
+}
+
+// addUsage writes the unreported bytes into s. The caller holds lock() and
+// loaded s under it.
+func (d *Details) addUsage(s state) {
+	add := d.used.Load() - d.reported.Load()
+	if add <= 0 {
+		return
+	}
+	if len(s.On) == 0 {
+		d.reported.Add(add)
+		return
+	}
+	d.mu.Lock()
+	memory := d.dir == ""
+	d.mu.Unlock()
+	if memory {
+		d.reported.Add(add)
+		d.mu.Lock()
+		d.cur.Used += add
+		d.base.Store(max(0, d.cur.Used-d.reported.Load()))
+		d.mu.Unlock()
+		return
+	}
+	d.reported.Add(add)
+	s.Used += add
+	if d.write(s) != nil {
+		d.reported.Add(-add)
+	}
+}
+
+// FlushDetails adds the detail bytes of every declared Details to their
+// state files. The SDK calls it at the end of a request; with nothing
+// pending it is one atomic comparison per Details and allocates nothing.
+func FlushDetails() {
+	list := registry.Load()
+	if list == nil {
+		return
+	}
+	for _, d := range *list {
+		if d.used.Load() != d.reported.Load() {
+			d.flushUsage()
 		}
 	}
-	return err
 }
 
 func bootID() string {
@@ -553,9 +626,11 @@ func bootID() string {
 // (whose On is false). The SDK writes its own detail lines through it, under
 // the categories the App declared.
 func Declared(id string) *Detail {
-	registryMu.Lock()
-	defer registryMu.Unlock()
-	for _, d := range registry {
+	list := registry.Load()
+	if list == nil {
+		return nil
+	}
+	for _, d := range *list {
 		if c := d.byID[id]; c != nil {
 			return c
 		}

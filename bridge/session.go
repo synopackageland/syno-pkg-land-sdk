@@ -279,7 +279,7 @@ func (s *Session) serve(ctx context.Context, call *Call, f frame) map[string]any
 	if err != nil {
 		var apiErr *api.Error
 		if !errors.As(err, &apiErr) {
-			serverlog.Failed(ctx, "bridge.service", "internal", serverlog.CauseOf(err))
+			serverlog.FailedWith(ctx, "bridge.service", "internal", err)
 			apiErr = &api.Error{Code: "internal", Message: "internal error"}
 		}
 		reply["ok"], reply["error"] = false, appError{serviceCode(apiErr.Code), apiErr.Message}
@@ -299,7 +299,7 @@ func (s *Session) run(ctx context.Context, call *Call, f frame) (out any, err er
 	}
 	defer func() {
 		if p := recover(); p != nil {
-			out, err = nil, fmt.Errorf("panic: %v", p)
+			out, err = nil, serverlog.PanicError(p)
 		}
 	}()
 	return service(ctx, call, f.Params)

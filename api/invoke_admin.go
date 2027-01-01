@@ -58,7 +58,7 @@ func (s *Server) InvokeAsAdministrator(ctx context.Context, user, method string,
 	}
 	defer func() {
 		if p := recover(); p != nil {
-			serverlog.Failed(ctx, method, internalError.Code, "panic")
+			serverlog.FailedWith(ctx, method, internalError.Code, serverlog.PanicError(p))
 			out, err = nil, internalError
 		}
 	}()

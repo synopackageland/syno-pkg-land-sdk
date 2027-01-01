@@ -33,6 +33,7 @@ type BatchError struct {
 
 	fault int8   // faultByCode, faultUnexpected, faultExpected or faultRelayed
 	cause string // for the server log line
+	at    string // where a panic happened
 }
 
 const (
@@ -65,7 +66,7 @@ func BatchFailure(err error) BatchResult {
 	case errors.As(err, &relayed):
 		out.fault, out.Ref = faultRelayed, string(relayed.ref)
 	case IsUnexpected(err):
-		out.fault, out.cause = faultUnexpected, causeOf(err, "")
+		out.fault, out.cause, out.at = faultUnexpected, causeOf(err, ""), serverlog.AtOf(err)
 	}
 	return BatchResult{Error: out}
 }
@@ -194,8 +195,8 @@ func (s *Server) serveBatch(w http.ResponseWriter, r *http.Request, calls []Batc
 			}
 			results, panicked := runBatchGroup(ctx, group, selected)
 			missing := error(internalError)
-			if panicked {
-				missing = serverlog.Cause(internalError, "panic")
+			if panicked != nil {
+				missing = panicked
 			}
 			for j, index := range indexes {
 				if j < len(results) {
@@ -215,7 +216,7 @@ func (s *Server) serveBatch(w http.ResponseWriter, r *http.Request, calls []Batc
 func invokeBatch(ctx context.Context, route Route, call AuthorizedCall) (out BatchResult) {
 	defer func() {
 		if p := recover(); p != nil {
-			out = BatchFailure(serverlog.Cause(internalError, "panic"))
+			out = BatchFailure(serverlog.PanicError(p))
 		}
 	}()
 	if ctx.Err() != nil {
@@ -231,14 +232,13 @@ func invokeBatch(ctx context.Context, route Route, call AuthorizedCall) (out Bat
 	}
 	return BatchSuccess(data)
 }
-func runBatchGroup(ctx context.Context, g *BatchGroup, calls []AuthorizedCall) (out []BatchResult, panicked bool) {
+func runBatchGroup(ctx context.Context, g *BatchGroup, calls []AuthorizedCall) (out []BatchResult, panicked error) {
 	defer func() {
-		if recover() != nil {
-			out = nil
-			panicked = true
+		if p := recover(); p != nil {
+			out, panicked = nil, serverlog.PanicError(p)
 		}
 	}()
-	return g.Run(ctx, calls), false
+	return g.Run(ctx, calls), nil
 }
 
 func (r BatchResult) MarshalJSON() ([]byte, error) {

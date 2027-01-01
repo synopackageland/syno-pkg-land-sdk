@@ -111,10 +111,12 @@ type observerHandler struct {
 func (h *observerHandler) Unwrap() http.Handler { return h.next }
 func (h *observerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w, r, seen, owner := observe(w, r)
-	h.next.ServeHTTP(w, r)
 	if owner {
-		seen.finish()
+		// Deferred, so a handler that aborts (http.ErrAbortHandler) keeps a
+		// line it noted; the panic goes on.
+		defer seen.finish()
 	}
+	h.next.ServeHTTP(w, r)
 	if h.observe == nil {
 		return
 	}
@@ -129,7 +131,7 @@ func (h *observerHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() {
 		if p := recover(); p != nil {
-			serverlog.Failed(r.Context(), o.Method, "observer", "panic")
+			serverlog.FailedWith(r.Context(), o.Method, "observer", serverlog.PanicError(p))
 		}
 	}()
 	h.observe(secret.RequestMetadata(r), o)

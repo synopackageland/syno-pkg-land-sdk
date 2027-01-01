@@ -81,6 +81,7 @@ func (l *daemonLogCapture) startDrain(input *os.File) {
 
 func (l *daemonLogCapture) drain(input *os.File) {
 	defer l.drains.Done()
+	defer l.forget(input)
 	defer input.Close()
 	buf := make([]byte, logBlockSize)
 	line := make([]byte, 0, logBlockSize)
@@ -122,6 +123,19 @@ func (l *daemonLogCapture) drain(input *os.File) {
 			if len(line) > 0 && !skipping {
 				l.enqueue(line)
 			}
+			return
+		}
+	}
+}
+
+// forget removes a drained pipe, so a child restarted many times does not
+// grow the list finish closes.
+func (l *daemonLogCapture) forget(input *os.File) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i, f := range l.inputs {
+		if f == input {
+			l.inputs = append(l.inputs[:i], l.inputs[i+1:]...)
 			return
 		}
 	}

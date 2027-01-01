@@ -2,6 +2,9 @@ package serverlog
 
 import "time"
 
+// foldWindow is FoldWindow; tests shorten it.
+var foldWindow = FoldWindow
+
 type foldKey struct {
 	level, event, op, code, cause string
 }
@@ -13,6 +16,8 @@ type fold struct {
 	n     int
 	refs  []Ref
 	more  int
+	dur   time.Duration // the longest duration seen
+	timer *time.Timer   // writes the summary when the window ends
 }
 
 // folder keeps at most FoldKeys open faults. The caller holds outMu.
@@ -25,12 +30,18 @@ func newFolder() *folder { return &folder{open_: map[foldKey]*fold{}} }
 
 // hit counts an occurrence of key when its first line is still within the
 // window and returns that line's number.
-func (f *folder) hit(key foldKey, ref Ref, now time.Time) (Ref, bool) {
+func (f *folder) hit(key foldKey, ref Ref, now time.Time, dur time.Duration) (Ref, bool) {
 	e := f.open_[key]
-	if e == nil || now.Sub(e.first) >= FoldWindow {
+	if e == nil || now.Sub(e.first) >= foldWindow {
 		return "", false
 	}
 	e.n++
+	e.dur = max(e.dur, dur)
+	if e.timer == nil {
+		// A quiet App writes nothing after this; the window's end writes the
+		// summary itself.
+		e.timer = time.AfterFunc(foldWindow-now.Sub(e.first), func() { f.expire(e) })
+	}
 	if ref != "" && ref != e.ref {
 		if len(e.refs) < MaxFoldRefs {
 			e.refs = append(e.refs, ref)
@@ -44,14 +55,14 @@ func (f *folder) hit(key foldKey, ref Ref, now time.Time) (Ref, bool) {
 // active returns the number of key's open line, if it is within the window.
 func (f *folder) active(key foldKey, now time.Time) (Ref, bool) {
 	e := f.open_[key]
-	if e == nil || now.Sub(e.first) >= FoldWindow {
+	if e == nil || now.Sub(e.first) >= foldWindow {
 		return "", false
 	}
 	return e.ref, true
 }
 
 // open starts folding key under the line just written.
-func (f *folder) open(key foldKey, ref Ref, _ *line, now time.Time) {
+func (f *folder) open(key foldKey, ref Ref, now time.Time, dur time.Duration) {
 	if old := f.open_[key]; old != nil {
 		f.close(old)
 	}
@@ -64,10 +75,32 @@ func (f *folder) open(key foldKey, ref Ref, _ *line, now time.Time) {
 		}
 		f.close(oldest)
 	}
-	f.open_[key] = &fold{key: key, ref: ref, first: now}
+	f.open_[key] = &fold{key: key, ref: ref, first: now, dur: dur}
+}
+
+// expire writes e's summary when its window ended and nothing else did.
+func (f *folder) expire(e *fold) {
+	outMu.Lock()
+	defer outMu.Unlock()
+	if f.open_[e.key] != e {
+		return
+	}
+	f.close(e)
+	for _, line := range f.take() {
+		_, _ = writer().Write(line)
+	}
+}
+
+func (f *folder) take() [][]byte {
+	out := f.pending
+	f.pending = nil
+	return out
 }
 
 func (f *folder) close(e *fold) {
+	if e.timer != nil {
+		e.timer.Stop()
+	}
 	delete(f.open_, e.key)
 	if e.n > 0 {
 		f.pending = append(f.pending, f.summary(e))
@@ -83,6 +116,9 @@ func (f *folder) summary(e *fold) []byte {
 	l.add("ref", e.ref)
 	if e.key.cause != "" {
 		l.add("cause", e.key.cause)
+	}
+	if e.dur > 0 {
+		l.add("ms", ms(e.dur))
 	}
 	l.add("n", e.n)
 	if len(e.refs) > 0 {
@@ -105,7 +141,7 @@ func (f *folder) summary(e *fold) []byte {
 // windows that ended.
 func (f *folder) due(now time.Time) [][]byte {
 	for _, e := range f.open_ {
-		if now.Sub(e.first) >= FoldWindow {
+		if now.Sub(e.first) >= foldWindow {
 			f.close(e)
 		}
 	}

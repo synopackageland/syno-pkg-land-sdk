@@ -76,10 +76,12 @@ func (h *serverLogHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		seen.slow = &h.opts
 	}
 	seen.mu.Unlock()
-	h.next.ServeHTTP(w, r)
 	if owner {
-		seen.finish()
+		// Deferred, so a handler that aborts (http.ErrAbortHandler) keeps a
+		// line it noted; the panic goes on.
+		defer seen.finish()
 	}
+	h.next.ServeHTTP(w, r)
 }
 
 // finish writes the request's one line, if any: the failure noted, else a
@@ -152,28 +154,29 @@ func noteError(w http.ResponseWriter, err error) (*Error, serverlog.Ref) {
 	seen.mu.Lock()
 	seen.code, seen.ref = e.Code, ref
 	if seen.failure == nil {
-		seen.failure = &serverlog.Failure{Op: op, Code: e.Code, Cause: cause}
+		seen.failure = &serverlog.Failure{Op: op, Code: e.Code, Cause: cause, At: serverlog.AtOf(err)}
 	}
 	seen.mu.Unlock()
 	return e, ref
 }
 
 // noteStartedFailure records a transfer that failed after its response
-// started: the browser saw no error, the line says started=true.
-func noteStartedFailure(w http.ResponseWriter, ctx context.Context, err error) {
-	if errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled || !IsUnexpected(err) {
+// started: the browser saw no error, the line says started=true. A browser
+// that went away (a write to it failed) is normal and writes nothing.
+func noteStartedFailure(w *transferResponse, ctx context.Context, err error) {
+	if w.clientGone || errors.Is(err, context.Canceled) || !IsUnexpected(err) {
 		return
 	}
 	e := asError(err)
 	seen := observationIn(w)
 	if seen == nil {
-		serverlog.Failed(ctx, "", e.Code, causeOf(err, ""))
+		serverlog.FailedWith(ctx, "", e.Code, err)
 		return
 	}
 	seen.mu.Lock()
 	defer seen.mu.Unlock()
 	if seen.failure == nil {
-		seen.failure = &serverlog.Failure{Op: seen.method, Code: e.Code, Cause: causeOf(err, seen.cause), Started: true}
+		seen.failure = &serverlog.Failure{Op: seen.method, Code: e.Code, Cause: causeOf(err, seen.cause), Started: true, At: serverlog.AtOf(err)}
 	}
 }
 
@@ -224,13 +227,16 @@ func noteBatchFailures(w http.ResponseWriter, calls []BatchCall, out []BatchResu
 		seen.mu.Lock()
 		seen.ref = ref
 		if seen.failure == nil {
-			seen.failure = &serverlog.Failure{Op: calls[first].Method, Code: e.Code, Cause: e.cause, More: more}
+			seen.failure = &serverlog.Failure{Op: calls[first].Method, Code: e.Code, Cause: e.cause, More: more, At: e.at}
 		}
 		seen.mu.Unlock()
 	}
-	for _, result := range out {
+	for i, result := range out {
 		if result.Error != nil && result.Error.fault != faultRelayed && result.Error.unexpected() {
-			result.Error.Ref = string(ref)
+			// A copy: the App may return a shared *BatchError.
+			copied := *result.Error
+			copied.Ref = string(ref)
+			out[i].Error = &copied
 		}
 	}
 }

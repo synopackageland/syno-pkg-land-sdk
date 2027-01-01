@@ -2,6 +2,7 @@ package api
 
 import (
 	"bufio"
+	"errors"
 	"net"
 	"net/http"
 )
@@ -11,6 +12,9 @@ import (
 type transferResponse struct {
 	http.ResponseWriter
 	started bool
+	// clientGone is set when a write to the browser failed: it went away,
+	// which is normal and writes no failure line.
+	clientGone bool
 }
 
 func (w *transferResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
@@ -22,11 +26,19 @@ func (w *transferResponse) WriteHeader(status int) {
 }
 func (w *transferResponse) Write(p []byte) (int, error) {
 	w.started = true
-	return w.ResponseWriter.Write(p)
+	n, err := w.ResponseWriter.Write(p)
+	if err != nil {
+		w.clientGone = true
+	}
+	return n, err
 }
 func (w *transferResponse) FlushError() error {
 	w.started = true
-	return http.NewResponseController(w.ResponseWriter).Flush()
+	err := http.NewResponseController(w.ResponseWriter).Flush()
+	if err != nil && !errors.Is(err, http.ErrNotSupported) {
+		w.clientGone = true
+	}
+	return err
 }
 func (w *transferResponse) Flush() { _ = w.FlushError() }
 func (w *transferResponse) Hijack() (net.Conn, *bufio.ReadWriter, error) {

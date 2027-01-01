@@ -18,6 +18,8 @@ type Failure struct {
 	Started bool
 	// More counts further failed calls of the same batch.
 	More int
+	// At is file.go:line of the frame that panicked (see AtOf), else "".
+	At string
 }
 
 func opOrDash(op string) string {
@@ -58,7 +60,7 @@ func (r *Request) WriteFailure(f Failure, t Timing) {
 	key := foldKey{levelError, "request", opOrDash(f.Op), f.Code, f.Cause}
 	now := clock()
 	outMu.Lock()
-	_, folded := folds.hit(key, ref, now)
+	_, folded := folds.hit(key, ref, now, t.Duration)
 	outMu.Unlock()
 	if folded {
 		return
@@ -81,8 +83,11 @@ func (r *Request) WriteFailure(f Failure, t Timing) {
 	if f.More > 0 {
 		l.add("more", f.More)
 	}
+	if f.At != "" {
+		l.add("at", f.At)
+	}
 	outMu.Lock()
-	folds.open(key, ref, l, now)
+	folds.open(key, ref, now, t.Duration)
 	outMu.Unlock()
 	emit(l)
 }
@@ -97,7 +102,7 @@ func (r *Request) WriteSlow(op string, limit time.Duration, status int, t Timing
 	key := foldKey{levelWarn, "request", opOrDash(op), "", ""}
 	now := clock()
 	outMu.Lock()
-	_, folded := folds.hit(key, ref, now)
+	_, folded := folds.hit(key, ref, now, t.Duration)
 	outMu.Unlock()
 	if folded {
 		return
@@ -112,7 +117,7 @@ func (r *Request) WriteSlow(op string, limit time.Duration, status int, t Timing
 		l.add("status", status)
 	}
 	outMu.Lock()
-	folds.open(key, ref, l, now)
+	folds.open(key, ref, now, t.Duration)
 	outMu.Unlock()
 	emit(l)
 }
@@ -155,14 +160,24 @@ func itoa(n int64) string {
 // uses the number of ctx (RefOf) or makes one, folds like request failures,
 // and returns the number for the error the caller answers with.
 func Failed(ctx context.Context, op, code, cause string) Ref {
+	return failed(ctx, Failure{Op: op, Code: code, Cause: cause})
+}
+
+// FailedWith is Failed with the cause (CauseOf) and panic location (AtOf) of
+// err.
+func FailedWith(ctx context.Context, op, code string, err error) Ref {
+	return failed(ctx, Failure{Op: op, Code: code, Cause: CauseOf(err), At: AtOf(err)})
+}
+
+func failed(ctx context.Context, f Failure) Ref {
 	if r := RequestOf(ctx); r != nil {
-		r.WriteFailure(Failure{Op: op, Code: code, Cause: cause}, r.Finish(clock()))
+		r.WriteFailure(f, r.Finish(clock()))
 		return r.Ref()
 	}
 	r := &Request{start: clock()}
 	if ref := RefOf(ctx); ref != "" {
 		r.ref = ref
 	}
-	r.WriteFailure(Failure{Op: op, Code: code, Cause: cause}, Timing{})
+	r.WriteFailure(f, Timing{})
 	return r.Ref()
 }

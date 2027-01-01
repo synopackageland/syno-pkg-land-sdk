@@ -309,11 +309,11 @@ func NewRunner(dir string, info WorkerInfo) *Runner {
 	}
 }
 
-// jobKind names a job in its server log line: its name when that is a
-// token, else "job".
+// jobKind names a job in its server log line: its worker, never its
+// display name (which a request supplies and can be a file name).
 func jobKind(job *Job) string {
-	if serverlog.Token(job.Name) {
-		return job.Name
+	if serverlog.Token(job.Worker) {
+		return job.Worker
 	}
 	return "job"
 }

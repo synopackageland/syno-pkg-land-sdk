@@ -240,8 +240,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if p == http.ErrAbortHandler {
 				panic(p)
 			}
-			noteCause(r, "panic")
-			writeFailure(w, internalError)
+			writeFailure(w, serverlog.PanicError(p))
 		}
 	}()
 	if s.serveHTTPRoute(w, r) || s.serveIntegration(w, r) {

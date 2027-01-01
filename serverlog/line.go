@@ -172,7 +172,7 @@ func emit(l *line) int {
 	p := l.bytes()
 	outMu.Lock()
 	defer outMu.Unlock()
-	for _, due := range folds.due(clock()) {
+	for _, due := range folds.due(clock()) { // summaries of ended windows
 		_, _ = writer().Write(due)
 	}
 	_, _ = writer().Write(p)
@@ -228,7 +228,7 @@ func JobFailed(ctx context.Context, job string, err error) Ref {
 	cause := CauseOf(err)
 	key := foldKey{level: levelError, event: "job", op: job, cause: cause}
 	outMu.Lock()
-	adopted, folded := folds.hit(key, ref, clock())
+	adopted, folded := folds.hit(key, ref, clock(), 0)
 	outMu.Unlock()
 	if folded {
 		return adopted
@@ -240,8 +240,11 @@ func JobFailed(ctx context.Context, job string, err error) Ref {
 	l.add("op", job)
 	l.add("ref", ref)
 	l.add("cause", cause)
+	if at := AtOf(err); at != "" {
+		l.add("at", at)
+	}
 	outMu.Lock()
-	folds.open(key, ref, l, clock())
+	folds.open(key, ref, clock(), 0)
 	outMu.Unlock()
 	emit(l)
 	return ref
@@ -276,6 +279,45 @@ func JobFinished(ctx context.Context, job string, took time.Duration, summary ..
 	emit(l)
 }
 
+// SlowAction writes one always-on WARN line for an action the App made of
+// many quick requests (a search of 121 requests) when the whole action took
+// longer than the App's own limit: op names it, took is its duration and
+// summary pairs as in JobFinished, for example "requests", 121. Repeats for
+// the same op fold like a slow request. It uses RefOf(ctx) when there is one
+// and returns the number; it neither replaces nor suppresses the line of the
+// request it is called from.
+//
+// A flow id or start time the browser sends is only a hint: bound the
+// duration and the count before passing them, and never write the browser's
+// id to the line.
+func SlowAction(ctx context.Context, op string, took time.Duration, summary ...any) Ref {
+	ref := RefOf(ctx)
+	key := foldKey{level: levelWarn, event: "action", op: op}
+	now := clock()
+	outMu.Lock()
+	kept, folded := folds.hit(key, ref, now, took)
+	outMu.Unlock()
+	if folded {
+		if ref == "" {
+			return kept
+		}
+		return ref
+	}
+	if ref == "" {
+		ref = NewRef()
+	}
+	l := newLine(now, levelWarn, "action")
+	l.add("op", op)
+	l.add("ref", ref)
+	l.add("ms", ms(took))
+	l.pairs(summary)
+	outMu.Lock()
+	folds.open(key, ref, now, took)
+	outMu.Unlock()
+	emit(l)
+	return ref
+}
+
 // ErrorLog is an http.Server ErrorLog that writes a folded line for what
 // net/http reports, without its text (which can hold addresses, paths or a
 // panic value): ERROR with cause=panic for a handler panic, else WARN with
@@ -299,7 +341,7 @@ func (w errorLogWriter) Write(p []byte) (int, error) {
 	key := foldKey{level: level, event: "http", op: string(w), cause: cause}
 	now := clock()
 	outMu.Lock()
-	_, folded := folds.hit(key, "", now)
+	_, folded := folds.hit(key, "", now, 0)
 	outMu.Unlock()
 	if folded {
 		return len(p), nil
@@ -310,7 +352,7 @@ func (w errorLogWriter) Write(p []byte) (int, error) {
 	l.add("ref", ref)
 	l.add("cause", cause)
 	outMu.Lock()
-	folds.open(key, ref, l, now)
+	folds.open(key, ref, now, 0)
 	outMu.Unlock()
 	emit(l)
 	return len(p), nil

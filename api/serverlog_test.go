@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -182,7 +183,7 @@ func TestServerLogFoldsRepeatsWithACount(t *testing.T) {
 	}
 	serverlog.Flush()
 	got := lines(buf)
-	if len(got) != 2 || !strings.Contains(got[1], "ref="+refs[0]) || !strings.Contains(got[1], "cause=db.locked n=4") {
+	if len(got) != 2 || !strings.Contains(got[1], "ref="+refs[0]) || !strings.Contains(got[1], "cause=db.locked ms=") || !strings.HasSuffix(got[1], " n=4") {
 		t.Fatalf("%q", got)
 	}
 }
@@ -193,7 +194,7 @@ func TestServerLogPanic(t *testing.T) {
 	rec, _ := post(t, WithServerLog(newTestServer(t, admin(), boom)), `{"method":"demo.boom","params":{}}`)
 	ref := refOf(t, rec.Body.Bytes())
 	got := lines(buf)
-	if ref == "" || len(got) != 1 || !strings.Contains(got[0], "op=demo.boom code=internal ref="+ref) || !strings.Contains(got[0], "cause=panic") || strings.Contains(got[0], "hunter2") {
+	if ref == "" || len(got) != 1 || !strings.Contains(got[0], "op=demo.boom code=internal ref="+ref) || !strings.Contains(got[0], "cause=panic") || !strings.Contains(got[0], " at=serverlog_test.go:") || strings.Contains(got[0], "hunter2") {
 		t.Fatalf("%s %q", rec.Body, got)
 	}
 }
@@ -209,6 +210,49 @@ func TestServerLogBatchFailureCarriesTheRequestNumber(t *testing.T) {
 	got := lines(buf)
 	if ref == "" || len(got) != 1 || !strings.Contains(got[0], "op=demo.fail code=internal ref="+ref) || strings.Count(rec.Body.String(), `"ref"`) != 1 {
 		t.Fatalf("%s %q", rec.Body, got)
+	}
+}
+
+// brokenClient is a browser that went away: every write fails.
+type brokenClient struct{ *httptest.ResponseRecorder }
+
+func (b brokenClient) Write([]byte) (int, error) { return 0, syscall.EPIPE }
+
+func TestServerLogCancelledDownloadWritesNothingAndAFailedReadDoes(t *testing.T) {
+	buf := capture(t)
+	download := HandleStream("demo.file", func(_ context.Context, _ Caller, w http.ResponseWriter, _ *http.Request) error {
+		w.WriteHeader(http.StatusOK)
+		if _, err := w.Write([]byte("part")); err != nil {
+			return err // the browser is gone
+		}
+		return errors.New("read /volume1/file: input/output error") // the source failed
+	})
+	h := WithServerLog(newTestServer(t, admin(), download))
+	req := httptest.NewRequest("GET", "/api.cgi?method=demo.file", nil)
+	h.ServeHTTP(brokenClient{httptest.NewRecorder()}, req)
+	if buf.Len() != 0 {
+		t.Fatalf("a cancelled download wrote %q", buf)
+	}
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api.cgi?method=demo.file", nil))
+	if got := lines(buf); len(got) != 1 || !strings.Contains(got[0], "op=demo.file code=internal") || !strings.Contains(got[0], "started=true") {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestServerLogBatchDoesNotWriteIntoASharedError(t *testing.T) {
+	capture(t)
+	shared := &BatchError{Code: "internal", Message: "internal error"}
+	group := &BatchGroup{Run: func(_ context.Context, calls []AuthorizedCall) []BatchResult {
+		out := make([]BatchResult, len(calls))
+		for i := range out {
+			out[i] = BatchResult{Error: shared}
+		}
+		return out
+	}}
+	g := HandleRequestBatch("demo.grouped", func(context.Context, Caller, *http.Request, json.RawMessage) (any, error) { return nil, nil }, group)
+	rec, _ := post(t, WithServerLog(newTestServer(t, admin(), g)), `{"v":1,"calls":[{"method":"demo.grouped"}]}`)
+	if shared.Ref != "" || refOf(t, rec.Body.Bytes()) == "" {
+		t.Fatalf("shared %+v body %s", shared, rec.Body)
 	}
 }
 

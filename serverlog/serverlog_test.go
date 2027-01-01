@@ -224,3 +224,124 @@ func TestPhaseCostsNothingWithoutARequest(t *testing.T) {
 		t.Fatalf("%+v", t0)
 	}
 }
+
+// Two Details on one directory stand in for two processes of the App.
+func TestDetailChangeIsNotLostWhenUsageIsFlushedFirst(t *testing.T) {
+	capture(t)
+	dir := t.TempDir()
+	a, _ := declared(t, dir)
+	b, _ := declared(t, dir)
+	b.check()
+	for _, on := range [][]string{{Database}, nil} {
+		if _, err := a.Set(context.Background(), "admin", on); err != nil {
+			t.Fatal(err)
+		}
+		b.used.Add(10) // a request ended in b: its flush reads the file first
+		b.flushUsage()
+		b.check()
+		if b.Category(Database).On() != (len(on) > 0) {
+			t.Fatalf("b missed the change to %v", on)
+		}
+	}
+}
+
+func TestDetailNewSwitchOnStartsItsByteCountAndRenewalIsNotSwitchedOff(t *testing.T) {
+	buf := capture(t)
+	dir := t.TempDir()
+	a, clockA := declared(t, dir)
+	b, clockB := declared(t, dir)
+	a.SetByteLimit(64 << 10)
+	b.SetByteLimit(64 << 10)
+	a.Set(context.Background(), "admin", []string{Database})
+	b.check()
+	for i := 0; i < 10000 && b.Category(Database).On(); i++ {
+		b.Category(Database).Line(context.Background(), "query", "rows", i)
+	}
+	if !strings.Contains(buf.String(), "reason=bytes") {
+		t.Fatal("no byte-limit switch-off")
+	}
+	a.Set(context.Background(), "admin", []string{Database})
+	b.check()
+	b.Category(Database).Line(context.Background(), "query", "rows", 1)
+	if !b.Category(Database).On() || b.used.Load() > 1024 {
+		t.Fatalf("the old switch-on's bytes switched the new one off (used %d)", b.used.Load())
+	}
+	// b sees the 30 minutes run out, a renews them before b switches off.
+	clockB.t = clockB.t.Add(DetailDuration)
+	if b.offReason(b.snapshot()) != "expired" {
+		t.Fatal("b should see its copy expired")
+	}
+	clockA.t = clockB.t
+	a.Set(context.Background(), "admin", []string{Database})
+	b.switchOff()
+	if !b.Category(Database).On() || !a.Category(Database).On() {
+		t.Fatal("a renewal was switched off")
+	}
+}
+
+func TestDetailAuditHookMayWriteDetailLines(t *testing.T) {
+	capture(t)
+	d, _ := declared(t, t.TempDir())
+	db := d.Category(Database)
+	d.Set(context.Background(), "admin", []string{Database})
+	d.SetAudit(func(ctx context.Context, a Audit) error {
+		if db.On() {
+			db.Line(ctx, "audit_insert", "rows", 1)
+		}
+		return nil
+	})
+	done := make(chan error, 1)
+	go func() { _, err := d.Set(context.Background(), "admin", []string{Database}); done <- err }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Set hung in the audit hook")
+	}
+}
+
+func TestFoldSummaryIsWrittenWhenTheWindowEnds(t *testing.T) {
+	buf := capture(t)
+	old := foldWindow
+	foldWindow = 50 * time.Millisecond
+	t.Cleanup(func() { foldWindow = old })
+	SlowAction(context.Background(), "search", 3*time.Second, "requests", 121)
+	SlowAction(context.Background(), "search", 5*time.Second, "requests", 140)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		outMu.Lock()
+		got := buf.String()
+		outMu.Unlock()
+		if strings.Count(got, "\n") == 2 {
+			lines := strings.Split(strings.TrimSpace(got), "\n")
+			if !strings.Contains(lines[0], "WARN action op=search ref=") || !strings.Contains(lines[0], "ms=3000 requests=121") ||
+				!strings.Contains(lines[1], "WARN action op=search") || !strings.Contains(lines[1], "ms=5000 n=1") {
+				t.Fatalf("%q", lines)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("no summary: %q", buf)
+}
+
+func TestSlowActionUsesTheNumberOfItsContext(t *testing.T) {
+	capture(t)
+	ctx := WithRef(context.Background(), "7K3M-Q9TD")
+	if ref := SlowAction(ctx, "export", time.Minute, "requests", 30); ref != "7K3M-Q9TD" {
+		t.Fatal(ref)
+	}
+}
+
+func TestPanicErrorNamesTheFrameNotTheValue(t *testing.T) {
+	var err error
+	func() {
+		defer func() { err = PanicError(recover()) }()
+		panic("password=hunter2")
+	}()
+	if CauseOf(err) != "panic" || !strings.HasPrefix(AtOf(err), "serverlog_test.go:") || strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("%v %q", err, AtOf(err))
+	}
+}

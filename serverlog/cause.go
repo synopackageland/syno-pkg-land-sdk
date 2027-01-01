@@ -59,6 +59,10 @@ func CauseOf(err error) string {
 	if errors.As(err, &c) {
 		return c.cause
 	}
+	var p *panicError
+	if errors.As(err, &p) {
+		return "panic"
+	}
 	var errno syscall.Errno
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
