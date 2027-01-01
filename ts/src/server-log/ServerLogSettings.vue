@@ -1,26 +1,27 @@
 <script setup lang="ts">
 import {computed,onBeforeUnmount,onMounted,ref} from 'vue'
-import {Button,Callout,Checkbox,FormActions,SettingsRow,SettingsSection,Skeleton} from '@synopackageland/ui'
+import {Button,Callout,FormActions,Link,SettingsSection,Skeleton,TagPicker} from '@synopackageland/ui'
 import {format,joinSentences,uiLocale} from '../i18n'
-import {logCategoryLabel,withErrorNumber,type LogDetailAccess,type LogDetailStatus} from '../server-log'
+import {logCategoryDescription,logCategoryLabel,withErrorNumber,type LogDetailAccess,type LogDetailStatus} from '../server-log'
+import {canOpenSupportCenter,openSupportCenter} from '../dsm/support-center'
 import {serverLogCatalogs} from './i18n'
 // The administrator's server log detail categories (docs/server-log.md): the
-// App's declared categories as checkboxes, the time left and "switch off now".
-// The server checks the administrator and audits every change.
+// App's declared categories in a multi-select, Apply, "switch off now" and the
+// time left. The server checks the administrator and audits every change.
 const props=defineProps<{access:LogDetailAccess}>()
 const m=computed(()=>serverLogCatalogs[uiLocale(props.access.locale)] as Record<string,string>)
-const status=ref<LogDetailStatus>(),selected=ref<Record<string,boolean>>({}),busy=ref(false),error=ref('')
+const status=ref<LogDetailStatus>(),chosen=ref<string[]>([]),busy=ref(false),error=ref('')
 // remaining_seconds as answered, and when (local time): the minutes count
 // from these, not from until against the browser's clock.
 const now=ref(Date.now()),answeredAt=ref(Date.now())
-let disposed=false,timer:ReturnType<typeof setInterval>|undefined
-// keepTicks keeps the boxes the administrator changed and did not apply.
+let disposed=false,reading=false,timer:ReturnType<typeof setInterval>|undefined
+// keepTicks keeps the categories the administrator changed and did not apply.
 function show(next:LogDetailStatus,keepTicks=false){
  if(disposed)return
- const before=status.value,ticks=selected.value
- const unsaved=new Set(keepTicks&&before?before.categories.filter(c=>!!ticks[c.id]!==c.on).map(c=>c.id):[])
+ const before=status.value,ticks=new Set(chosen.value)
+ const unsaved=new Set(keepTicks&&before?before.categories.filter(c=>ticks.has(c.id)!==c.on).map(c=>c.id):[])
  status.value=next
- selected.value=Object.fromEntries(next.categories.map(c=>[c.id,unsaved.has(c.id)?!!ticks[c.id]:c.on]))
+ chosen.value=next.categories.filter(c=>unsaved.has(c.id)?ticks.has(c.id):c.on).map(c=>c.id)
  now.value=answeredAt.value=Date.now()
 }
 function fail(e:unknown){
@@ -33,42 +34,74 @@ async function run(work:()=>Promise<LogDetailStatus>){
  busy.value=true;error.value=''
  try{show(await work())}catch(e){fail(e)}finally{if(!disposed)busy.value=false}
 }
+const options=computed(()=>(status.value?.categories??[]).map(c=>({value:c.id,label:logCategoryLabel(c,props.access.locale),description:logCategoryDescription(c,props.access.locale)})))
+const descriptions=computed(()=>Object.fromEntries(options.value.map(o=>[o.value,o.description])))
 const anyOn=computed(()=>!!status.value?.categories.some(c=>c.on))
-const changed=computed(()=>!!status.value?.categories.some(c=>!!selected.value[c.id]!==c.on))
+const changed=computed(()=>!!status.value?.categories.some(c=>chosen.value.includes(c.id)!==c.on))
 // The server counts down; the panel only shows the minutes, rounded up.
 const minutes=computed(()=>{
  const s=status.value
  if(!s)return 0
  return Math.max(0,Math.ceil((s.remaining_seconds*1000-(now.value-answeredAt.value))/60000))
 })
-const left=computed(()=>anyOn.value&&minutes.value>0?format(m.value.remaining!,{minutes:minutes.value},props.access.locale):m.value.allOff)
 function size(n:number){return n>=1<<20?`${(n/(1<<20)).toFixed(1)} MB`:`${Math.ceil(n/1024)} KB`}
-const used=computed(()=>status.value&&anyOn.value?format(m.value.used!,{used:size(status.value.bytes_used),limit:size(status.value.byte_limit)},props.access.locale):'')
-const summary=computed(()=>joinSentences([left.value,used.value],props.access.locale))
-function apply(){void run(()=>props.access.set(Object.entries(selected.value).filter(([,on])=>on).map(([id])=>id)))}
+const summary=computed(()=>{
+ const s=status.value
+ if(!s||!anyOn.value||minutes.value<=0)return ''
+ return joinSentences([format(m.value.remaining!,{minutes:minutes.value},props.access.locale),format(m.value.used!,{used:size(s.bytes_used),limit:size(s.byte_limit)},props.access.locale)],props.access.locale)
+})
+const supportCenter=computed(()=>!!props.access.packageId&&canOpenSupportCenter())
+function apply(){void run(()=>props.access.set(chosen.value))}
 function off(){void run(()=>props.access.set([]))}
+// Another administrator may change the state, and the categories switch off
+// by themselves: re-read once a minute while the page is visible, and when it
+// becomes visible or focused again. Nothing is read while it is hidden.
+function reread(){
+ if(document.visibilityState==='hidden'||busy.value||reading||!status.value)return
+ reading=true
+ void props.access.status().then(next=>show(next,true),()=>{}).finally(()=>{reading=false})
+}
+function onVisible(){if(document.visibilityState==='visible')reread()}
 onMounted(()=>{
  void run(()=>props.access.status())
- // Re-read once a minute: the categories switch off by themselves.
- timer=setInterval(()=>{now.value=Date.now();if(anyOn.value&&!busy.value)void props.access.status().then(next=>show(next,true),()=>{})},60000)
+ timer=setInterval(()=>{now.value=Date.now();reread()},60000)
+ document.addEventListener('visibilitychange',onVisible)
+ window.addEventListener('focus',reread)
 })
-onBeforeUnmount(()=>{disposed=true;if(timer)clearInterval(timer)})
+onBeforeUnmount(()=>{
+ disposed=true
+ if(timer)clearInterval(timer)
+ document.removeEventListener('visibilitychange',onVisible)
+ window.removeEventListener('focus',reread)
+})
 </script>
 <template>
  <SettingsSection :title="m.title" :description="m.description" :collapsible="false" :aria-busy="busy||!status" data-server-log-settings>
-  <template v-if="!status&&!error"><SettingsRow label="" data-placeholder-row><Skeleton width="16rem" height="20px" /></SettingsRow></template>
+  <Skeleton v-if="!status&&!error" width="16rem" height="28px" data-placeholder-row />
   <template v-else-if="status">
-   <SettingsRow v-for="c in status.categories" :key="c.id" label="">
-    <Checkbox v-model="selected[c.id]" :data-category="c.id" :disabled="busy" :label="logCategoryLabel(c,access.locale)" />
-   </SettingsRow>
-   <SettingsRow label="" field-width="full"><span role="status" data-time-left>{{ summary }}</span></SettingsRow>
-   <SettingsRow label="" field-width="full">
+   <div class="server-log-controls">
+    <TagPicker v-model="chosen" class="server-log-picker" :options="options" :colored="false" :disabled="busy" :placeholder="m.choose" :search-placeholder="m.search" :empty-text="m.noMatch" :label="m.title" width="30rem" :row-height="52" data-categories>
+     <template #option="{row}">
+      <span class="server-log-option" :data-category="row.value"><span>{{ row.label }}</span><small v-if="descriptions[row.value]">{{ descriptions[row.value] }}</small></span>
+     </template>
+    </TagPicker>
     <FormActions>
      <Button variant="primary" :disabled="busy||!changed" data-apply @click="apply">{{ m.apply }}</Button>
      <Button v-if="anyOn" variant="secondary" :disabled="busy" data-switch-off @click="off">{{ m.switchOff }}</Button>
     </FormActions>
-   </SettingsRow>
+    <Link v-if="supportCenter" class="server-log-support" data-support-center @click="openSupportCenter(access.packageId!)">{{ m.supportCenter }}</Link>
+   </div>
+   <p class="server-log-left" role="status" data-time-left>{{ summary }}</p>
   </template>
   <Callout v-if="error" tone="danger" dismiss-scope="occurrence"><span role="alert">{{ error }}</span></Callout>
  </SettingsSection>
 </template>
+<style scoped>
+.server-log-controls{display:flex;align-items:center;flex-wrap:wrap;gap:var(--ui-space-2,8px) var(--ui-space-3,12px)}
+.server-log-controls :deep(.server-log-picker){flex:1 1 16rem;min-width:0;max-width:28rem}
+.server-log-option{display:flex;flex-direction:column;min-width:0}
+.server-log-option small{font-size:var(--ui-font-size-sm,12px);line-height:16px;color:var(--ui-text-secondary);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.server-log-left{margin:var(--ui-space-2,8px) 0 0;color:var(--ui-text-secondary)}
+.server-log-left:empty{display:none}
+@media (max-width:600px){.server-log-controls :deep(.server-log-picker){flex-basis:100%;max-width:none}}
+</style>

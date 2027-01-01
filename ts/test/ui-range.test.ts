@@ -5,9 +5,10 @@ import {expect,test} from 'vitest'
 const pkg=JSON.parse(readFileSync(resolve(__dirname,'../package.json'),'utf8'))
 const installed=JSON.parse(readFileSync(resolve(__dirname,'../node_modules/@synopackageland/ui/package.json'),'utf8'))
 
-// The phone shell and AppTabBar require the current UI component contract.
+// The phone shell and AppTabBar require the current UI component contract;
+// the server log panel needs TagPicker's #option slot (0.25.76).
 test('the Vue entry supports the UI native phone shell and is tested against stable UI',()=>{
- expect(pkg.peerDependencies['@synopackageland/ui']).toBe('>=0.23.5 <0.26.0')
+ expect(pkg.peerDependencies['@synopackageland/ui']).toBe('>=0.25.76 <0.26.0')
  expect(pkg.devDependencies['@synopackageland/ui']).toBe('~0.25.79')
  expect(installed.version).toBe('0.25.79')
 })

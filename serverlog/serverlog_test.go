@@ -3,6 +3,7 @@ package serverlog
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -461,4 +462,23 @@ func TestDetailMemoryOnlyWatcherExpires(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("memory-only details never expired")
 	}
+}
+
+func TestDetailDescriptionInStatus(t *testing.T) {
+	d := Declare(Category{ID: Database}, Category{ID: Performance, Description: map[string]string{"en": "Timings of the App's own jobs"}},
+		Category{ID: "sync", Label: map[string]string{"en": "Sync"}, Description: map[string]string{"en": "Each sync run and its counts", "de": "Jeder Abgleich mit Zahlen"}})
+	st := d.Status()
+	if st.Categories[0].Description != nil || st.Categories[1].Description["en"] != "Timings of the App's own jobs" || st.Categories[2].Description["de"] != "Jeder Abgleich mit Zahlen" {
+		t.Fatalf("%+v", st.Categories)
+	}
+	raw, _ := json.Marshal(st.Categories[0])
+	if strings.Contains(string(raw), "description") {
+		t.Fatalf("%s", raw)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("a description over 160 bytes was accepted")
+		}
+	}()
+	Declare(Category{ID: "long", Label: map[string]string{"en": "Long"}, Description: map[string]string{"en": strings.Repeat("x", 161)}})
 }

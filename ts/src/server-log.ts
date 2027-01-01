@@ -40,6 +40,8 @@ export interface LogDetailCategory {
  id: string
  /** The App's labels by UI locale; absent for a standard id. */
  label?: Partial<Record<UiLocale, string>> & {en: string}
+ /** The App's one-line description by UI locale; absent when it declared none. */
+ description?: Partial<Record<UiLocale, string>>
  standard: boolean
  on: boolean
 }
@@ -62,13 +64,17 @@ export interface LogDetailAccess {
  /** Switch exactly these on for 30 minutes; [] switches all off now. */
  set(categories: readonly string[]): Promise<LogDetailStatus>
  locale: string
+ /** The App's DSM package id: inside the DSM desktop the panel links to
+  * Support Center with the package ticked for "generate logs". */
+ packageId?: string
 }
 
-export function createLogDetailAccess(options: {call(method: LogDetailMethod, params: Record<string, unknown>): Promise<unknown>; locale: string}): LogDetailAccess {
+export function createLogDetailAccess(options: {call(method: LogDetailMethod, params: Record<string, unknown>): Promise<unknown>; locale: string; packageId?: string}): LogDetailAccess {
  return {
   status: () => options.call('log.detail.status', {}) as Promise<LogDetailStatus>,
   set: categories => options.call('log.detail.set', {categories: [...categories]}) as Promise<LogDetailStatus>,
   locale: options.locale,
+  ...(options.packageId ? {packageId: options.packageId} : {}),
  }
 }
 
@@ -78,4 +84,13 @@ export function logCategoryLabel(category: Pick<LogDetailCategory, 'id' | 'label
  if(category.label) return category.label[ui] ?? category.label.en
  const m = serverLogCatalogs[ui] as Record<string, string>
  return m[`category.${category.id}`] ?? category.id
+}
+
+/** The one-line description of a category in the locale: the App's own,
+ * else the SDK's for a standard id, else ''. */
+export function logCategoryDescription(category: Pick<LogDetailCategory, 'id' | 'description'>, locale: string): string {
+ const ui = uiLocale(locale)
+ if(category.description) return category.description[ui] ?? category.description.en ?? ''
+ const m = serverLogCatalogs[ui] as Record<string, string>
+ return m[`categoryDescription.${category.id}`] ?? ''
 }
