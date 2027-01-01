@@ -2,6 +2,8 @@ package serverlog
 
 import (
 	"io"
+	"log"
+	"slices"
 	"time"
 )
 
@@ -48,51 +50,65 @@ func (f *folder) hit(key foldKey, ref Ref, now time.Time, dur time.Duration) (Re
 		// summary itself.
 		e.timer = time.AfterFunc(foldWindow-now.Sub(e.first), func() { f.expire(e) })
 	}
-	if ref != "" && ref != e.ref {
-		if len(e.refs) < MaxFoldRefs {
-			e.refs = append(e.refs, ref)
-		} else {
-			e.more++
-		}
-	}
+	e.addRef(ref)
 	return e.ref, true
+}
+
+func (e *fold) addRef(ref Ref) {
+	if ref == "" || ref == e.ref || slices.Contains(e.refs, ref) {
+		return
+	}
+	if len(e.refs) < MaxFoldRefs {
+		e.refs = append(e.refs, ref)
+	} else {
+		e.more++
+	}
+}
+
+func (e *fold) add(other *fold) {
+	e.n += other.n
+	e.dur = max(e.dur, other.dur)
+	for _, ref := range other.refs {
+		e.addRef(ref)
+	}
+	e.more += other.more
 }
 
 // foldOrWrite counts key (with the caller's own number given, or "") into
 // its open line and returns that line's number, or writes l, whose number is
 // ref, and starts folding key under it.
 func foldOrWrite(key foldKey, given, ref Ref, now time.Time, dur time.Duration, l *line) (kept Ref, folded bool) {
-	foldsDo(func(f *folder) []byte {
+	outMu.Lock()
+	w := writer()
+	if persisted != nil {
+		kept, folded = persisted.record(key, given, ref, now, dur)
+		outMu.Unlock()
+		if !folded {
+			writeLines(w, [][]byte{l.bytes()})
+		}
+		return kept, folded
+	}
+	lines := runFolds(folds, func(f *folder) []byte {
 		if kept, folded = f.hit(key, given, now, dur); folded {
 			return nil
 		}
 		f.open(key, ref, now, dur)
 		return l.bytes()
 	})
+	outMu.Unlock()
+	writeLines(w, lines)
 	return kept, folded
 }
 
 // activeRef returns the number of key's open line, if it is within the
 // window.
 func activeRef(key foldKey) (ref Ref, ok bool) {
-	foldsDo(func(f *folder) []byte {
-		ref, ok = f.active(key, clock())
-		return nil
-	})
-	return ref, ok
-}
-
-// foldsDo runs fn on the folds and writes the summaries that are due, those
-// fn closed and fn's line, in that order. With Persist the folds are the
-// directory's fold file.
-func foldsDo(fn func(f *folder) []byte) {
 	outMu.Lock()
 	defer outMu.Unlock()
-	if persistDir != "" {
-		fileFolds(persistDir, writer(), fn)
-		return
+	if persisted != nil {
+		return persisted.active.active(key, clock())
 	}
-	writeLines(writer(), runFolds(folds, fn))
+	return folds.active(key, clock())
 }
 
 func runFolds(f *folder, fn func(*folder) []byte) [][]byte {
@@ -109,6 +125,16 @@ func runFolds(f *folder, fn func(*folder) []byte) [][]byte {
 }
 
 func writeLines(w io.Writer, lines [][]byte) {
+	if len(lines) == 0 {
+		return
+	}
+	if w == nil {
+		w = log.Writer()
+	}
+	if _, file := w.(logFile); !file {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+	}
 	for _, l := range lines {
 		_, _ = w.Write(l)
 	}
@@ -143,14 +169,14 @@ func (f *folder) open(key foldKey, ref Ref, now time.Time, dur time.Duration) {
 // expire writes e's summary when its window ended and nothing else did.
 func (f *folder) expire(e *fold) {
 	outMu.Lock()
-	defer outMu.Unlock()
 	if f.open_[e.key] != e {
+		outMu.Unlock()
 		return
 	}
 	f.close(e)
-	for _, line := range f.take() {
-		_, _ = writer().Write(line)
-	}
+	w, lines := writer(), f.take()
+	outMu.Unlock()
+	writeLines(w, lines)
 }
 
 func (f *folder) take() [][]byte {

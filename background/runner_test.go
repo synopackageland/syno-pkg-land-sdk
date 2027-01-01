@@ -1,14 +1,19 @@
 package background
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/synopackageland/syno-pkg-land-sdk/api"
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 )
 
 func fastRunner(s *Store, work Work) *Runner {
@@ -341,5 +346,48 @@ func TestRunnerNoTimeoutCrashDoesNotReplay(t *testing.T) {
 	}
 	if next, err := fresh.Claim(context.Background()); err != nil || next != nil {
 		t.Fatalf("replayed: %+v %v", next, err)
+	}
+}
+
+func TestRunnerFailureLogsRegisteredJobKindAndSkipsExpectedErrors(t *testing.T) {
+	serverlog.Flush()
+	var buf bytes.Buffer
+	serverlog.SetOutput(&buf)
+	t.Cleanup(func() { serverlog.Flush(); serverlog.SetOutput(nil) })
+	s, _ := newStore(t)
+	ctx := context.Background()
+	cause := errors.New("fault")
+	r := fastRunner(s, func(_ context.Context, task *Task) (Result, error) {
+		if task.Job.Kind == "refusal" {
+			return Result{}, api.Expected(cause)
+		}
+		return Result{}, cause
+	})
+	var refs []string
+	for i, kind := range []string{"index", "export", "index", "refusal"} {
+		job, _, err := s.Submit(ctx, SubmitRequest{
+			Key: fmt.Sprint(i), Kind: kind, Name: "private-file.txt", Data: []byte("input"), Submitter: admin,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		claimed, err := s.Claim(ctx)
+		if err != nil || claimed == nil || claimed.ID != job.ID || claimed.Kind != kind {
+			t.Fatalf("claimed %+v, err %v", claimed, err)
+		}
+		r.Process(ctx, claimed)
+		result, err := s.Get(ctx, job.ID)
+		if err != nil || result.State != StateFailed {
+			t.Fatalf("result %+v, err %v", result, err)
+		}
+		refs = append(refs, result.ErrorRef)
+	}
+	serverlog.Flush()
+	got := buf.String()
+	if refs[0] == "" || refs[1] == "" || refs[0] != refs[2] || refs[0] == refs[1] || refs[3] != "" ||
+		strings.Count(got, " ERROR job ") != 3 || strings.Count(got, "op=bg.job.index ") != 2 ||
+		!strings.Contains(got, "op=bg.job.export ref="+refs[1]) || !strings.Contains(got, " n=1") ||
+		strings.Contains(got, "sha256-v1") || strings.Contains(got, "private-file.txt") {
+		t.Fatalf("refs %q, log %q", refs, got)
 	}
 }

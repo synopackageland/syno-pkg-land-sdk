@@ -213,12 +213,12 @@ func (r *Runner) Process(parent context.Context, job *Job) {
 	case errors.Is(context.Cause(ctx), errPauseRequested):
 		outcome = Outcome{State: StatePaused, PauseReason: PauseUser}
 	case errors.Is(context.Cause(ctx), errTimeout):
-		ref := serverlog.JobFailed(ctx, "bg.job."+jobKind(job), serverlog.Cause(errTimeout, "timeout"))
+		ref := serverlog.JobFailed(ctx, jobOp(job), serverlog.Cause(errTimeout, "timeout"))
 		outcome = Outcome{State: StateFailed, ErrorCode: "timeout", ErrorRef: string(ref)}
 	case errors.Is(err, errInputChanged):
 		outcome = Outcome{State: StateFailed, ErrorCode: "input-changed"}
 	case err != nil:
-		ref := serverlog.JobFailed(ctx, "bg.job."+jobKind(job), err)
+		ref := serverlog.JobFailed(ctx, jobOp(job), err)
 		outcome = Outcome{State: StateFailed, ErrorCode: "worker-error", ErrorRef: string(ref)}
 	}
 	cancel(nil)
@@ -309,11 +309,11 @@ func NewRunner(dir string, info WorkerInfo) *Runner {
 	}
 }
 
-// jobKind names a job in its server log line: its worker, never its
-// display name (which a request supplies and can be a file name).
-func jobKind(job *Job) string {
-	if serverlog.Token(job.Worker) {
-		return job.Worker
+const jobOpPrefix = "bg.job."
+
+func jobOp(job *Job) string {
+	if job.Kind != "" && validKind(job.Kind) {
+		return jobOpPrefix + job.Kind
 	}
-	return "job"
+	return "bg.job"
 }

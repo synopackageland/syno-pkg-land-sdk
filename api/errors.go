@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"errors"
+
+	"github.com/synopackageland/syno-pkg-land-sdk/internal/fault"
 )
 
 // Error is an API error the browser may see. Any other error a handler
@@ -18,6 +20,9 @@ type Error struct {
 }
 
 func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+// UnexpectedFailure reports whether this error code warrants a server log line.
+func (e *Error) UnexpectedFailure() bool { return fault.UnexpectedCode(e.Code) }
 
 // WithDetails attaches public, JSON-serializable fields to an API error.
 // Do not include credentials, internal paths or the original I/O error here.

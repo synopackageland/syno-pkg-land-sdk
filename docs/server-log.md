@@ -68,6 +68,26 @@ batch call and a transfer that fails before its response starts carry a
 number; a transfer that fails after it started writes its line with
 `started=true` (the browser saw no error).
 
+### Errors from a custom HTTP handler
+
+A `HandleHTTP` handler that writes its own error response calls
+`api.NoteHTTPError` before sending the status and body. Include the returned
+number when it is nonempty. The request observer carries that same number and
+the SDK writes one failure line. An expected refusal returns an empty number
+and keeps the log quiet.
+
+```go
+func answerStorageError(w http.ResponseWriter, err error) {
+	ref := api.NoteHTTPError(w, err)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_ = json.NewEncoder(w).Encode(struct {
+		Code string        `json:"code"`
+		Ref  serverlog.Ref `json:"ref,omitempty"`
+	}{Code: "unavailable", Ref: ref})
+}
+```
+
 ### The error number
 
 `serverlog.Ref`: two groups of four characters from Crockford's base 32
@@ -92,7 +112,8 @@ at once. Identical failures in the next `serverlog.FoldWindow` (one minute)
 only count, and **take the number of the line that was written**, so the
 number a user reads for a repeat leads to that line. A request whose number
 existed before it failed (for example passed to a job) keeps it; the folded
-line lists up to four such numbers in `refs=` and counts the rest in
+line lists up to four distinct numbers in `refs=` and counts additional
+occurrences with unlisted numbers in
 `more=`. When the window ends, one line with `n=` (how many were folded) and
 `ms=` (the longest duration among them) follows, written by a timer even when
 the App writes nothing else. At most 128 faults fold at a time. In a CGI
@@ -116,13 +137,14 @@ the App writes nothing else. At most 128 faults fold at a time. In a CGI
   before), go to `<dir>/server.log`: a private file (0600), never opened
   through a link, one write per line, moved to `server.log.1` at 1 MiB (one
   old file). The open folds live in `<dir>/folds.json`, changed under a
-  lock, so repeats fold across the CGI's processes by the same rule: the
-  first line at once, the rest counted, and one summary after the window,
-  written by the next process that fails or by the App's long-running
-  process that opened the directory (its two-second check). A request that
-  writes nothing touches neither file; a process waits at most 200 ms for
-  the lock, then writes its line without folding. When the directory
-  cannot be written, lines go to `log.Writer()`.
+  lock during background work and process exit. Each process loads the
+  open folds in the background and uses the numbers it already knows when
+  a request fails. If the cache is cold, the request writes its own line and
+  returns its number. The two-second watcher in a long-running process writes
+  due summaries. A short CGI calls `serverlog.Flush()` after `cgi.Serve`
+  returns and before exiting, so it publishes its fold updates and detail
+  usage after the response has been flushed. When the log directory cannot
+  be written, lines go to `log.Writer()`.
 
 ### Phases and causes
 
@@ -140,6 +162,12 @@ the first frame that is not in the Go runtime, for request, batch, bridge
 and `serverlog.PanicError` job panics alike; never the panic value.
 
 ## Jobs and background work
+
+Pass the App's registered job kind as `background.SubmitRequest.Kind`. The
+runner uses that token in `op=bg.job.<kind>`, and folds repeat failures
+within each kind. A schedule keeps the source job's kind. Job failures
+follow `api.IsUnexpected`: an expected refusal carries no number and writes
+no line.
 
 ```go
 serverlog.JobFailed(ctx, "sync.nightly", err)                          // ERROR, folded, returns the number
@@ -169,7 +197,8 @@ Declare once, open the App's state directory, register the routes:
 var logDetails = serverlog.Declare(
 	serverlog.Category{ID: serverlog.Database},
 	serverlog.Category{ID: serverlog.Outbound},
-	serverlog.Category{ID: "sync", Label: map[string]string{"en": "Sync", "de": "Synchronisierung"}},
+	serverlog.Category{ID: "sync", Label: map[string]string{"en": "Sync", "de": "Synchronisierung"},
+		Description: map[string]string{"en": "Each sync run with its counts and time"}},
 )
 var dbLog = logDetails.Category(serverlog.Database)
 
@@ -187,6 +216,11 @@ if dbLog.On() { dbLog.Line(ctx, "query", "table", table, "rows", n, "ms", ms) }
   labels them). An App's own id needs an `en` label and may bring the other
   UI locales (`en`, `zh-TW`, `zh-CN`, `ja`, `ko`, `de`, `fr`, `es`, `it`).
   At most 16; ids match `[a-z][a-z0-9_]{0,23}`.
+- `Description` (optional, same locales, at most 160 bytes each) is one
+  short line under the name that says what the category writes. The SDK
+  describes the standard ids in its languages (for `db`: "Slow queries,
+  waits and retries, without the query's content"); an App's own
+  description wins.
 - `On` is one atomic load; the guard keeps the arguments from being computed.
 - Switched on, categories stay on for 30 minutes (`serverlog.DetailDuration`)
   and at most `serverlog.DefaultDetailBytes` (8 MiB; `SetByteLimit`).
@@ -197,10 +231,16 @@ if dbLog.On() { dbLog.Line(ctx, "query", "table", table, "rows", n, "ms", ms) }
   from zero in every process.
 - The state is the file `<dir>/detail.json`; every process of the App that
   `Open`s the same directory (a front CGI, its daemon, a child process) follows
-  it within two seconds, so no parent has to pass it on. Bytes count per
-  process and add up in the state file at the end of each request and every
-  16 KiB. An App without a long-running process relies on the 30 minutes
-  and the byte limit.
+  it on its two-second check. `Open("")` keeps the state in memory and runs
+  the same time and byte checks. A detail line reserves its bytes in memory
+  and switches off its process at the byte limit. The watcher publishes usage
+  and records automatic switch-off. Each process accounts for the shared usage
+  it has observed, so concurrent processes can cross the shared limit before
+  their next reconciliation.
+- `Stopped` flushes usage on orderly shutdown. A short CGI may finish before
+  its first watcher tick, so it calls `serverlog.Flush()` once after
+  `cgi.Serve` has flushed the response, even if it never called `Persist`.
+  Abrupt termination can lose usage since the last successful publication.
 - Detail lines carry the request's number: `DETAIL db.query ref=… rows=…`.
 - Values: counts, durations, ids and codes only (rule 4).
 
@@ -211,8 +251,9 @@ if dbLog.On() { dbLog.Line(ctx, "query", "table", table, "rows", n, "ms", ms) }
 | `log.detail.status` | administrators | `{}` | `Status` |
 | `log.detail.set` | administrators | `{"categories": ["db"]}` (`[]`: all off now) | `Status` |
 
-`Status` is `{"categories": [{"id", "label"?, "standard", "on"}], "until"?,
-"remaining_seconds", "byte_limit", "bytes_used"}`. Both routes are in the SDK
+`Status` is `{"categories": [{"id", "label"?, "description"?, "standard", "on"}], "until"?,
+"remaining_seconds", "byte_limit", "bytes_used"}`; `label` and `description`
+are the App's own, absent where it declared none. Both routes are in the SDK
 policy (`api/sdk-permissions.json`, group `serverLog`) and catalog
 (`api/operations.json`), like `gateway.passthrough.*`; each also refuses a
 caller who is not an administrator (`admin_required`).
@@ -261,20 +302,21 @@ any state, as for the external origins.
       - id: ai
       - id: calls
         label: {en: Calls, de: Anrufe}
+        description: {en: Each call with its length}
   ```
 
   ```json
   "server_log": {
     "dir": "/var/packages/<package>/target/compose/serverlog",
-    "categories": [{"id": "ai"}, {"id": "calls", "label": {"en": "Calls", "de": "Anrufe"}}]
+    "categories": [{"id": "ai"}, {"id": "calls", "label": {"en": "Calls", "de": "Anrufe"}, "description": {"en": "Each call with its length"}}]
   }
   ```
 
-  Same ids, labels and limits as `serverlog.Declare`.
+  Same ids, labels, descriptions and limits as `serverlog.Declare`.
 - **Status and set** (`log.detail.status`, `log.detail.set`) are actions of
   the same token-bearing POST: `action=log.detail.set` with one `categories`
-  field per id (none: all off now). The page shows the checkboxes, the
-  minutes left, Apply and "Switch off now"; with `format=json` the answer is
+  field per id (none: all off now). The page shows a checkbox per
+  category with its description on the line below, the minutes left, Apply and "Switch off now"; with `format=json` the answer is
   the `Status` of the administrator routes above.
 - **Audit**: the gateway's hook appends one line per change to the private
   `<state_dir>/serverlog-audit.log` (kept at most 256 KiB, one previous
@@ -319,13 +361,33 @@ The administrator panel, next to the SDK's other settings panels
 (`PortalSettings`, `SharedFolderSettings`):
 
 ```vue
-<ServerLogSettings :access="createLogDetailAccess({call: client.call, locale})" />
+<ServerLogSettings :access="createLogDetailAccess({call: client.call, locale, packageId: 'MyApp'})" />
 ```
 
-It shows the declared categories as checkboxes (standard ones labelled by
-the SDK, the App's own with their `Label`), the minutes left and the bytes
-used, Apply and "Switch off now". A refusal shows its message with its
-number.
+One line of controls under the section's description: the declared
+categories in the UI kit's multi-select (`TagPicker`; each option shows its
+name and description: standard ones from the SDK, the App's own `Label`
+and `Description`), Apply, and "Switch off now" while something is on.
+Below it, only while something is on, the minutes left and the bytes used.
+On a phone the multi-select takes the full width and the buttons go below
+it; the list opens as a bottom sheet. It works inside a kit `Dialog`: the
+list is not clipped, and Escape closes the list before the dialog. A
+refusal shows its message with its number. The Vue entry needs
+`@synopackageland/ui` 0.25.76 or later.
+
+The panel re-reads the state once a minute while the page is visible, and
+when the page becomes visible or focused again, so another administrator's
+change and the switch-off after 30 minutes show; it sends nothing while the
+page is hidden. Categories ticked and not applied stay ticked.
+
+With `packageId` (the App's DSM package id) and inside the DSM desktop, the
+panel links to DSM's Support Center, where "generate logs" builds one file
+with the system's logs and the packages ticked there. It opens Support
+Center (`SYNO.SDS.SupportForm.Application`) with `extra.pkg_id`, which
+ticks the App in that list; Support Center opens on its contact form, and
+the list is on its support services page. Outside the DSM desktop (an
+Application Portal, a phone) the link is left out. Adding an App to that
+list is the CLI's part.
 
 ## Moving an App off `log.Printf`
 

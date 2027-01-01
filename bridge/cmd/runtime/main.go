@@ -31,6 +31,7 @@ import (
 	"github.com/synopackageland/syno-pkg-land-sdk/background"
 	"github.com/synopackageland/syno-pkg-land-sdk/bridge"
 	"github.com/synopackageland/syno-pkg-land-sdk/dsm"
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 )
 
 var packageID, manifestDigest, permissionsDigest, portalMode, operationsDigest string
@@ -48,7 +49,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := cgi.Serve(h); err != nil {
+	err = cgi.Serve(h)
+	serverlog.Flush()
+	if err != nil {
 		log.Fatal(err)
 	}
 }

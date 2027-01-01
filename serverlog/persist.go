@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -20,28 +21,158 @@ const MaxLogFile = 1 << 20
 const (
 	logFileName = "server.log"
 	foldsFile   = "folds.json"
-	// foldLockWait bounds the wait for the fold file; after it the line is
-	// written without folding.
+	// foldLockWait bounds the watcher's or exiting CGI's lock acquisition.
+	// Request paths use the in-memory fold cache.
 	foldLockWait = 200 * time.Millisecond
 )
 
-var persistDir string // under outMu; set by Persist
+var persisted *persistentFolds // under outMu; set by Persist
 
-// Persist sends the lines of this process to <dir>/server.log instead of
-// log.Writer() and folds repeats across processes through <dir>/folds.json.
-// A process that no supervisor captures (a CGI, whose stderr DSM does not
-// keep) calls it once at the start, with the directory it passes to
-// Details.Open. Nothing is created until a line is written; when the
-// directory cannot be written, lines go to log.Writer(). Flush leaves the
-// shared folds to the next process.
+// Persist sends this process's lines to <dir>/server.log instead of
+// log.Writer(). It loads cross-process folds in the background. A short CGI
+// calls it at startup, then calls Flush after serving its response to publish
+// its fold updates and detail usage.
 func Persist(dir string) error {
 	if !filepath.IsAbs(dir) {
 		return errors.New("serverlog: Persist needs an absolute directory")
 	}
+	p := &persistentFolds{dir: dir, active: newFolder(), pending: make(map[*fold]*fold), ready: make(chan struct{})}
+	p.active.file = true
 	outMu.Lock()
-	persistDir = dir
+	persisted = p
 	outMu.Unlock()
+	go func() {
+		p.sync(true)
+		close(p.ready)
+	}()
 	return nil
+}
+
+type persistentFolds struct {
+	dir      string
+	ready    chan struct{}
+	syncMu   sync.Mutex      // only the watcher and exit take this lock
+	active   *folder         // canonical refs this process knows about, under outMu
+	pending  map[*fold]*fold // counts to publish, under outMu
+	flushing int             // detached updates, under outMu
+}
+
+// record uses only in-memory state. A cache miss or full update buffer writes
+// the line with its own number, so every number returned is backed by a line.
+func (p *persistentFolds) record(key foldKey, given, ref Ref, now time.Time, dur time.Duration) (Ref, bool) {
+	active, hit := p.active.active(key, now)
+	e := p.active.open_[key]
+	if hit && p.pending[e] != nil {
+		add := p.pending[e]
+		add.n++
+		add.dur = max(add.dur, dur)
+		add.addRef(given)
+		return active, true
+	}
+	if len(p.pending)+p.flushing >= FoldKeys {
+		return "", false
+	}
+	if !hit {
+		p.active.open(key, ref, now, dur)
+		e = p.active.open_[key]
+	}
+	update := *e
+	if hit {
+		update.n = 1
+		update.dur = dur
+		update.addRef(given)
+	}
+	p.pending[e] = &update
+	return active, hit
+}
+
+// sync publishes the counts and refreshes the cache. No caller that
+// produces a line takes syncMu or touches the fold file.
+func (p *persistentFolds) sync(warm bool) {
+	p.syncMu.Lock()
+	defer p.syncMu.Unlock()
+	outMu.Lock()
+	if len(p.pending) == 0 && !warm {
+		outMu.Unlock()
+		return
+	}
+	batch := p.pending
+	p.flushing = len(batch)
+	p.pending = make(map[*fold]*fold)
+	outMu.Unlock()
+
+	var snapshot *folder
+	if len(batch) == 0 {
+		if _, err := os.Lstat(filepath.Join(p.dir, foldsFile)); err != nil {
+			return
+		}
+	}
+	fileFolds(p.dir, logFile(p.dir), func(f *folder) []byte {
+		updates := make([]*fold, 0, len(batch))
+		for _, update := range batch {
+			updates = append(updates, update)
+		}
+		sort.Slice(updates, func(i, j int) bool { return updates[i].first.Before(updates[j].first) })
+		for _, update := range updates {
+			f.merge(update)
+		}
+		snapshot = newFolder()
+		snapshot.file = true
+		for k, e := range f.open_ {
+			snapshot.open_[k] = &fold{key: k, ref: e.ref, first: e.first}
+		}
+		return nil
+	})
+	outMu.Lock()
+	defer outMu.Unlock()
+	p.flushing = 0
+	if snapshot == nil {
+		// Keep the updates to retry. Updates for the same ref may have
+		// accumulated while the lock was busy.
+		for base, update := range batch {
+			if newer := p.pending[base]; newer != nil {
+				update.add(newer)
+			}
+			p.pending[base] = update
+		}
+		return
+	}
+	// Keep the local entries that produced new work during I/O.
+	for base := range p.pending {
+		if p.active.open_[base.key] == base {
+			if len(snapshot.open_) == FoldKeys && snapshot.open_[base.key] == nil {
+				snapshot.open(base.key, base.ref, base.first, 0)
+			}
+			snapshot.open_[base.key] = base
+		}
+	}
+	p.active = snapshot
+}
+
+func (f *folder) merge(update *fold) {
+	e := f.open_[update.key]
+	switch {
+	case e != nil && e.ref == update.ref && e.first.UnixMilli() == update.first.UnixMilli():
+		e.add(update)
+	case clock().Sub(update.first) >= foldWindow || e != nil && e.first.After(update.first):
+		if update.n != 0 {
+			f.pending = append(f.pending, f.summary(update))
+		}
+	default:
+		f.open(update.key, update.ref, update.first, 0)
+		f.open_[update.key].add(update)
+	}
+}
+
+func flushPersistedFolds(dir string) {
+	outMu.Lock()
+	p := persisted
+	pending := p != nil && (len(p.pending) != 0 || p.flushing != 0)
+	outMu.Unlock()
+	if pending && (dir == "" || dir == p.dir) {
+		<-p.ready
+		p.sync(false)
+	}
 }
 
 // logFile appends to <dir>/server.log: private, regular, never through a
@@ -103,8 +234,8 @@ type savedFold struct {
 }
 
 // fileFolds runs fn (nil: only the due summaries) on dir's folds under the
-// fold file's lock and writes the lines to w. Without the lock within
-// foldLockWait, fn runs on empty folds: its line is written, not folded.
+// fold file's lock and writes the summaries to w. If the lock is busy
+// it leaves the file and the caller's updates alone.
 // It returns the file as saved and when its first window ends.
 func fileFolds(dir string, w io.Writer, fn func(*folder) []byte) (os.FileInfo, time.Time) {
 	f := &folder{open_: map[foldKey]*fold{}, file: true}
@@ -114,7 +245,6 @@ func fileFolds(dir string, w io.Writer, fn func(*folder) []byte) (os.FileInfo, t
 		err = errors.New("serverlog: fold file busy")
 	}
 	if err != nil {
-		writeLines(w, runFolds(f, fn))
 		return nil, time.Time{}
 	}
 	defer file.Close()
@@ -130,7 +260,11 @@ func fileFolds(dir string, w io.Writer, fn func(*folder) []byte) (os.FileInfo, t
 		if now := clock(); first.After(now) {
 			first = now.Add(-foldWindow) // the clock was set back: the window is over
 		}
-		f.open_[k] = &fold{key: k, ref: s.Ref, first: first, n: s.N, refs: s.Refs, more: s.More, dur: time.Duration(s.Ms) * time.Millisecond}
+		e := &fold{key: k, ref: s.Ref, first: first, n: s.N, more: s.More, dur: time.Duration(s.Ms) * time.Millisecond}
+		for _, ref := range s.Refs {
+			e.addRef(ref)
+		}
+		f.open_[k] = e
 	}
 	writeLines(w, runFolds(f, fn))
 	saved = saved[:0]

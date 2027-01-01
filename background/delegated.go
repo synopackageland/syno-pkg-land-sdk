@@ -28,7 +28,7 @@ func bindingName(id string) string { return "delegate-" + id + ".json" }
 // SubmitDelegated reserves a job under the spool lock, creates its grant without
 // the lock, then commits the binding. Workers cannot claim a pending reservation.
 func (s *Store) SubmitDelegated(ctx context.Context, req SubmitRequest, create func(string) (DelegationBinding, error), rollback func(DelegationBinding)) (Job, error) {
-	if len(req.Data) == 0 || len(req.Data) > MaxInputBytes || !keyRE.MatchString(req.Key) || !validName(req.Name) || !req.Submitter.Valid() {
+	if len(req.Data) == 0 || len(req.Data) > MaxInputBytes || !keyRE.MatchString(req.Key) || !validName(req.Name) || !validKind(req.Kind) || !req.Submitter.Valid() {
 		return Job{}, ErrInvalid
 	}
 	digest := sha256hex(req.Data)
@@ -96,7 +96,7 @@ func (s *Store) SubmitDelegated(ctx context.Context, req SubmitRequest, create f
 			return false, e
 		}
 		reserved = true
-		out = Job{AdmissionPending: true, ID: id, Key: req.Key, Name: req.Name, State: StateQueued, Submitter: req.Submitter, Worker: WorkerDownloadV1, WorkerRevision: s.revision, InputDigest: digest, InputBytes: len(req.Data), SubmittedAt: s.now().UTC()}
+		out = Job{AdmissionPending: true, ID: id, Key: req.Key, Name: req.Name, Kind: req.Kind, State: StateQueued, Submitter: req.Submitter, Worker: WorkerDownloadV1, WorkerRevision: s.revision, InputDigest: digest, InputBytes: len(req.Data), SubmittedAt: s.now().UTC()}
 		j.Jobs = append(j.Jobs, out)
 		j.trim()
 		return true, nil

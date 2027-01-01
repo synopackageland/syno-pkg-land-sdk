@@ -89,6 +89,7 @@ func (s *Server) serveHTTPRoute(w http.ResponseWriter, r *http.Request) bool {
 		if route.httpHandler == nil || route.integration || !strings.HasPrefix(requestPath, route.httpPrefix) {
 			continue
 		}
+		noteMethod(r, method)
 		// Do not let a proxy interpret a different, decoded/cleaned path after
 		// authorization. Prefix selection never consults caller query data.
 		if r.URL.RawPath != "" || r.URL.EscapedPath() != r.URL.Path || strings.ContainsAny(requestPath, "\\\x00%") || path.Clean(requestPath)+"/" != strings.TrimSuffix(requestPath, "/")+"/" {
