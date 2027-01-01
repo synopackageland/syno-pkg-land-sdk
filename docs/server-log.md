@@ -397,11 +397,33 @@ package. The App's author writes nothing:
   1 MiB (one old file; a concurrent append may pass it by a line). Several processes and containers
   append at once; the one that finds the file full moves it only if it is
   still the file it found full, so two never both rotate.
-- It never blocks the App: Python appends from its writer thread, Node with
-  append in flight on libuv's thread pool (at exit synchronously, the line
-  in flight again, so it may be there twice but is never missing), Go in the
-  call that writes, as `Persist` does. A failed append loses the line in the
-  file only.
+- A disk that does not answer holds up only the file's copy. A blocked
+  system call cannot be interrupted, so the calling thread never makes the
+  file's calls while the App runs: the file has its own bounded queue
+  (1 MiB) and its own writer, apart from stdout/stderr, so the container's
+  output, the detail switch and the App's requests never wait for it.
+  Python: a daemon thread of its own, started with the first line. Go: a
+  goroutine of its own. Node: one append in flight on libuv's thread pool.
+  A full queue drops only the file's copy, counted once: one
+  `WARN log event=dropped n=<lines>` in the file when it takes lines again.
+  A failed append loses the line in the file only.
+- Every wait keeps its limit whatever the file does: `stopped()` (Go
+  `Stopped`, which also waits in `Flush`) at most 2 s, `flush(timeout)` /
+  `await flush(ms)` / `drained(ms)` at most that, Python's exit (`atexit`
+  and the `multiprocessing` finalizer of a child) at most 1 s for the file;
+  then the lines still waiting are lost there, never in the output. Python
+  and Go never wait for the file's thread or goroutine at exit. Node's exit
+  handler appends the rest synchronously when the file answers (the line in
+  flight again, so it may be there twice but is never missing) and makes no
+  call to the file when an append has been in flight longer than 1 s.
+- With a disk that never answers, a Node process may not finish its exit,
+  because Node waits for its thread pool at exit; the container's stop
+  timeout then ends it.
+- `Persist` (a CGI and the native runtime) is different: `server.log` is
+  then the process's only output, so it appends in the call that writes,
+  under the request, as before. Its folds file uses a bounded lock wait
+  (200 ms), but an append on a disk that does not answer holds that call
+  until the disk answers; DSM ends a CGI that takes too long.
 - Folding stays per process; `folds.json` is not used.
 
 ### Installing the SDK in a container App
@@ -739,7 +761,7 @@ gone; each failure gives one line:
 | an observer callback panic | `code=observer cause=panic` |
 | `InvokeAsAdministrator` handler panic | `code=internal cause=panic` |
 | background runner: schedule tick, claim, heartbeat, a job, its outcome | `ERROR job op=bg.…`, folded |
-| `http.Server.ErrorLog` of `ServeIngress` | `WARN http op=ingress cause=tls\|accept\|http`, `ERROR … cause=panic`, folded, without net/http's text |
+| `http.Server.ErrorLog` of `ServeIngress`, the identity gateway (`op=gateway`, `gateway.native`, `gateway.origin`, its proxy `gateway.proxy`), `ipc` and the outbound probe proxy (`probe`) | `WARN http op=<server> cause=tls\|accept\|upstream\|http`, `ERROR … cause=panic`, folded, without net/http's text; nothing for an ordinary end of a connection (a client that leaves, times out or refuses the certificate during the TLS handshake, plain HTTP or an old TLS version on the TLS port, a query with semicolons) |
 | origin scheme differs from the transport (behind a TLS proxy) | `DETAIL debug.origin_scheme`, only with the App's `debug` category on |
 
 The supervisor's own lines in `daemonctl` (restart state, final error) keep

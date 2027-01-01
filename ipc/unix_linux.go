@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 	"golang.org/x/sys/unix"
 )
 
@@ -106,7 +107,7 @@ func startUnix(ctx context.Context, run, name string, h http.Handler) (*Server, 
 		unix.Close(fd)
 	}
 	s := &Server{
-		http:  &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second},
+		http:  &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second, ErrorLog: serverlog.ErrorLog("ipc")},
 		conns: make(map[*trackedConn]struct{}),
 		done:  make(chan struct{}),
 	}

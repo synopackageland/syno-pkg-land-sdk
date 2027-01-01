@@ -191,14 +191,26 @@ func (dir logFile) Write(p []byte) (int, error) {
 // and rotate at once: each write is one append, and only the file that was
 // found full is moved.
 func appendLog(dir string, p []byte) (int, error) {
+	if err := appendLines(dir, [][]byte{p}); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+// appendLines is appendLog for several lines: one open, one write per line.
+func appendLines(dir string, lines [][]byte) error {
 	path := filepath.Join(dir, logFileName)
+	size := 0
+	for _, l := range lines {
+		size += len(l)
+	}
 	for try := 0; try < 2; try++ {
 		f, err := openPrivate(path, os.O_WRONLY|os.O_APPEND)
 		if err != nil {
-			return 0, err
+			return err
 		}
 		info, err := f.Stat()
-		if err == nil && info.Size() > 0 && info.Size()+int64(len(p)) > MaxLogFile && try == 0 {
+		if err == nil && info.Size() > 0 && info.Size()+int64(size) > MaxLogFile && try == 0 {
 			f.Close()
 			// Another process may have rotated it since.
 			if now, err := os.Lstat(path); err == nil && os.SameFile(now, info) {
@@ -207,9 +219,14 @@ func appendLog(dir string, p []byte) (int, error) {
 			continue
 		}
 		defer f.Close()
-		return f.Write(p)
+		for _, l := range lines {
+			if _, err := f.Write(l); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
-	return 0, errors.New("serverlog: log file busy")
+	return errors.New("serverlog: log file busy")
 }
 
 // KeepEnv names the directory whose server.log a container App's service
@@ -224,14 +241,131 @@ var keptDir = sync.OnceValue(func() string {
 	return ""
 })
 
-// keptLog writes to log.Writer() (the container's output) and also appends
-// to <dir>/server.log, which outlives the container. A failed append loses
-// the line there only.
+// keptLog writes to log.Writer() (the container's output) and hands a copy
+// to the kept queue, whose goroutine appends it to <dir>/server.log, which
+// outlives the container. A failed append loses the line there only.
 type keptLog string
 
 func (dir keptLog) Write(p []byte) (int, error) {
-	_, _ = appendLog(string(dir), p)
+	keptPut(string(dir), p)
 	return log.Writer().Write(p)
+}
+
+// The kept queue. Only its goroutine makes the file's calls, so a disk that
+// does not answer holds up neither a request, the output nor the detail
+// watcher: past keptBound only the file's copy is dropped, counted once in a
+// "WARN log event=dropped" line when the file takes lines again. Flush and
+// Stopped wait for it at most keptWait; process exit does not wait.
+const (
+	keptBound = 1 << 20
+	keptChunk = 64 << 10 // at most this much per open, so the size check stays close to 1 MiB
+	keptWait  = 2 * time.Second
+)
+
+type keptLine struct {
+	dir  string
+	line []byte
+}
+
+var kept struct {
+	mu      sync.Mutex
+	queue   []keptLine
+	size    int // bytes queued or being appended
+	dropped int
+	dir     string // of the last line, for the dropped note
+	busy    bool
+	wake    chan struct{}                // nil until the first line
+	idle    chan struct{}                // closed when everything is appended; nil while no one waits
+	append  func(string, [][]byte) error // tests: a writer that never returns
+}
+
+func keptPut(dir string, p []byte) {
+	kept.mu.Lock()
+	defer kept.mu.Unlock()
+	if kept.size+len(p) > keptBound {
+		kept.dropped++
+		return
+	}
+	kept.queue = append(kept.queue, keptLine{dir, bytes.Clone(p)})
+	kept.size += len(p)
+	kept.dir = dir
+	if kept.wake == nil {
+		kept.wake = make(chan struct{}, 1)
+		go keptRun(kept.wake)
+	}
+	select {
+	case kept.wake <- struct{}{}:
+	default:
+	}
+}
+
+func keptRun(wake chan struct{}) {
+	for range wake {
+		for {
+			kept.mu.Lock()
+			if len(kept.queue) == 0 && kept.dropped == 0 {
+				kept.busy = false
+				if kept.idle != nil {
+					close(kept.idle)
+					kept.idle = nil
+				}
+				kept.mu.Unlock()
+				break
+			}
+			batch, dropped, dir := kept.queue, kept.dropped, kept.dir
+			kept.queue, kept.dropped, kept.busy = nil, 0, true
+			write := kept.append
+			kept.mu.Unlock()
+			if write == nil {
+				write = appendLines
+			}
+			size := 0
+			for _, k := range batch {
+				size += len(k.line)
+			}
+			if dropped > 0 {
+				l := newLine(clock(), levelWarn, "log")
+				l.add("event", "dropped")
+				l.add("n", dropped)
+				batch = append(batch, keptLine{dir, l.bytes()})
+			}
+			for i := 0; i < len(batch); {
+				j, n := i, 0
+				var lines [][]byte
+				for ; j < len(batch) && batch[j].dir == batch[i].dir && (j == i || n+len(batch[j].line) <= keptChunk); j++ {
+					lines = append(lines, batch[j].line)
+					n += len(batch[j].line)
+				}
+				_ = write(batch[i].dir, lines)
+				i = j
+			}
+			kept.mu.Lock()
+			kept.size -= size
+			kept.mu.Unlock()
+		}
+	}
+}
+
+// waitKept waits until the kept queue is appended, at most d.
+func waitKept(d time.Duration) bool {
+	kept.mu.Lock()
+	if len(kept.queue) == 0 && kept.dropped == 0 && !kept.busy {
+		kept.mu.Unlock()
+		return true
+	}
+	if kept.idle == nil {
+		kept.idle = make(chan struct{})
+	}
+	idle := kept.idle
+	kept.mu.Unlock()
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-idle:
+		return true
+	case <-t.C:
+		return false
+	}
 }
 
 // openPrivate opens or creates a regular file 0600 without following a link.

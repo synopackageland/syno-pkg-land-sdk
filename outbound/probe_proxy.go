@@ -12,6 +12,8 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
+
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 )
 
 // Each probe owns a loopback proxy: HTTPS stays encrypted and certificate
@@ -144,7 +146,7 @@ func startProbeProxy(parent context.Context, options ProbeProxyOptions, lookup l
 		return &probeConn{Conn: connection, proxy: p, stop: stop}, nil
 	}
 	p.transport = &http.Transport{Proxy: nil, DialContext: checked, DisableKeepAlives: true, MaxResponseHeaderBytes: 64 << 10}
-	p.server = &http.Server{MaxHeaderBytes: 64 << 10, BaseContext: func(net.Listener) context.Context { return ctx }}
+	p.server = &http.Server{MaxHeaderBytes: 64 << 10, ErrorLog: serverlog.ErrorLog("probe"), BaseContext: func(net.Listener) context.Context { return ctx }}
 	p.server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Proxy-Authorization")), []byte(auth)) != 1 {
 			w.Header().Set("Proxy-Authenticate", `Basic realm="probe"`)

@@ -482,3 +482,28 @@ func TestDetailDescriptionInStatus(t *testing.T) {
 	}()
 	Declare(Category{ID: "long", Label: map[string]string{"en": "Long"}, Description: map[string]string{"en": strings.Repeat("x", 161)}})
 }
+
+func TestErrorLogSkipsOrdinaryConnectionEnds(t *testing.T) {
+	for _, msg := range []string{
+		"http: TLS handshake error from 192.0.2.1:50000: EOF",
+		"http: TLS handshake error from 192.0.2.1:50000: read tcp 192.0.2.2:443->192.0.2.1:50000: read: connection reset by peer",
+		"http: TLS handshake error from 192.0.2.1:50000: remote error: tls: unknown certificate",
+		"http: TLS handshake error from 192.0.2.1:50000: client sent an HTTP request to an HTTPS server",
+		"http: TLS handshake error from 192.0.2.1:50000: tls: first record does not look like a TLS handshake",
+		"http: URL query contains semicolon, which is no longer a supported separator; parts of the query may be stripped when parsed; see golang.org/issue/25192",
+	} {
+		if !ordinaryEnd([]byte(msg)) {
+			t.Errorf("a line for %q", msg)
+		}
+	}
+	for _, msg := range []string{
+		"http: TLS handshake error from 192.0.2.1:50000: tls: no certificates configured",
+		"http: Accept error: accept tcp [::]:443: accept4: too many open files; retrying in 5ms",
+		"http: panic serving 192.0.2.1:50000: EOF",
+		"httputil: ReverseProxy read error during body copy: unexpected EOF",
+	} {
+		if ordinaryEnd([]byte(msg)) {
+			t.Errorf("no line for %q", msg)
+		}
+	}
+}

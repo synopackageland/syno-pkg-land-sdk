@@ -5,6 +5,7 @@ package serverlog
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -292,5 +294,155 @@ func TestFailedOutsideARequestWritesNoDuration(t *testing.T) {
 	Flush()
 	if strings.Contains(out.String(), " ms=") || !strings.Contains(out.String(), " n=1") {
 		t.Fatal(out.String())
+	}
+}
+
+// lockedBuffer is a log output several goroutines may write.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// keptDeadDisk makes the kept file's append never return until cleanup, as
+// on a disk that does not answer (the file opens with O_NONBLOCK, so a FIFO
+// would not block). Cleanup lets it go on and waits until it is idle.
+func keptDeadDisk(t *testing.T) (chan struct{}, *lockedBuffer) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "serverlog")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := keptDir
+	keptDir = func() string { return dir }
+	release := make(chan struct{})
+	kept.mu.Lock()
+	kept.append = func(string, [][]byte) error {
+		<-release
+		return nil
+	}
+	kept.mu.Unlock()
+	out := &lockedBuffer{}
+	prev := log.Writer()
+	log.SetOutput(out)
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		if !waitKept(10 * time.Second) {
+			t.Error("the kept goroutine never went on")
+		}
+		kept.mu.Lock()
+		kept.append = nil
+		kept.mu.Unlock()
+		log.SetOutput(prev)
+		keptDir = old
+		outMu.Lock()
+		program = ""
+		outMu.Unlock()
+	})
+	return release, out
+}
+
+func TestKeptFileThatNeverAnswersHoldsUpNoRequest(t *testing.T) {
+	_, out := keptDeadDisk(t)
+	ctx := context.Background()
+	JobFailed(ctx, "first", errors.New("x"))
+	if !strings.Contains(out.String(), " ERROR job op=first ") {
+		t.Fatalf("the output waited for the file: %q", out.String())
+	}
+	d := Declare(Category{ID: Database})
+	if err := d.Open(""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Set(ctx, "admin", []string{Database}); err != nil || !d.Category(Database).On() {
+		t.Fatal("the detail switch waited for the file", err)
+	}
+	d.Category(Database).Line(ctx, "query", "ms", 3)
+	if !strings.Contains(out.String(), " DETAIL db.query ") {
+		t.Fatalf("detail line missing: %q", out.String())
+	}
+	if _, err := d.Set(ctx, "admin", nil); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	for i := range 20000 {
+		JobFailed(ctx, fmt.Sprintf("many%d", i), errors.New("x"))
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("the calls waited for the file: %v", took)
+	}
+	if !strings.Contains(out.String(), " op=many19999 ") {
+		t.Fatal("the output lost lines")
+	}
+	kept.mu.Lock()
+	dropped, size := kept.dropped, kept.size
+	kept.mu.Unlock()
+	if dropped == 0 || size > keptBound {
+		t.Fatalf("dropped %d, queued %d bytes", dropped, size)
+	}
+	start = time.Now()
+	Flush()
+	if took := time.Since(start); took > keptWait+time.Second {
+		t.Fatalf("Flush took %v", took)
+	}
+	start = time.Now()
+	Stopped("signal")
+	if took := time.Since(start); took > keptWait+time.Second {
+		t.Fatalf("Stopped took %v", took)
+	}
+	if !strings.HasSuffix(strings.TrimSpace(out.String()), " INFO service event=stop reason=signal") {
+		t.Fatal("no stop line")
+	}
+}
+
+func TestKeptDroppedCopiesAreNotedOnceInTheFile(t *testing.T) {
+	release, _ := keptDeadDisk(t)
+	ctx := context.Background()
+	JobFailed(ctx, "first", errors.New("x"))
+	for i := range 20000 {
+		JobFailed(ctx, fmt.Sprintf("many%d", i), errors.New("x"))
+	}
+	var mu sync.Mutex
+	var written [][]byte
+	kept.mu.Lock()
+	lost := kept.dropped
+	kept.append = func(_ string, lines [][]byte) error {
+		mu.Lock()
+		written = append(written, lines...)
+		mu.Unlock()
+		return nil
+	}
+	kept.mu.Unlock()
+	if lost == 0 {
+		t.Fatal("nothing dropped")
+	}
+	close(release)
+	if !waitKept(10 * time.Second) {
+		t.Fatal("the queue never emptied")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	var notes []string
+	for _, l := range written {
+		if bytes.Contains(l, []byte(" WARN log event=dropped ")) {
+			notes = append(notes, string(l))
+		}
+	}
+	if len(notes) != 1 || !strings.HasSuffix(notes[0], fmt.Sprintf(" n=%d\n", lost)) {
+		t.Fatalf("notes %q, lost %d", notes, lost)
 	}
 }

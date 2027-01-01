@@ -138,14 +138,23 @@ let exitHook = false
 let idle: Array<() => void> = []
 
 // ---- the kept file: <dir>/server.log, as Go's serverlog.Persist writes it ----
+//
+// The file has its own bounded queue and one append in flight on libuv's
+// thread pool, so stderr and the detail switch never wait for it. A full
+// queue drops only the file's copy, counted once in the file. At exit the
+// rest is appended synchronously, unless an append has been in flight
+// longer than KEEP_STUCK_MS: then the main thread makes no call to the file.
 
 /** server.log moves to server.log.1 past this size (one old file). */
 export const MAX_LOG_FILE = 1 << 20
 /** The directory whose server.log also gets every line; the SDK's Compose plan sets it. */
 export const KEEP_ENV = 'SYNOPKGLAND_SERVERLOG_KEEP'
+const KEEP_BOUND = 1 << 20 // characters waiting for the file; past it only the file's copy is dropped
 const KEEP_CHUNK = 64 << 10
+const KEEP_STUCK_MS = 1000
 const C = fs.constants
-const OPEN_FLAGS = C.O_WRONLY | C.O_APPEND | C.O_CREAT | (C.O_NOFOLLOW ?? 0) | (C.O_NONBLOCK ?? 0)
+const OPEN_FLAGS = C.O_WRONLY | C.O_APPEND | C.O_CREAT | (C.O_NOFOLLOW ?? 0)
+let keepOpenFlags = OPEN_FLAGS | (C.O_NONBLOCK ?? 0)
 
 function envKeep(): string {
   const d = process.env[KEEP_ENV] ?? ''
@@ -155,7 +164,9 @@ function envKeep(): string {
 let keepDir = envKeep()
 const keepQueue: string[] = []
 let keepQueued = 0
+let keepDropped = 0 // lines whose file copy was dropped, noted once in the file
 let keepBusy = false
+let keepSince = 0 // when the append in flight started
 let keepHead: string[] = [] // the batch being appended, one write per line
 let keepAt = 0 // keepHead[keepAt] is being written; those before it are
 
@@ -164,14 +175,33 @@ export function setKeep(dir?: string): void {
   keepDir = dir ?? envKeep()
 }
 
-function keepPut(text: string, bound: number): void {
-  if (keepQueued + text.length > bound) return // stderr still has it
+/** For tests: open server.log without O_NONBLOCK, so a FIFO there blocks like a disk that does not answer. */
+export function setKeepBlocking(on: boolean): void {
+  keepOpenFlags = OPEN_FLAGS | (on ? 0 : (C.O_NONBLOCK ?? 0))
+}
+
+/** For tests: lines whose kept-file copy was dropped since the last note. */
+export function keepDroppedLines(): number { return keepDropped }
+
+function keepPut(text: string): void {
+  if (keepQueued + text.length > KEEP_BOUND) {
+    keepDropped++ // stderr still has it
+    return
+  }
   keepQueue.push(text)
   keepQueued += text.length
   keepPump()
 }
 
 function keepTake(limit: number): string[] {
+  if (keepQueue.length === 0 && keepDropped > 0) {
+    const l = new Line(clock(), 'WARN', 'log')
+    l.add('event', 'dropped')
+    l.add('n', keepDropped)
+    keepDropped = 0
+    keepQueue.push(l.text())
+    keepQueued += keepQueue[0]!.length
+  }
   let n = 0
   let size = 0
   while (n < keepQueue.length && (n === 0 || size + keepQueue[n]!.length <= limit)) size += keepQueue[n++]!.length
@@ -181,8 +211,9 @@ function keepTake(limit: number): string[] {
 
 // One append in flight, on libuv's thread pool.
 function keepPump(): void {
-  if (keepBusy || keepQueue.length === 0 || keepDir === '') return
+  if (keepBusy || (keepQueue.length === 0 && keepDropped === 0) || keepDir === '') return
   keepBusy = true
+  keepSince = Date.now()
   keepHead = keepTake(KEEP_CHUNK)
   keepAt = 0
   void appendKept(keepDir, keepHead).finally(() => {
@@ -206,7 +237,7 @@ async function appendKept(dir: string, lines: string[]): Promise<void> {
   for (let attempt = 0; attempt < 2; attempt++) {
     let fh: Awaited<ReturnType<typeof fsp.open>>
     try {
-      fh = await fsp.open(path, OPEN_FLAGS, 0o600)
+      fh = await fsp.open(path, keepOpenFlags, 0o600)
     } catch {
       return
     }
@@ -239,7 +270,7 @@ function appendKeptSync(dir: string, lines: string[]): void {
   for (let attempt = 0; attempt < 2; attempt++) {
     let fd: number
     try {
-      fd = fs.openSync(path, OPEN_FLAGS, 0o600)
+      fd = fs.openSync(path, keepOpenFlags, 0o600)
     } catch {
       return
     }
@@ -262,6 +293,18 @@ function appendKeptSync(dir: string, lines: string[]): void {
       fs.closeSync(fd)
     }
   }
+}
+
+// At exit: the file answers (no append in flight, or one shorter than
+// KEEP_STUCK_MS): append the rest synchronously; the line in flight is
+// written again, so it may be there twice but is never missing. An append
+// in flight longer than that: no call to the file from the main thread.
+function keepAtExit(): void {
+  if (keepDir === '') return
+  if (keepBusy && Date.now() - keepSince > KEEP_STUCK_MS) return
+  if (keepBusy && keepAt < keepHead.length) appendKeptSync(keepDir, keepHead.slice(keepAt))
+  keepHead = []
+  while (keepQueue.length > 0 || keepDropped > 0) appendKeptSync(keepDir, keepTake(KEEP_CHUNK))
 }
 
 function settle(): void {
@@ -291,7 +334,7 @@ function dropLine(): string {
 
 function write(text: string, level: Level): void {
   const bound = level === 'ERROR' || level === 'WARN' ? HARD_BOUND : SOFT_BOUND
-  if (keepDir !== '') keepPut(text, bound)
+  if (keepDir !== '') keepPut(text)
   if (sink) {
     const s = sink
     if (s.writableLength + text.length > bound || s.destroyed) {
@@ -381,12 +424,13 @@ function atExit(): void {
     queued += t.length
   }
   pending = []
-  // The kept file first: a local append, not a pipe that may be full. The
-  // line whose append is in flight is written again: it may then be there
-  // twice, never missing.
-  if (keepDir !== '' && keepAt < keepHead.length) appendKeptSync(keepDir, keepHead.slice(keepAt))
-  keepHead = []
-  while (keepDir !== '' && keepQueue.length > 0) appendKeptSync(keepDir, keepTake(KEEP_CHUNK))
+  // The kept file first, when it answers: a local append, not a pipe that
+  // may be full.
+  keepAtExit()
+  writeRestSync()
+}
+
+function writeRestSync(): void {
   if (broken) return
   if (dropped > 0) queue.push(dropLine())
   let i = inFlight ? 1 : 0

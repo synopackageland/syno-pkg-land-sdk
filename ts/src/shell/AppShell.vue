@@ -249,7 +249,9 @@ function readPhoneShell(root: HTMLElement): PhoneShell {
     // A page's actions (the App's actions slot, PageActions) claim the bar,
     // shown or not: AppLayout then draws it. Only what they render counts,
     // as for the page bar: the shell's own empty wrapper (a page with only
-    // a sticky FormActions at the bottom) claims nothing.
+    // a sticky FormActions at the bottom) claims nothing. This says what the
+    // bar holds (also an App's own PageHeader actions) and feeds only the bar
+    // and the account; where the shell's actions go never reads it.
     pageActions: pageActionsRender(navigation?.querySelector('[data-ui-mobile-page-actions]')),
     barsHidden: root.hasAttribute('data-ui-bars-hidden'),
   }
@@ -429,28 +431,47 @@ watchEffect(onCleanup => {
 // The page bar holds the actions and notes of a page without the shell's
 // header; it shows only while one of them renders something.
 const pageBar = useTemplateRef<HTMLElement>('page-bar')
-const pageBarEmpty = ref(true)
-// Whether the page's actions render something while they are in the page
-// bar; moved to the phone bar, phoneShell.pageActions says it.
-const pageBarActions = ref(false)
+// The shell's own wrapper of the page's actions (PageActions and the actions
+// slot). On a phone the UI moves this one element between the page bar and
+// its top bar; an observer on the element itself follows it wherever it is,
+// so whether the page has actions never depends on where they are now.
+const pageActionsWrap = useTemplateRef<HTMLElement>('page-bar-actions')
+// Whether the page's actions render something: the shell's own empty
+// wrappers (a page with only a sticky FormActions at the bottom) do not.
+const pageActions = ref(false)
+watchEffect(onCleanup => {
+  const wrap = pageActionsWrap.value
+  if(!wrap) {pageActions.value = false; return}
+  const read = () => {pageActions.value = pageActionsRender(wrap)}
+  read()
+  const observer = new MutationObserver(read)
+  observer.observe(wrap, {childList: true, subtree: true, characterData: true})
+  onCleanup(() => observer.disconnect())
+}, {flush: 'post'})
+const pageBarMeta = ref(false)
+// Whether the actions are in the page bar now. Only the bar's own visibility
+// reads it: hiding the page bar never moves the actions.
+const pageBarHoldsActions = ref(false)
 watchEffect(onCleanup => {
   const bar = pageBar.value
-  if(!bar) {pageBarEmpty.value = true; pageBarActions.value = false; return}
+  if(!bar) {pageBarMeta.value = false; pageBarHoldsActions.value = false; return}
   const read = () => {
-    pageBarEmpty.value = !Array.from(bar.querySelectorAll('.app-page-meta, .app-page-bar-actions')).some(slot => rendersOwnContent(slot, '.app-page-slot'))
-    pageBarActions.value = pageActionsRender(bar.querySelector('.app-page-bar-actions'))
+    const meta = bar.querySelector('.app-page-meta')
+    pageBarMeta.value = !!meta && rendersOwnContent(meta, '.app-page-slot')
+    pageBarHoldsActions.value = !!pageActionsWrap.value && bar.contains(pageActionsWrap.value)
   }
   read()
   const observer = new MutationObserver(read)
   observer.observe(bar, {childList: true, subtree: true, characterData: true})
   onCleanup(() => observer.disconnect())
 }, {flush: 'post'})
-// On a phone the UI moves the toolbar's actions into its top bar, and draws
-// the bar for them, even when they hold only the shell's empty wrappers (a
-// page with only a sticky FormActions at the bottom claims the bar's place
-// for page actions). They stay in the page bar, hidden, until they render
-// something.
-const toolbarPhoneActions = computed(() => pageBarActions.value || phoneShell.value.pageActions ? undefined : 'inline' as const)
+const pageBarEmpty = computed(() => !pageBarMeta.value && !(pageActions.value && pageBarHoldsActions.value))
+// On a phone the UI moves the toolbar's actions into its top bar and draws
+// the bar for them, even when they hold only the shell's empty wrappers. They
+// stay in the page bar, hidden, until they render something. This reads only
+// what the actions render, never where they are, so the move it causes
+// cannot change it.
+const toolbarPhoneActions = computed(() => pageActions.value ? undefined : 'inline' as const)
 // Without one a phone lays a full page out ~980px wide and never reaches the mobile layout.
 watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
 </script>
@@ -483,7 +504,7 @@ watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
       <div v-if="headerMode !== 'shown'" ref="page-bar" class="app-page-bar" :hidden="pageBarEmpty" data-app-page-bar>
         <AppToolbar :phone-actions="toolbarPhoneActions">
           <div class="app-page-slot app-page-meta"><span ref="page-meta" class="app-page-slot app-page-lead" /><span ref="page-info" class="app-page-slot app-page-info" /><slot name="meta" :page="modelValue" :phone="phone" /></div>
-          <template #actions><div class="app-page-slot app-page-bar-actions"><div ref="page-actions" class="app-page-slot app-page-actions" /><slot v-if="!loading" name="actions" :page="modelValue" :phone="phone" /></div></template>
+          <template #actions><div ref="page-bar-actions" class="app-page-slot app-page-bar-actions"><div ref="page-actions" class="app-page-slot app-page-actions" /><slot v-if="!loading" name="actions" :page="modelValue" :phone="phone" /></div></template>
         </AppToolbar>
       </div>
     </template>

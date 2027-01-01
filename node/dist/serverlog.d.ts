@@ -38,6 +38,10 @@ export declare const MAX_LOG_FILE: number;
 export declare const KEEP_ENV = "SYNOPKGLAND_SERVERLOG_KEEP";
 /** For tests: also append to <dir>/server.log; undefined goes back to SYNOPKGLAND_SERVERLOG_KEEP. */
 export declare function setKeep(dir?: string): void;
+/** For tests: open server.log without O_NONBLOCK, so a FIFO there blocks like a disk that does not answer. */
+export declare function setKeepBlocking(on: boolean): void;
+/** For tests: lines whose kept-file copy was dropped since the last note. */
+export declare function keepDroppedLines(): number;
 /** Sends lines to stream instead of stderr; undefined goes back to stderr. For tests. */
 export declare function setOutput(stream?: Writable): void;
 /** Lines dropped because the output was full, since the last note. */
