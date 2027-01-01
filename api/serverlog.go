@@ -359,7 +359,16 @@ func LogDetailRoutes(d *serverlog.Details) []Route {
 			if err := decodeStrict(params, &req); err != nil || req.Categories == nil {
 				return nil, BadRequest(`params must be {"categories": [...]}`)
 			}
-			return d.Set(ctx, caller.User(), req.Categories)
+			status, err := d.Set(ctx, caller.User(), req.Categories)
+			switch {
+			case errors.Is(err, serverlog.ErrAudit):
+				return nil, serverlog.Cause(&Error{"audit_unavailable", "the change could not be recorded in the audit log, so it was not applied"}, "audit")
+			case errors.Is(err, serverlog.ErrUnknownCategory):
+				return nil, BadRequest("unknown detail category")
+			case err != nil:
+				return nil, err
+			}
+			return status, nil
 		}),
 	}
 }

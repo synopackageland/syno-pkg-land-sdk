@@ -1,0 +1,226 @@
+package serverlog
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func capture(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	Flush()
+	var buf bytes.Buffer
+	SetOutput(&buf)
+	t.Cleanup(func() { Flush(); SetOutput(nil) })
+	return &buf
+}
+
+func TestRefFormat(t *testing.T) {
+	for range 100 {
+		ref := NewRef()
+		if got, ok := ParseRef(string(ref)); !ok || got != ref {
+			t.Fatalf("%q does not parse", ref)
+		}
+	}
+	for _, bad := range []string{"", "7k3m-q9td", "7K3M-Q9TDX", "7K3MQ9TD", "7K3I-Q9TD", "7K3M Q9TD", "<script>"} {
+		if _, ok := ParseRef(bad); ok {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+	ctx := WithRef(context.Background(), "not-a-ref")
+	if RefOf(ctx) != "" {
+		t.Fatal("an invalid number was carried")
+	}
+	if RefOf(WithRef(context.Background(), "7K3M-Q9TD")) != "7K3M-Q9TD" {
+		t.Fatal("a valid number was not carried")
+	}
+}
+
+func TestCauseNeverTakesTheText(t *testing.T) {
+	for err, want := range map[error]string{
+		fmt.Errorf("write /volume1/a: %w", syscall.ENOSPC):         "enospc",
+		context.DeadlineExceeded:                                   "deadline",
+		&os.PathError{Op: "open", Path: "/x", Err: os.ErrNotExist}: "not_exist",
+		errors.New("password=hunter2"):                             "error",
+		Cause(errors.New("x"), "db.locked"):                        "db.locked",
+		Cause(errors.New("x"), "Jane Doe"):                         "app",
+	} {
+		if got := CauseOf(err); got != want {
+			t.Fatalf("%v: %q, want %q", err, got, want)
+		}
+	}
+}
+
+func TestJobLinesFoldAndSummarise(t *testing.T) {
+	buf := capture(t)
+	ref := JobFailed(context.Background(), "sync.nightly", syscall.ECONNREFUSED)
+	if again := JobFailed(context.Background(), "sync.nightly", syscall.ECONNREFUSED); again != ref {
+		t.Fatalf("folded job failure has another number: %s %s", ref, again)
+	}
+	JobRecovered(context.Background(), "sync.nightly", 90*time.Second, 2)
+	JobFinished(context.Background(), "import", 2*time.Second, "files", 1200, "note", "a file name.pdf")
+	Flush()
+	got := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(got) != 4 || !strings.Contains(got[0], "ERROR job op=sync.nightly ref="+string(ref)+" cause=econnrefused") ||
+		!strings.Contains(got[1], "INFO job op=sync.nightly event=recovered ms=90000 failures=2") ||
+		!strings.Contains(got[2], "INFO job op=import event=finished ms=2000 files=1200 note=?") ||
+		!strings.Contains(got[3], "n=1") {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestLineStartsWithItsOwnTime(t *testing.T) {
+	buf := capture(t)
+	Started("1.4.0")
+	if _, err := time.Parse("2006-01-02T15:04:05.000Z07:00", strings.SplitN(buf.String(), " ", 2)[0]); err != nil || !strings.Contains(buf.String(), " INFO service event=start version=1.4.0\n") {
+		t.Fatalf("%q %v", buf, err)
+	}
+}
+
+type fakeClock struct{ t time.Time }
+
+func (c *fakeClock) now() time.Time { return c.t }
+
+func declared(t *testing.T, dir string) (*Details, *fakeClock) {
+	t.Helper()
+	d := Declare(Category{ID: Database}, Category{ID: "sync", Label: map[string]string{"en": "Sync"}})
+	clock := &fakeClock{time.Date(2027, 1, 1, 9, 0, 0, 0, time.UTC)}
+	d.now = clock.now
+	d.mu.Lock()
+	d.dir, d.boot = dir, "boot-a"
+	d.mu.Unlock()
+	return d, clock
+}
+
+func TestDetailCategoryOnAndOff(t *testing.T) {
+	buf := capture(t)
+	d, _ := declared(t, t.TempDir())
+	db := d.Category(Database)
+	ctx := WithRef(context.Background(), "7K3M-Q9TD")
+	db.Line(ctx, "query", "rows", 3)
+	if db.On() || buf.Len() != 0 {
+		t.Fatalf("off wrote %q", buf)
+	}
+	var audited []Audit
+	d.SetAudit(func(_ context.Context, a Audit) error { audited = append(audited, a); return nil })
+	st, err := d.Set(context.Background(), "admin", []string{Database})
+	if err != nil || !db.On() || d.Category("sync").On() || st.RemainingSeconds != 1800 || st.Until != "2027-01-01T09:30:00Z" {
+		t.Fatalf("%+v %v", st, err)
+	}
+	db.Line(ctx, "query", "rows", 3)
+	if _, err := d.Set(context.Background(), "admin", nil); err != nil || db.On() {
+		t.Fatal(err)
+	}
+	db.Line(ctx, "query", "rows", 4)
+	got := strings.Split(strings.TrimSpace(buf.String()), "\n")
+	if len(got) != 3 || !strings.Contains(got[0], "INFO detail event=on cats=db until=2027-01-01T09:30:00Z reason=admin by=admin") ||
+		!strings.Contains(got[1], "DETAIL db.query ref=7K3M-Q9TD rows=3") || !strings.Contains(got[2], "INFO detail event=off reason=admin by=admin") {
+		t.Fatalf("%q", got)
+	}
+	if len(audited) != 2 || audited[0].User != "admin" || audited[0].Categories[0] != Database || audited[1].Categories[0:] == nil && len(audited[1].Categories) != 0 {
+		t.Fatalf("%+v", audited)
+	}
+	if _, err := d.Set(context.Background(), "admin", []string{"nope"}); !errors.Is(err, ErrUnknownCategory) {
+		t.Fatal(err)
+	}
+}
+
+func TestDetailSwitchesOffAfterThirtyMinutesOnce(t *testing.T) {
+	buf := capture(t)
+	dir := t.TempDir()
+	d, clock := declared(t, dir)
+	d.Set(context.Background(), "admin", []string{Database})
+	other, otherClock := declared(t, dir) // a second process of the App
+	other.check()
+	if !other.Category(Database).On() {
+		t.Fatal("the second process did not follow the state")
+	}
+	clock.t = clock.t.Add(DetailDuration)
+	otherClock.t = clock.t
+	d.check()
+	other.check()
+	if d.Category(Database).On() || other.Category(Database).On() {
+		t.Fatal("still on after 30 minutes")
+	}
+	if n := strings.Count(buf.String(), "event=off reason=expired"); n != 1 {
+		t.Fatalf("off said %d times: %q", n, buf)
+	}
+}
+
+func TestDetailByteLimit(t *testing.T) {
+	buf := capture(t)
+	d, _ := declared(t, t.TempDir())
+	d.SetByteLimit(64 << 10)
+	d.Set(context.Background(), "admin", []string{Database})
+	db := d.Category(Database)
+	for i := 0; i < 10000 && db.On(); i++ {
+		db.Line(context.Background(), "query", "rows", i)
+	}
+	if db.On() || !strings.Contains(buf.String(), "event=off reason=bytes") || buf.Len() > 70<<10 {
+		t.Fatalf("on=%t bytes=%d", db.On(), buf.Len())
+	}
+}
+
+func TestDetailArgumentsAreNotComputedWhenOff(t *testing.T) {
+	d, _ := declared(t, "")
+	db := d.Category(Database)
+	computed := 0
+	expensive := func() int { computed++; return 1 }
+	for range 100 {
+		if db.On() {
+			db.Line(context.Background(), "query", "rows", expensive())
+		}
+	}
+	if computed != 0 {
+		t.Fatalf("computed %d times", computed)
+	}
+	if n := testing.AllocsPerRun(100, func() {
+		if db.On() {
+			db.Line(context.Background(), "query", "rows", expensive())
+		}
+	}); n != 0 {
+		t.Fatalf("%v allocations when off", n)
+	}
+}
+
+func TestDetailRestartSwitchesOff(t *testing.T) {
+	buf := capture(t)
+	dir := t.TempDir()
+	d, _ := declared(t, dir)
+	d.Set(context.Background(), "admin", []string{Database})
+	if err := d.Restarted(); err != nil || d.Category(Database).On() || !strings.Contains(buf.String(), "event=off reason=restart") {
+		t.Fatalf("%v %q", err, buf)
+	}
+	// State from another boot is off for a process that opens it.
+	d.Set(context.Background(), "admin", []string{Database})
+	rebooted, _ := declared(t, dir)
+	rebooted.boot = "boot-b"
+	rebooted.check()
+	if rebooted.Category(Database).On() {
+		t.Fatal("detail survived a machine restart")
+	}
+	if raw, _ := os.ReadFile(filepath.Join(dir, stateFile)); !strings.Contains(string(raw), `"on":[]`) {
+		t.Fatalf("%s", raw)
+	}
+}
+
+func TestPhaseCostsNothingWithoutARequest(t *testing.T) {
+	ctx := context.Background()
+	if n := testing.AllocsPerRun(100, func() { Phase(ctx, "db") }); n != 0 {
+		t.Fatalf("%v allocations", n)
+	}
+	ctx, r := NewRequest(ctx, time.Now())
+	if n := testing.AllocsPerRun(100, func() { Phase(ctx, "db"); Phase(ctx, "render") }); n != 0 {
+		t.Fatalf("%v allocations in a request", n)
+	}
+	if t0 := r.Finish(time.Now()); t0.Phase != "render" {
+		t.Fatalf("%+v", t0)
+	}
+}

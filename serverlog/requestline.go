@@ -159,7 +159,7 @@ func Failed(ctx context.Context, op, code, cause string) Ref {
 		r.WriteFailure(Failure{Op: op, Code: code, Cause: cause}, r.Finish(clock()))
 		return r.Ref()
 	}
-	r := &Request{start: clock(), current: -1}
+	r := &Request{start: clock()}
 	if ref := RefOf(ctx); ref != "" {
 		r.ref = ref
 	}

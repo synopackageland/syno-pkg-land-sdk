@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -109,7 +110,12 @@ func TestTheBrowserSeesAppUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if body := serve(t, srv, `{"method":"hello.greet"}`, nil); body != `{"error":{"code":"app_unavailable","message":"The App is not available right now. Try again later"},"success":false}`+"\n" {
+	if body := withoutRef(serve(t, srv, `{"method":"hello.greet"}`, nil)); body != `{"error":{"code":"app_unavailable","message":"The App is not available right now. Try again later"},"success":false}`+"\n" {
 		t.Fatalf("body %s", body)
 	}
 }
+
+var errorRef = regexp.MustCompile(`,"ref":"[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}"`)
+
+// withoutRef drops the error number of an unexpected failure, which is random.
+func withoutRef(body string) string { return errorRef.ReplaceAllString(body, "") }

@@ -55,6 +55,8 @@ type observation struct {
 	// The server log record of the request (see serverlog.go).
 	log      *serverlog.Request
 	response *observedResponse
+	record   serverlog.Request // log points here
+	writer   observedResponse  // response points here
 	slow     *serverLogOptions
 	ref      serverlog.Ref
 	failure  *serverlog.Failure
@@ -145,13 +147,13 @@ func observe(w http.ResponseWriter, r *http.Request) (http.ResponseWriter, *http
 		}
 		return w, r, seen, false
 	}
+	// One allocation holds the record, its log state and its writer.
 	seen := &observation{}
-	ctx, record := serverlog.NewRequest(r.Context(), IngressTime(r.Context()))
-	seen.log = record
+	seen.log, seen.response = &seen.record, &seen.writer
+	ctx := seen.log.Start(r.Context(), IngressTime(r.Context()))
 	r = r.WithContext(context.WithValue(ctx, observationKey{}, seen))
-	response := &observedResponse{ResponseWriter: w, seen: seen}
-	seen.response = response
-	return response, r, seen, true
+	seen.writer = observedResponse{ResponseWriter: w, seen: seen}
+	return seen.response, r, seen, true
 }
 
 // IntegrationRoute and HTTPRoute let SDK middleware look through the observer.

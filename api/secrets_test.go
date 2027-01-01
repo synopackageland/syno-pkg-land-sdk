@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/synopackageland/syno-pkg-land-sdk/background"
 	"github.com/synopackageland/syno-pkg-land-sdk/secret"
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -141,8 +142,21 @@ func TestOriginFallbackRefererPortAndSchemeWarning(t *testing.T) {
 			t.Errorf("referer accepted=%v want=%v", got == nil, tc.ok)
 		}
 	}
-	if !strings.Contains(logs.String(), "HTTP remains allowed") || strings.Contains(logs.String(), "app.example") {
-		t.Fatal("missing safe scheme warning")
+	// An ordinary condition: no line unless the App's debug detail is on,
+	// and then one without the host.
+	if logs.Len() != 0 {
+		t.Fatalf("scheme notice without detail: %q", &logs)
+	}
+	details := serverlog.Declare(serverlog.Category{ID: serverlog.Debug})
+	if _, err := details.Set(context.Background(), "admin", []string{serverlog.Debug}); err != nil {
+		t.Fatal(err)
+	}
+	defer details.Set(context.Background(), "admin", nil)
+	r0 := httptest.NewRequest("POST", "http://app.example:8080/api", nil)
+	r0.Header.Set("Referer", "https://app.example:8080/page")
+	CheckOrigin(r0)
+	if !strings.Contains(logs.String(), "DETAIL debug.origin_scheme origin=https transport=http") || strings.Contains(logs.String(), "app.example") {
+		t.Fatalf("missing safe scheme detail: %q", &logs)
 	}
 	r := httptest.NewRequest("POST", "http://app.example:8080/api", nil)
 	r.Header.Add("Origin", "http://app.example:8080")

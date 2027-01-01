@@ -19,7 +19,7 @@ type Request struct {
 	start   time.Time
 	phases  [MaxPhases]phaseTime
 	nphases int
-	current int // index into phases, -1 before the first Phase
+	current int // index into phases plus one; 0 before the first Phase
 	since   time.Time
 	noSlow  bool
 	adopted bool // ref came from a folded line or a trusted caller
@@ -48,8 +48,16 @@ type requestKey struct{}
 // NewRequest attaches a fresh Request to ctx. start is when the request
 // reached the SDK (api.IngressTime).
 func NewRequest(ctx context.Context, start time.Time) (context.Context, *Request) {
-	r := &Request{start: start, current: -1}
-	return context.WithValue(ctx, requestKey{}, r), r
+	r := &Request{}
+	return r.Start(ctx, start), r
+}
+
+// Start makes the zero Request r the record of a request that reached the
+// SDK at start and attaches it to ctx, for a handler that keeps r inside its
+// own state.
+func (r *Request) Start(ctx context.Context, start time.Time) context.Context {
+	r.start = start
+	return context.WithValue(ctx, requestKey{}, r)
 }
 
 // RequestOf returns the Request behind ctx, or nil.
@@ -98,22 +106,22 @@ func (r *Request) phase(name string, now time.Time) {
 	r.closePhase(now)
 	for i := 0; i < r.nphases; i++ {
 		if r.phases[i].name == name {
-			r.current = i
+			r.current = i + 1
 			return
 		}
 	}
 	if r.nphases < MaxPhases {
 		r.phases[r.nphases].name = name
-		r.current = r.nphases
 		r.nphases++
+		r.current = r.nphases
 		return
 	}
-	r.current = MaxPhases - 1
+	r.current = MaxPhases
 }
 
 func (r *Request) closePhase(now time.Time) {
-	if r.current >= 0 && !r.since.IsZero() {
-		r.phases[r.current].dur += now.Sub(r.since)
+	if r.current > 0 && !r.since.IsZero() {
+		r.phases[r.current-1].dur += now.Sub(r.since)
 	}
 	r.since = now
 }
@@ -146,8 +154,8 @@ func (r *Request) Finish(now time.Time) Timing {
 	defer r.mu.Unlock()
 	r.closePhase(now)
 	t := Timing{Duration: now.Sub(r.start), NoSlow: r.noSlow}
-	if r.current >= 0 {
-		t.Phase = r.phases[r.current].name
+	if r.current > 0 {
+		t.Phase = r.phases[r.current-1].name
 	}
 	for i := 0; i < r.nphases; i++ {
 		if r.phases[i].dur > t.TopDur {

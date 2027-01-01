@@ -22,8 +22,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/synopackageland/syno-pkg-land-sdk/api"
-	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 	"github.com/synopackageland/syno-pkg-land-sdk/filestation"
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 )
 
 // SpoolDir is the spool's name in the package's data directory: on the
