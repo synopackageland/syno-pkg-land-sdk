@@ -386,8 +386,8 @@ Below it, only while something is on, the minutes left and the bytes used.
 On a phone the multi-select takes the full width and the buttons go below
 it; the list opens as a bottom sheet. It works inside a kit `Dialog`: the
 list is not clipped, and Escape closes the list before the dialog. A
-refusal shows its message with its number. The Vue entry needs
-`@synopackageland/ui` 0.25.88 or later.
+refusal shows its message with its number. The Vue entry needs the UI kit
+range in this package's `peerDependencies`.
 
 The panel re-reads the state once a minute while the page is visible, and
 when the page becomes visible or focused again, so another administrator's
