@@ -77,5 +77,17 @@
   "https_title": "HTTPS requis",
   "https_required": "Ouvrez cette application en HTTPS pour vous connecter",
   "https_open": "Ouvrir en HTTPS",
-  "https_unknown": "Ouvrez DSM en HTTPS, puis rouvrez cette application ou demandez l’adresse HTTPS à votre administrateur"
+  "https_unknown": "Ouvrez DSM en HTTPS, puis rouvrez cette application ou demandez l’adresse HTTPS à votre administrateur",
+  "log_title": "Détails du journal du serveur",
+  "log_description": "Écrit plus de détails dans le journal du serveur pendant que vous examinez un problème. Se désactive seul après 30 minutes ou une fois la taille limite atteinte",
+  "log_debug": "Débogage",
+  "log_perf": "Performances",
+  "log_db": "Base de données",
+  "log_outbound": "Connexions sortantes",
+  "log_ai": "IA",
+  "log_all_off": "Tous les détails sont désactivés",
+  "log_remaining": "Encore {minutes} min",
+  "log_apply": "Appliquer",
+  "log_switch_off": "Désactiver maintenant",
+  "log_audit_unavailable": "La modification n’a pas pu être consignée dans le journal d’audit ; elle n’a donc pas été appliquée"
 }

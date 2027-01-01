@@ -77,5 +77,17 @@
   "https_title": "HTTPS erforderlich",
   "https_required": "Öffnen Sie diese App über HTTPS, um sich anzumelden",
   "https_open": "Mit HTTPS öffnen",
-  "https_unknown": "Öffnen Sie DSM über HTTPS und danach diese App erneut oder fragen Sie Ihren Administrator nach der HTTPS-Adresse"
+  "https_unknown": "Öffnen Sie DSM über HTTPS und danach diese App erneut oder fragen Sie Ihren Administrator nach der HTTPS-Adresse",
+  "log_title": "Details im Serverprotokoll",
+  "log_description": "Schreibt mehr Details ins Serverprotokoll, während Sie ein Problem untersuchen. Schaltet sich nach 30 Minuten oder bei Erreichen der Größengrenze selbst aus",
+  "log_debug": "Fehlersuche",
+  "log_perf": "Leistung",
+  "log_db": "Datenbank",
+  "log_outbound": "Ausgehende Verbindungen",
+  "log_ai": "KI",
+  "log_all_off": "Alle Details sind aus",
+  "log_remaining": "Noch {minutes} Min. an",
+  "log_apply": "Übernehmen",
+  "log_switch_off": "Jetzt ausschalten",
+  "log_audit_unavailable": "Die Änderung konnte nicht im Prüfprotokoll festgehalten werden und wurde daher nicht übernommen"
 }

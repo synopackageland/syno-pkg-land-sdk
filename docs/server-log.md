@@ -237,7 +237,11 @@ any state, as for the external origins.
   Node and Python finds it. Services run as the package account (or
   container-root), which can read it.
 - The gateway daemon switches the categories off when it starts
-  (`reason=restart`), like `Restarted`.
+  (`reason=restart`), like `Restarted`, and follows the file afterwards, so
+  it is the process that switches them off when the 30 minutes end
+  (`INFO detail event=off reason=expired` in the gateway's output).
+- Node and Python processes only read the file and count their own bytes
+  (below), so `bytes_used` on the page stays 0 for a container App.
 
 ## Browser
 
@@ -468,7 +472,9 @@ their format and the priority of failure lines.
   `target/sso/gateway.json` with
   `dir: /var/packages/<package>/target/compose/serverlog`, and passes
   `"server_log": true` in the Compose plan request. The SDK's plan adds the
-  read-only mount and the variable to every service and records
-  `server_log` in `compose.lock.json`; the SDK's prepare step creates the
-  directory. `inspect` shows the categories. Without a gateway the key is
-  rejected.
+  read-only mount and the variable to every service (the mount is in each
+  service's `mounts` in `compose.lock.json`), and the SDK's prepare step
+  creates the directory when it finds that mount. A service that already
+  mounts `/synopkgland` or `/synopkgland/serverlog` fails with
+  `COMPOSE_SERVER_LOG_INVALID`. `inspect` shows the categories. Without a
+  gateway the key is rejected.

@@ -77,5 +77,17 @@
   "https_title": "需要 HTTPS",
   "https_required": "请使用 HTTPS 打开此 App 以登录",
   "https_open": "使用 HTTPS 开启",
-  "https_unknown": "请使用 HTTPS 开启 DSM 后重新开启此 App，或向管理员询问 HTTPS 地址"
+  "https_unknown": "请使用 HTTPS 开启 DSM 后重新开启此 App，或向管理员询问 HTTPS 地址",
+  "log_title": "服务器日志详细信息",
+  "log_description": "排查问题时，在服务器日志中写入更多详细信息。30 分钟后或达到大小上限时会自动关闭",
+  "log_debug": "调试",
+  "log_perf": "性能",
+  "log_db": "数据库",
+  "log_outbound": "外部连接",
+  "log_ai": "AI",
+  "log_all_off": "所有详细信息均已关闭",
+  "log_remaining": "还将开启 {minutes} 分钟",
+  "log_apply": "应用",
+  "log_switch_off": "立即关闭",
+  "log_audit_unavailable": "无法将此更改写入审计日志，因此未应用"
 }
