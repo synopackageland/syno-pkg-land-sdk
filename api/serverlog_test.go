@@ -357,3 +357,45 @@ func BenchmarkSuccessfulRequest(b *testing.B) {
 		})
 	}
 }
+
+func TestServerLogHandleHTTPAnswersItsOwnError(t *testing.T) {
+	for _, expected := range []bool{false, true} {
+		t.Run(fmt.Sprint(expected), func(t *testing.T) {
+			buf := capture(t)
+			err := errors.New("storage fault")
+			var answer error = err
+			if expected {
+				answer = Expected(err)
+			}
+			srv, setupErr := NewServerWithPermissions(admin(), []byte(httpPolicy),
+				HandleHTTP("/proxy/", "app.proxy", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					ref := NoteHTTPError(w, answer)
+					w.WriteHeader(http.StatusServiceUnavailable)
+					fmt.Fprint(w, ref)
+				})))
+			if setupErr != nil {
+				t.Fatal(setupErr)
+			}
+			var outcome Outcome
+			h := WithServerLog(WithObserver(srv, func(_ *http.Request, o Outcome) { outcome = o }))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest("GET", "/proxy/file", nil))
+			serverlog.Flush() // a duplicate request line would appear as a fold summary
+			ref, got := rec.Body.String(), lines(buf)
+			if rec.Code != http.StatusServiceUnavailable || outcome.Ref != ref || outcome.Method != "app.proxy" {
+				t.Fatalf("status %d ref %q outcome %+v", rec.Code, ref, outcome)
+			}
+			if expected {
+				if ref != "" || len(got) != 0 {
+					t.Fatalf("expected refusal produced ref %q, lines %q", ref, got)
+				}
+				return
+			}
+			if _, ok := serverlog.ParseRef(ref); !ok || len(got) != 1 ||
+				!strings.Contains(got[0], "op=app.proxy code=internal ref="+ref) ||
+				!strings.Contains(got[0], "status=503") {
+				t.Fatalf("ref %q lines %q", ref, got)
+			}
+		})
+	}
+}

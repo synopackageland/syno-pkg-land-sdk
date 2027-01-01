@@ -3,6 +3,7 @@ package serverlog
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -224,7 +226,7 @@ func TestDetailFailingAuditHookLeavesTheCategoriesOff(t *testing.T) {
 
 func TestDetailByteLimit(t *testing.T) {
 	buf := capture(t)
-	d, _ := declared(t, t.TempDir())
+	d, _ := declared(t, "")
 	d.SetByteLimit(64 << 10)
 	var audit auditLog
 	d.SetAudit(audit.hook)
@@ -233,8 +235,12 @@ func TestDetailByteLimit(t *testing.T) {
 	for i := 0; i < 10000 && db.On(); i++ {
 		db.Line(context.Background(), "query", "rows", i)
 	}
-	if db.On() || !strings.Contains(buf.String(), "event=off reason=bytes") || buf.Len() > 70<<10 {
+	if db.On() || strings.Contains(buf.String(), "event=off reason=bytes") || buf.Len() > 70<<10 {
 		t.Fatalf("on=%t bytes=%d", db.On(), buf.Len())
+	}
+	d.check()
+	if !strings.Contains(buf.String(), "event=off reason=bytes") {
+		t.Fatal("the watcher did not publish the switch-off")
 	}
 	if got := audit.reasons(); !slices.Equal(got, []string{"admin", "bytes"}) {
 		t.Fatalf("audited %v", got)
@@ -315,7 +321,6 @@ func TestDetailChangeIsNotLostWhenUsageIsFlushedFirst(t *testing.T) {
 			t.Fatal(err)
 		}
 		b.used.Add(10) // a request ended in b: its flush reads the file first
-		b.flushUsage()
 		b.check()
 		if b.Category(Database).On() != (len(on) > 0) {
 			t.Fatalf("b missed the change to %v", on)
@@ -335,6 +340,7 @@ func TestDetailNewSwitchOnStartsItsByteCountAndRenewalIsNotSwitchedOff(t *testin
 	for i := 0; i < 10000 && b.Category(Database).On(); i++ {
 		b.Category(Database).Line(context.Background(), "query", "rows", i)
 	}
+	b.check()
 	if !strings.Contains(buf.String(), "reason=bytes") {
 		t.Fatal("no byte-limit switch-off")
 	}
@@ -351,7 +357,7 @@ func TestDetailNewSwitchOnStartsItsByteCountAndRenewalIsNotSwitchedOff(t *testin
 	}
 	clockA.t = clockB.t
 	a.Set(context.Background(), "admin", []string{Database})
-	b.switchOff()
+	b.check()
 	if !b.Category(Database).On() || !a.Category(Database).On() {
 		t.Fatal("a renewal was switched off")
 	}
@@ -389,9 +395,9 @@ func TestFoldSummaryIsWrittenWhenTheWindowEnds(t *testing.T) {
 	SlowAction(context.Background(), "search", 5*time.Second, "requests", 140)
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		outMu.Lock()
+		writeMu.Lock()
 		got := buf.String()
-		outMu.Unlock()
+		writeMu.Unlock()
 		if strings.Count(got, "\n") == 2 {
 			lines := strings.Split(strings.TrimSpace(got), "\n")
 			if !strings.Contains(lines[0], "WARN action op=search ref=") || !strings.Contains(lines[0], "ms=3000 requests=121") ||
@@ -422,4 +428,57 @@ func TestPanicErrorNamesTheFrameNotTheValue(t *testing.T) {
 	if CauseOf(err) != "panic" || !strings.HasPrefix(AtOf(err), "serverlog_test.go:") || strings.Contains(err.Error(), "hunter2") {
 		t.Fatalf("%v %q", err, AtOf(err))
 	}
+}
+
+func TestDetailMemoryOnlyWatcherExpires(t *testing.T) {
+	d := Declare(Category{ID: Database})
+	start := time.Now().Truncate(time.Second)
+	var advanced atomic.Bool
+	d.now = func() time.Time {
+		if advanced.Load() {
+			return start.Add(DetailDuration)
+		}
+		return start
+	}
+	off := make(chan Audit, 1)
+	d.SetAudit(func(_ context.Context, a Audit) error {
+		if a.Reason != "admin" {
+			off <- a
+		}
+		return nil
+	})
+	if err := d.Open(""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Set(context.Background(), "admin", []string{Database}); err != nil {
+		t.Fatal(err)
+	}
+	advanced.Store(true)
+	select {
+	case a := <-off:
+		if a.Reason != "expired" || d.Category(Database).On() {
+			t.Fatalf("audit %+v, category on=%v", a, d.Category(Database).On())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("memory-only details never expired")
+	}
+}
+
+func TestDetailDescriptionInStatus(t *testing.T) {
+	d := Declare(Category{ID: Database}, Category{ID: Performance, Description: map[string]string{"en": "Timings of the App's own jobs"}},
+		Category{ID: "sync", Label: map[string]string{"en": "Sync"}, Description: map[string]string{"en": "Each sync run and its counts", "de": "Jeder Abgleich mit Zahlen"}})
+	st := d.Status()
+	if st.Categories[0].Description != nil || st.Categories[1].Description["en"] != "Timings of the App's own jobs" || st.Categories[2].Description["de"] != "Jeder Abgleich mit Zahlen" {
+		t.Fatalf("%+v", st.Categories)
+	}
+	raw, _ := json.Marshal(st.Categories[0])
+	if strings.Contains(string(raw), "description") {
+		t.Fatalf("%s", raw)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("a description over 160 bytes was accepted")
+		}
+	}()
+	Declare(Category{ID: "long", Label: map[string]string{"en": "Long"}, Description: map[string]string{"en": strings.Repeat("x", 161)}})
 }

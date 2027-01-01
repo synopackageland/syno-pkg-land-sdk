@@ -78,8 +78,9 @@ func (r *Relay) line(p []byte) {
 	}
 	r.kept += len(p)
 	outMu.Lock()
-	defer outMu.Unlock()
-	_, _ = writer().Write(p)
+	w := writer()
+	outMu.Unlock()
+	writeLines(w, [][]byte{p})
 }
 
 func (r *Relay) other(p []byte) {

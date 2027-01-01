@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sync"
 
+	"github.com/synopackageland/syno-pkg-land-sdk/internal/fault"
 	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 )
 
@@ -52,7 +53,7 @@ func (e *BatchError) unexpected() bool {
 	case faultExpected, faultRelayed:
 		return false
 	}
-	return unexpectedCode(e.Code)
+	return fault.UnexpectedCode(e.Code)
 }
 
 // BatchFailure is the result of a failed call. The Server gives an

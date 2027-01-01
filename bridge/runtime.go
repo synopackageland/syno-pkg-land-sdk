@@ -310,7 +310,7 @@ func (cfg Config) serverLogDir() string { return filepath.Join(cfg.DataDir, Serv
 func (cfg Config) serverLogDetails(s *ServerLog) (*serverlog.Details, error) {
 	categories := make([]serverlog.Category, 0, len(s.Categories))
 	for _, c := range s.Categories {
-		categories = append(categories, serverlog.Category{ID: c.ID, Label: c.Label})
+		categories = append(categories, serverlog.Category{ID: c.ID, Label: c.Label, Description: c.Description})
 	}
 	d := serverlog.Declare(categories...)
 	// Before Open: a switch-off Open makes is audited too.

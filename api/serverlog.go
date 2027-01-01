@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/synopackageland/syno-pkg-land-sdk/internal/fault"
 	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 )
 
@@ -114,6 +115,15 @@ func (seen *observation) finish() {
 		}
 	}
 	serverlog.FlushDetails()
+}
+
+// NoteHTTPError records an error that a HandleHTTP handler answers in its
+// own format. Call it before writing the response and include the returned
+// number if nonempty. The request observer reports the same number and
+// writes one line for an unexpected failure.
+func NoteHTTPError(w http.ResponseWriter, err error) serverlog.Ref {
+	_, ref := noteError(w, err)
+	return ref
 }
 
 // noteError records an error the SDK answers with and returns the number the
@@ -257,30 +267,12 @@ func causeOf(err error, noted string) string {
 
 // Unexpected marks err as an unexpected failure: the response carries an
 // error number and the server log gets its line, whatever the code.
-func Unexpected(err error) error {
-	if err == nil {
-		return nil
-	}
-	return &markedError{err, true}
-}
+func Unexpected(err error) error { return fault.Mark(err, true) }
 
 // Expected marks err as an expected refusal: no number, no line, whatever
 // the code (for example an App's own "internal"-looking code for a state the
 // user can fix).
-func Expected(err error) error {
-	if err == nil {
-		return nil
-	}
-	return &markedError{err, false}
-}
-
-type markedError struct {
-	err        error
-	unexpected bool
-}
-
-func (e *markedError) Error() string { return e.err.Error() }
-func (e *markedError) Unwrap() error { return e.err }
+func Expected(err error) error { return fault.Mark(err, false) }
 
 // IsUnexpected is the one place that decides whether a failure is
 // unexpected. A mark from Unexpected or Expected decides first. Otherwise an
@@ -290,35 +282,7 @@ func (e *markedError) Unwrap() error { return e.err }
 // bad_response, storage_error and audit_unavailable. Every other code — no
 // permission, wrong input, sign in again, cancelled by the caller, not found,
 // an App's own refusal — is expected.
-func IsUnexpected(err error) bool {
-	if err == nil {
-		return false
-	}
-	var marked *markedError
-	if errors.As(err, &marked) {
-		return marked.unexpected
-	}
-	if errors.Is(err, context.Canceled) {
-		return false
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return true
-	}
-	var apiErr *Error
-	if !errors.As(err, &apiErr) {
-		return true
-	}
-	return unexpectedCode(apiErr.Code)
-}
-
-func unexpectedCode(code string) bool {
-	switch code {
-	case "internal", "auth_unavailable", "unavailable", "service_unavailable", "app_unavailable",
-		"request_timeout", "bad_response", "storage_error", "audit_unavailable":
-		return true
-	}
-	return false
-}
+func IsUnexpected(err error) bool { return fault.IsUnexpected(err) }
 
 // Relay turns an error envelope another process of the App answered (its
 // daemon, AI service or a peer it trusts) into the error this process

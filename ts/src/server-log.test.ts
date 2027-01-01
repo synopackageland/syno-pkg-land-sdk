@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest'
-import {errorRef,errorNumberText,withErrorNumber,logCategoryLabel} from './server-log'
+import {errorRef,errorNumberText,withErrorNumber,logCategoryLabel,logCategoryDescription,createLogDetailAccess} from './server-log'
 
 describe('server log error number', () => {
  it('reads only a well-formed ref', () => {
@@ -22,5 +22,17 @@ describe('server log error number', () => {
   expect(logCategoryLabel({id: 'db'}, 'fr')).toBe('Base de données')
   expect(logCategoryLabel({id: 'sync', label: {en: 'Sync', de: 'Synchronisierung'}}, 'de')).toBe('Synchronisierung')
   expect(logCategoryLabel({id: 'sync', label: {en: 'Sync'}}, 'ja')).toBe('Sync')
+ })
+ it('describes standard categories and keeps an App description', () => {
+  expect(logCategoryDescription({id: 'db'}, 'en')).toBe("Slow queries, waits and retries, without the query's content")
+  expect(logCategoryDescription({id: 'db'}, 'zh-TW')).toBe('緩慢的查詢、等待與重試，不含查詢內容')
+  expect(logCategoryDescription({id: 'db', description: {en: 'Own', de: 'Eigene'}}, 'de')).toBe('Eigene')
+  expect(logCategoryDescription({id: 'db', description: {en: 'Own'}}, 'ja')).toBe('Own')
+  expect(logCategoryDescription({id: 'sync'}, 'en')).toBe('')
+ })
+ it('carries the package id for Support Center', () => {
+  const call = async () => ({})
+  expect(createLogDetailAccess({call, locale: 'en', packageId: 'ExampleApp'}).packageId).toBe('ExampleApp')
+  expect('packageId' in createLogDetailAccess({call, locale: 'en'})).toBe(false)
  })
 })

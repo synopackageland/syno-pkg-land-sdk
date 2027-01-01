@@ -274,7 +274,7 @@ function hit(key, ref, now, dur) {
         e.timer = setTimeout(() => expire(e), FOLD_WINDOW_MS - (now - e.first));
         e.timer.unref?.();
     }
-    if (ref !== '' && ref !== e.ref) {
+    if (ref !== '' && ref !== e.ref && !e.refs.includes(ref)) {
         if (e.refs.length < MAX_FOLD_REFS)
             e.refs.push(ref);
         else

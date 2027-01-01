@@ -70,6 +70,12 @@
                 "type": "object",
                 "propertyNames": { "enum": ["en", "zh-TW", "zh-CN", "ja", "ko", "de", "fr", "es", "it"] },
                 "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 64 }
+              },
+              "description": {
+                "type": "object",
+                "propertyNames": { "enum": ["en", "zh-TW", "zh-CN", "ja", "ko", "de", "fr", "es", "it"] },
+                "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 160 },
+                "$comment": "One short line under the label, in UTF-8 bytes at most 160 (serverlog.Category.Description)."
               }
             }
           }

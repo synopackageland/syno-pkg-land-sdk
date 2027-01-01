@@ -299,7 +299,7 @@ def _hit(key: tuple, ref: str, now: int, dur: int) -> Optional[str]:
         return None
     e.n += 1
     e.dur = max(e.dur, dur)
-    if ref and ref != e.ref:
+    if ref and ref != e.ref and ref not in e.refs:
         if len(e.refs) < MAX_FOLD_REFS:
             e.refs.append(ref)
         else:

@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/synopackageland/syno-pkg-land-sdk/internal/fault"
 )
 
 // MaxLine bounds one line, newline included; a longer one is cut at a field
@@ -35,10 +37,11 @@ const (
 )
 
 var (
-	outMu  sync.Mutex
-	output io.Writer // nil: log.Writer()
-	clock  = time.Now
-	folds  = newFolder()
+	outMu   sync.Mutex // guards folds and output configuration, never writes
+	writeMu sync.Mutex // serializes writes to the selected output
+	output  io.Writer  // nil: log.Writer()
+	clock   = time.Now
+	folds   = newFolder()
 )
 
 // SetOutput sends lines to w instead of the log package's writer; nil goes
@@ -54,20 +57,21 @@ func writer() io.Writer {
 	if output != nil {
 		return output
 	}
-	if persistDir != "" {
-		return logFile(persistDir)
+	if persisted != nil {
+		return logFile(persisted.dir)
 	}
-	return log.Writer()
+	return nil
 }
 
 // line builds one line in a fixed buffer.
 type line struct {
-	buf []byte
-	cut bool
+	level string
+	buf   []byte
+	cut   bool
 }
 
 func newLine(now time.Time, level, event string) *line {
-	l := &line{buf: make([]byte, 0, 256)}
+	l := &line{level: level, buf: make([]byte, 0, 256)}
 	l.buf = now.UTC().AppendFormat(l.buf, "2006-01-02T15:04:05.000Z07:00")
 	l.buf = append(l.buf, ' ')
 	l.buf = append(l.buf, level...)
@@ -171,26 +175,29 @@ func appendAny(b []byte, v any) []byte {
 
 func ms(d time.Duration) int64 { return d.Milliseconds() }
 
-// emit writes one finished line. Folded summaries that are due go first.
-func emit(l *line) int {
-	p := l.bytes()
+// emit writes one finished line. Due in-process fold summaries go first.
+// A detail line writes by itself; its bookkeeping stays on the watcher.
+func emit(l *line) {
 	outMu.Lock()
-	defer outMu.Unlock()
-	for _, due := range folds.due(clock()) { // summaries of ended windows
-		_, _ = writer().Write(due)
+	w := writer()
+	var lines [][]byte
+	if l.level != levelDetail {
+		lines = folds.due(clock())
 	}
-	_, _ = writer().Write(p)
-	return len(p)
+	outMu.Unlock()
+	writeLines(w, append(lines, l.bytes()))
 }
 
-// Flush writes the folded lines that are still open. Stopped calls it; call
-// it before a process that folded failures exits.
+// Flush writes the folded lines that are still open and persists pending
+// detail usage. Stopped calls it. A short CGI calls it after serving its
+// response, before exiting.
 func Flush() {
+	flushDetailUsage()
+	flushPersistedFolds("")
 	outMu.Lock()
-	defer outMu.Unlock()
-	for _, due := range folds.all() {
-		_, _ = writer().Write(due)
-	}
+	w, lines := writer(), folds.all()
+	outMu.Unlock()
+	writeLines(w, lines)
 }
 
 // Started writes the one success line of a service start.
@@ -226,8 +233,11 @@ func Recovered(what string, down time.Duration, failures int) {
 // outside a request: job names it (a token such as "sync.nightly"); the
 // cause is CauseOf(err), never its text. Repeats fold like request failures.
 // The line carries RefOf(ctx) or a fresh number, which it returns for the
-// job's stored result.
+// job's stored result. Expected refusals return an empty number.
 func JobFailed(ctx context.Context, job string, err error) Ref {
+	if !fault.IsUnexpected(err) {
+		return ""
+	}
 	ref := RefOf(ctx)
 	cause := CauseOf(err)
 	key := foldKey{level: levelError, event: "job", op: job, cause: cause}

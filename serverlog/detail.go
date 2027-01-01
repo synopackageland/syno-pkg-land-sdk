@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -51,6 +52,10 @@ type Category struct {
 	// Label maps UI locales (en, de, fr, ja, ko, zh-TW, zh-CN, es, it) to
 	// the checkbox label; "en" is required for an id that is not standard.
 	Label map[string]string
+	// Description maps the same locales to one short line under the label
+	// that says what the category writes (at most 160 bytes each). Optional;
+	// the SDK describes the standard ids, and an App's own description wins.
+	Description map[string]string
 }
 
 // Audit is what the App's audit hook records for one change.
@@ -83,15 +88,16 @@ type Details struct {
 	setMu  sync.Mutex
 	fileMu sync.Mutex
 
-	mu       sync.Mutex
-	dir      string
-	boot     string
-	audit    func(context.Context, Audit) error
-	cur      state     // the state last applied
-	until    time.Time // cur.Until
-	sig      fileSig   // of the file cur came from
-	watching bool
-	now      func() time.Time
+	mu        sync.Mutex
+	dir       string
+	boot      string
+	audit     func(context.Context, Audit) error
+	cur       state     // the state last applied
+	until     time.Time // cur.Until
+	sig       fileSig   // of the file cur came from
+	watching  bool
+	watchDone chan struct{} // nonnil while the watcher is reconciling detail state
+	now       func() time.Time
 
 	limit    atomic.Int64
 	base     atomic.Int64 // bytes in the file not reported by this process
@@ -113,10 +119,11 @@ func (a fileSig) same(b os.FileInfo) bool {
 
 // Detail is one declared category. On is one atomic load.
 type Detail struct {
-	id    string
-	label map[string]string
-	on    atomic.Bool
-	d     *Details
+	id          string
+	label       map[string]string
+	description map[string]string
+	on          atomic.Bool
+	d           *Details
 }
 
 var (
@@ -148,7 +155,17 @@ func Declare(categories ...Category) *Details {
 		for k, v := range c.Label {
 			label[k] = v
 		}
-		x := &Detail{id: c.ID, label: label, d: d}
+		var description map[string]string
+		for k, v := range c.Description {
+			if len(v) > 160 {
+				panic("serverlog: detail category " + c.ID + " has a description over 160 bytes")
+			}
+			if description == nil {
+				description = map[string]string{}
+			}
+			description[k] = v
+		}
+		x := &Detail{id: c.ID, label: label, description: description, d: d}
 		d.list = append(d.list, x)
 		d.byID[c.ID] = x
 	}
@@ -223,8 +240,9 @@ func (c *Detail) Line(ctx context.Context, event string, kv ...any) {
 		l.add("ref", ref)
 	}
 	l.pairs(kv)
-	n := emit(l)
-	c.d.count(int64(n))
+	if c.count(int64(len(l.buf) + 1)) {
+		emit(l)
+	}
 }
 
 // state is the file <dir>/detail.json.
@@ -252,10 +270,11 @@ func (d *Details) Open(dir string) error {
 			return err
 		}
 	}
+	boot := bootID()
 	d.mu.Lock()
-	d.dir, d.boot = dir, bootID()
+	d.dir, d.boot = dir, boot
 	d.sig = fileSig{}
-	start := !d.watching && dir != ""
+	start := !d.watching
 	d.watching = d.watching || start
 	d.mu.Unlock()
 	d.check()
@@ -271,11 +290,18 @@ func (d *Details) watch() {
 	var sig fileSig
 	var due time.Time
 	for range t.C {
+		done := make(chan struct{})
+		d.mu.Lock()
+		d.watchDone = done
+		d.mu.Unlock()
 		d.check()
 		d.mu.Lock()
+		close(done)
+		d.watchDone = nil
 		dir := d.dir
 		d.mu.Unlock()
 		if dir != "" { // the folds of the App's CGI processes (Persist)
+			flushPersistedFolds(dir)
 			sig, due = watchFolds(dir, sig, due)
 		}
 	}
@@ -307,20 +333,22 @@ type CategoryStatus struct {
 	ID string `json:"id"`
 	// Label is the App's labels for its own category; empty for a standard
 	// id, which the SDK panel labels.
-	Label    map[string]string `json:"label,omitempty"`
-	Standard bool              `json:"standard"`
-	On       bool              `json:"on"`
+	Label map[string]string `json:"label,omitempty"`
+	// Description is the App's description of the category; empty when it
+	// declared none, and the SDK panel describes a standard id.
+	Description map[string]string `json:"description,omitempty"`
+	Standard    bool              `json:"standard"`
+	On          bool              `json:"on"`
 }
 
 // Status returns the current state.
 func (d *Details) Status() Status {
-	d.check()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	s := Status{Categories: []CategoryStatus{}, ByteLimit: d.limit.Load(), BytesUsed: d.base.Load() + d.used.Load()}
 	any := false
 	for _, c := range d.list {
-		cs := CategoryStatus{ID: c.id, Standard: standardCategory(c.id), On: c.on.Load()}
+		cs := CategoryStatus{ID: c.id, Description: c.description, Standard: standardCategory(c.id), On: c.on.Load()}
 		if !cs.Standard {
 			cs.Label = c.label
 		}
@@ -389,7 +417,7 @@ func (d *Details) transition(ctx context.Context, user string, on []string, reas
 			next.Until = until.UTC().Format(time.RFC3339)
 			next.Gen = string(NewRef())
 		}
-		if err := d.write(next); err != nil {
+		if err := d.write(next, 0); err != nil {
 			return false, err
 		}
 		d.logChange(on, until, reason, user)
@@ -472,7 +500,7 @@ func (d *Details) load(force bool) state {
 			s = state{}
 		}
 	}
-	d.apply(s, fileSig{info})
+	d.apply(s, fileSig{info}, 0)
 	return d.snapshot()
 }
 
@@ -484,7 +512,7 @@ func (d *Details) snapshot() state {
 
 // apply makes s the state of this process. A new switch-on (Gen) starts
 // this process's byte count from zero.
-func (d *Details) apply(s state, sig fileSig) {
+func (d *Details) apply(s state, sig fileSig, reported int64) {
 	kept := make([]string, 0, len(s.On))
 	for _, id := range s.On {
 		if d.byID[id] != nil {
@@ -498,25 +526,26 @@ func (d *Details) apply(s state, sig fileSig) {
 	if s.Gen != d.cur.Gen || len(s.On) == 0 {
 		d.used.Store(0)
 		d.reported.Store(0)
+	} else {
+		d.reported.Add(reported)
 	}
 	d.base.Store(max(0, s.Used-d.reported.Load()))
 	d.cur, d.until, d.sig = s, until, sig
-	set := map[string]bool{}
-	for _, id := range s.On {
-		set[id] = true
-	}
+	enabled := d.base.Load()+d.used.Load() < d.limit.Load() &&
+		(until.IsZero() || d.now().Before(until)) &&
+		(d.boot == "" || s.Boot == "" || s.Boot == d.boot)
 	for _, c := range d.list {
-		c.on.Store(set[c.id])
+		c.on.Store(enabled && slices.Contains(s.On, c.id))
 	}
 }
 
 // write stores s and applies it. The caller holds lock().
-func (d *Details) write(s state) error {
+func (d *Details) write(s state, reported int64) error {
 	d.mu.Lock()
 	dir := d.dir
 	d.mu.Unlock()
 	if dir == "" {
-		d.apply(s, fileSig{})
+		d.apply(s, fileSig{}, reported)
 		return nil
 	}
 	raw, err := json.Marshal(s)
@@ -540,7 +569,7 @@ func (d *Details) write(s state) error {
 		return err
 	}
 	info, _ := os.Stat(path)
-	d.apply(s, fileSig{info})
+	d.apply(s, fileSig{info}, reported)
 	return nil
 }
 
@@ -563,106 +592,101 @@ func (d *Details) offReason(s state) string {
 	return ""
 }
 
-// check follows the file (a stat when nothing changed) and switches off what
-// ran out.
+// check follows the file and reconciles any local work. All file reads that
+// can apply state serialize with Set, including reads that need no flock.
 func (d *Details) check() {
-	s := d.load(false)
-	if d.offReason(s) != "" {
-		d.switchOff()
-	}
-	if d.used.Load() != d.reported.Load() {
-		d.flushUsage()
-	}
-}
-
-// switchOff turns everything off when the state read under the lock still
-// calls for it; another process may have renewed it or switched it off.
-func (d *Details) switchOff() {
-	if reason := d.switchOffLocked(); reason != "" {
+	reason := d.reconcile()
+	if reason != "" {
 		d.auditOff(reason)
 	}
 }
 
-// switchOffLocked writes the off state and its line; it returns the reason
-// when this process switched off.
-func (d *Details) switchOffLocked() string {
-	unlock := d.lock()
-	defer unlock()
-	d.addUsage(d.load(true))
-	s := d.snapshot()
-	reason := d.offReason(s)
-	if reason == "" {
+func (d *Details) reconcile() string {
+	d.fileMu.Lock()
+	defer d.fileMu.Unlock()
+	s := d.load(false)
+	if d.offReason(s) == "" && d.used.Load() == d.reported.Load() {
 		return ""
-	}
-	if err := d.write(state{V: 1, On: []string{}, Boot: d.bootID()}); err != nil {
-		// Off in this process at least; the file stays for the next try.
-		d.apply(state{}, fileSig{})
-		return ""
-	}
-	d.logChange(nil, time.Time{}, reason, "")
-	return reason
-}
-
-// count adds the bytes of one detail line and switches off at the limit.
-func (d *Details) count(n int64) {
-	used := d.used.Add(n)
-	if d.base.Load()+used >= d.limit.Load() {
-		d.switchOff()
-		return
-	}
-	if used-d.reported.Load() >= 16<<10 {
-		d.flushUsage()
-	}
-}
-
-// flushUsage adds this process's new bytes to the state file, so the byte
-// limit holds across the App's processes.
-func (d *Details) flushUsage() {
-	unlock := d.lock()
-	defer unlock()
-	d.addUsage(d.load(true))
-}
-
-// addUsage writes the unreported bytes into s. The caller holds lock() and
-// loaded s under it.
-func (d *Details) addUsage(s state) {
-	add := d.used.Load() - d.reported.Load()
-	if add <= 0 {
-		return
-	}
-	if len(s.On) == 0 {
-		d.reported.Add(add)
-		return
 	}
 	d.mu.Lock()
-	memory := d.dir == ""
+	dir := d.dir
 	d.mu.Unlock()
-	if memory {
-		d.reported.Add(add)
+	unlock := lockDir(dir)
+	defer unlock()
+	s = d.load(true)
+	if reason := d.offReason(s); reason != "" {
+		if d.write(state{V: 1, On: []string{}, Boot: d.bootID()}, 0) == nil {
+			d.logChange(nil, time.Time{}, reason, "")
+			return reason
+		}
+		// Keep the generation and its usage so the next check can retry.
 		d.mu.Lock()
-		d.cur.Used += add
-		d.base.Store(max(0, d.cur.Used-d.reported.Load()))
+		d.disable()
 		d.mu.Unlock()
-		return
+		return ""
 	}
-	d.reported.Add(add)
-	s.Used += add
-	if d.write(s) != nil {
-		d.reported.Add(-add)
+	if add := d.used.Load() - d.reported.Load(); add > 0 && len(s.On) != 0 {
+		s.Used += add
+		_ = d.write(s, add) // leave usage pending for retry on failure
+	}
+	return ""
+}
+
+// count reserves the bytes of a line before it is written. It shares only
+// the in-memory lock with apply, so a busy disk cannot delay the reservation
+// or let a reservation charge a generation that ended during the write.
+func (c *Detail) count(n int64) bool {
+	d := c.d
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !c.On() {
+		return false
+	}
+	if d.base.Load()+d.used.Add(n) >= d.limit.Load() {
+		d.disable()
+	}
+	return true
+}
+
+// disable switches the local categories off. The caller holds mu.
+func (d *Details) disable() {
+	for _, c := range d.list {
+		c.on.Store(false)
 	}
 }
 
-// FlushDetails adds the detail bytes of every declared Details to their
-// state files. The SDK calls it at the end of a request; with nothing
-// pending it is one atomic comparison per Details and allocates nothing.
+// FlushDetails enforces the local byte limit, including limits lowered
+// since the last line. The watcher or Flush persists usage.
 func FlushDetails() {
 	list := registry.Load()
 	if list == nil {
 		return
 	}
 	for _, d := range *list {
-		if d.used.Load() != d.reported.Load() {
-			d.flushUsage()
+		if d.base.Load()+d.used.Load() >= d.limit.Load() {
+			d.mu.Lock()
+			if d.base.Load()+d.used.Load() >= d.limit.Load() {
+				d.disable()
+			}
+			d.mu.Unlock()
+		}
+	}
+}
+
+// flushDetailUsage is for orderly process exit, after producers have
+// stopped. A short CGI may exit before its watcher's first tick.
+func flushDetailUsage() {
+	if list := registry.Load(); list != nil {
+		for _, d := range *list {
+			if d.used.Load() != d.reported.Load() {
+				d.check()
+			}
+			d.mu.Lock()
+			done := d.watchDone
+			d.mu.Unlock()
+			if done != nil {
+				<-done
+			}
 		}
 	}
 }

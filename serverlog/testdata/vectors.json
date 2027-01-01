@@ -371,6 +371,13 @@
      "cause": "stt.upstream"
     },
     {
+     "at": 5500,
+     "call": "job_failed",
+     "op": "stt",
+     "ref": "BBBB-BBBB",
+     "cause": "stt.upstream"
+    },
+    {
      "at": 6000,
      "call": "job_failed",
      "op": "stt",
@@ -392,7 +399,7 @@
    "want": [
     "2027-01-01T09:30:00.000Z ERROR job op=stt ref=AAAA-AAAA cause=stt.upstream",
     "2027-01-01T09:30:07.000Z ERROR job op=stt ref=GGGG-GGGG cause=other",
-    "2027-01-01T09:30:08.000Z ERROR job op=stt ref=AAAA-AAAA cause=stt.upstream n=6 refs=BBBB-BBBB,CCCC-CCCC,DDDD-DDDD,EEEE-EEEE more=1"
+    "2027-01-01T09:30:08.000Z ERROR job op=stt ref=AAAA-AAAA cause=stt.upstream n=7 refs=BBBB-BBBB,CCCC-CCCC,DDDD-DDDD,EEEE-EEEE more=1"
    ]
   },
   {

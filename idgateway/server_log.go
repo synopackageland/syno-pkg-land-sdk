@@ -26,8 +26,9 @@ type ServerLogConfig struct {
 
 // ServerLogCategory is one checkbox, as serverlog.Category.
 type ServerLogCategory struct {
-	ID    string            `json:"id"`
-	Label map[string]string `json:"label,omitempty"`
+	ID          string            `json:"id"`
+	Label       map[string]string `json:"label,omitempty"`
+	Description map[string]string `json:"description,omitempty"`
 }
 
 var (
@@ -60,6 +61,11 @@ func (s *ServerLogConfig) validate(pkg string) error {
 				return fmt.Errorf("server_log category %s has an invalid label", c.ID)
 			}
 		}
+		for locale, description := range c.Description {
+			if !serverLogLocale[locale] || description == "" || len(description) > 160 {
+				return fmt.Errorf("server_log category %s has an invalid description", c.ID)
+			}
+		}
 	}
 	return nil
 }
@@ -68,7 +74,7 @@ func (s *ServerLogConfig) validate(pkg string) error {
 func (c Config) serverLogDetails() (*serverlog.Details, error) {
 	categories := make([]serverlog.Category, 0, len(c.ServerLog.Categories))
 	for _, x := range c.ServerLog.Categories {
-		categories = append(categories, serverlog.Category{ID: x.ID, Label: x.Label})
+		categories = append(categories, serverlog.Category{ID: x.ID, Label: x.Label, Description: x.Description})
 	}
 	d := serverlog.Declare(categories...)
 	// Before Open: a switch-off Open or the daemon's watch makes is audited too.
@@ -164,8 +170,8 @@ type logDetailPage struct {
 }
 
 type logDetailBox struct {
-	ID, Label string
-	On        bool
+	ID, Label, Description string
+	On                     bool
 }
 
 func (h *SettingsCGI) logDetailPage(locale string, m map[string]string) *logDetailPage {
@@ -180,18 +186,26 @@ func (h *SettingsCGI) logDetailPage(locale string, m map[string]string) *logDeta
 	page := &logDetailPage{State: m["log_all_off"]}
 	any := false
 	for _, c := range status.Categories {
-		label := m["log_"+c.ID]
+		label, description := m["log_"+c.ID], m["log_"+c.ID+"_description"]
 		if !c.Standard {
-			label = c.Label[locale]
-			if label == "" {
-				label = c.Label["en"]
-			}
+			label = localized(c.Label, locale)
 		}
-		page.Categories = append(page.Categories, logDetailBox{ID: c.ID, Label: label, On: c.On})
+		if c.Description != nil {
+			description = localized(c.Description, locale)
+		}
+		page.Categories = append(page.Categories, logDetailBox{ID: c.ID, Label: label, Description: description, On: c.On})
 		any = any || c.On
 	}
 	if any {
 		page.State = strings.ReplaceAll(m["log_remaining"], "{minutes}", strconv.FormatInt((status.RemainingSeconds+59)/60, 10))
 	}
 	return page
+}
+
+// localized is the text for the locale, else the en one.
+func localized(text map[string]string, locale string) string {
+	if v := text[locale]; v != "" {
+		return v
+	}
+	return text["en"]
 }

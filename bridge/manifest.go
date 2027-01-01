@@ -50,8 +50,9 @@ type ServerLog struct {
 
 // ServerLogCategory is one category, as serverlog.Category.
 type ServerLogCategory struct {
-	ID    string            `json:"id"`
-	Label map[string]string `json:"label,omitempty"`
+	ID          string            `json:"id"`
+	Label       map[string]string `json:"label,omitempty"`
+	Description map[string]string `json:"description,omitempty"`
 }
 
 // NodeRuntime names the Package Center Node.js package the App runs on.
@@ -209,6 +210,11 @@ func (s *ServerLog) check() error {
 		for _, label := range c.Label {
 			if label == "" || len(label) > 64 {
 				return fmt.Errorf("server_log: category %s has an invalid label", c.ID)
+			}
+		}
+		for _, description := range c.Description {
+			if description == "" || len(description) > 160 {
+				return fmt.Errorf("server_log: category %s has an invalid description", c.ID)
 			}
 		}
 	}
