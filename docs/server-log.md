@@ -399,26 +399,26 @@ package. The App's author writes nothing:
   still the file it found full, so two never both rotate.
 - A disk that does not answer holds up only the file's copy. A blocked
   system call cannot be interrupted, so the calling thread never makes the
-  file's calls: the file has its own bounded queue (1 MiB) and its own
-  writer, apart from stdout/stderr, so the container's output, the detail
-  switch and the App's requests never wait for it. Python: a daemon thread
-  of its own, started with the first line. Go: a goroutine of its own.
-  Node: a small helper process (`node -e`, started with the first line,
-  about the memory of a second Node process), because Node joins its thread
-  pool and its worker threads at exit, so a call stuck there would hold up
-  the exit; the lines reach it through a pipe with non-blocking writes, and
-  it appends whole lines only, answers each, and ends when its input closes
-  (after this process has ended, it still appends what it was given). A full
-  queue drops only the file's copy, counted once: one
+  file's calls while the App runs: the file has its own bounded queue
+  (1 MiB) and its own writer, apart from stdout/stderr, so the container's
+  output, the detail switch and the App's requests never wait for it.
+  Python: a daemon thread of its own, started with the first line. Go: a
+  goroutine of its own. Node: one append in flight on libuv's thread pool.
+  A full queue drops only the file's copy, counted once: one
   `WARN log event=dropped n=<lines>` in the file when it takes lines again.
   A failed append loses the line in the file only.
 - Every wait keeps its limit whatever the file does: `stopped()` (Go
   `Stopped`, which also waits in `Flush`) at most 2 s, `flush(timeout)` /
-  `await flush(ms)` at most that, the exit (Python `atexit` and the
-  `multiprocessing` finalizer of a child, Node's `exit` handler) at most
-  1 s for the file; then the lines still waiting are lost there, never in
-  the output. Process exit never waits for the file's thread, goroutine or
-  helper.
+  `await flush(ms)` / `drained(ms)` at most that, Python's exit (`atexit`
+  and the `multiprocessing` finalizer of a child) at most 1 s for the file;
+  then the lines still waiting are lost there, never in the output. Python
+  and Go never wait for the file's thread or goroutine at exit. Node's exit
+  handler appends the rest synchronously when the file answers (the line in
+  flight again, so it may be there twice but is never missing) and makes no
+  call to the file when an append has been in flight longer than 1 s.
+- With a disk that never answers, a Node process may not finish its exit,
+  because Node waits for its thread pool at exit; the container's stop
+  timeout then ends it.
 - `Persist` (a CGI and the native runtime) is different: `server.log` is
   then the process's only output, so it appends in the call that writes,
   under the request, as before. Its folds file uses a bounded lock wait

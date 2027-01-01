@@ -1,4 +1,5 @@
 // Child process for serverlog.test.ts: writes lines to its stderr, then exits.
+import { writeSync } from 'node:fs'
 import { Socket } from 'node:net'
 import { serverlog } from '../../src/index.js'
 
@@ -28,12 +29,15 @@ if (mode === 'keep-exit') {
   serverlog.jobFailed('boom', new Error('x'))
   process.exit(1)
 }
-if (mode === 'keep-dead' || mode === 'keep-dead-exit') {
+if (mode === 'keep-dead') {
   // <dir>/server.log is a FIFO without a reader, opened blocking: a disk
-  // that does not answer. stderr, stopped() and the exit keep their limits.
+  // that does not answer. stderr and stopped() keep their limits; the exit
+  // then waits for the thread pool until the test lets the open go on.
   serverlog.setKeepBlocking(true)
   serverlog.jobFailed('dead', new Error('x'))
   serverlog.jobFailed('dead', new Error('x'))
-  if (mode === 'keep-dead') await serverlog.stopped('done')
-  process.exit(mode === 'keep-dead' ? 0 : 1)
+  const start = Date.now()
+  await serverlog.stopped('done')
+  writeSync(2, `stopped-ms=${Date.now() - start}\n`)
+  process.exit(0)
 }
