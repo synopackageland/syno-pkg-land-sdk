@@ -622,7 +622,7 @@ watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
    UI 0.25.85 and later wrap the panel in a .contents
    .ui-section-tabs-inline-page (a tab's content stays mounted when the
    layout changes presentation); without that path a long tab was cut off. */
-.app-page-fill .app-page-content :deep(.ui-section-tabs-fill > .ui-tab-panel:not(:has(> .ui-settings-page))), .app-page-fill .app-page-content :deep(.ui-section-tabs-fill > .ui-section-tabs-inline-page > .ui-tab-panel:not(:has(> .ui-settings-page))) { overflow-y: auto; overscroll-behavior: contain; }
+.app-page-fill .app-page-content :deep(:is(.ui-section-tabs-fill, .ui-section-tabs-fill > .ui-section-tabs-inline-page) > .ui-tab-panel:not(:has(> .ui-settings-page))) { overflow-y: auto; overscroll-behavior: contain; }
 </style>
 
 <style>
