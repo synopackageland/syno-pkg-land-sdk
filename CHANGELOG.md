@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.53.107 (2027-01-02)
+
+- **AppShell: a phone page with page actions no longer freezes the browser tab** (regression in 0.53.106). Do not use 0.53.106 for an App with a Vue page; replace it with this release.
+- The server log file a container App keeps has its own bounded queue in Python, Node and Go. When its disk does not answer, requests, the container's output and the detail switch go on, and `flush` and `stopped` keep their limits. Lines past the queue's 1 MiB are missing in the file only and are counted there once.
+- The identity gateway's servers and proxy, the ipc server and the outbound probe use `serverlog.ErrorLog`, which writes nothing for an ordinary end of a connection, such as a client that leaves during the TLS handshake.
+- Reuse the existing executor release and digests.
+
 ## 0.53.106 (2027-01-02)
 
 - **A container App's server log survives an upgrade.** With the plan field `server_log_file` (the CLI passes it from 0.55.4) each service that runs as the package account also appends its lines to `target/compose/log/server.log`, at most 1 MiB and one old file. The CLI copies it to `<var>/serverlog/server.log` on an upgrade, and DSM Support Center collects both. The App changes nothing; the lines still go to the container's output.
