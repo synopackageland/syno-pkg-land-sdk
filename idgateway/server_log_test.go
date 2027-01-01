@@ -13,7 +13,7 @@ import (
 
 func serverLogFixture(t *testing.T) *SettingsCGI {
 	h := settingsFixture(t)
-	h.Config.ServerLog = &ServerLogConfig{Dir: t.TempDir(), Categories: []ServerLogCategory{{ID: "ai"}, {ID: "calls", Label: map[string]string{"en": "Calls", "de": "Anrufe"}}}}
+	h.Config.ServerLog = &ServerLogConfig{Dir: t.TempDir(), Categories: []ServerLogCategory{{ID: "ai"}, {ID: "calls", Label: map[string]string{"en": "Calls", "de": "Anrufe"}, Description: map[string]string{"en": "Each call with its length"}}}}
 	return h
 }
 
@@ -57,8 +57,12 @@ func TestServerLogSwitchWritesTheStateAndTheAuditLine(t *testing.T) {
 
 	// The page shows the checkboxes; another process follows the file.
 	w := settingsPost(h, url.Values{"SynoToken": {"tok"}}, "https://nas.example:5001", "id=s1", "de")
-	if page := w.Body.String(); !strings.Contains(page, `value="calls" checked> Anrufe`) || !strings.Contains(page, `value="ai"> KI`) || !strings.Contains(page, "Noch 30 Min. an") {
+	if page := w.Body.String(); !strings.Contains(page, `aria-describedby="log-calls" name="categories" value="calls" checked> Anrufe</label><br><small id="log-calls">Each call with its length</small>`) ||
+		!strings.Contains(page, `value="ai"> KI</label><br><small id="log-ai">Modellaufrufe: Modell, Tokens und Dauer, ohne Prompts oder Antworten</small>`) || !strings.Contains(page, "Noch 30 Min. an") {
 		t.Fatalf("page: %s", page)
+	}
+	if status.Categories[1].Description["en"] != "Each call with its length" || status.Categories[0].Description != nil {
+		t.Fatalf("descriptions: %+v", status.Categories)
 	}
 	if code, body := logDetailPost(h, "log.detail.set", "other"); code != 400 {
 		t.Fatalf("unknown category: %d %s", code, body)
@@ -102,6 +106,9 @@ func TestServerLogConfigIsValidated(t *testing.T) {
 		{"bad id", ServerLogConfig{Dir: dir, Categories: []ServerLogCategory{{ID: "Calls"}}}, false},
 		{"repeated", ServerLogConfig{Dir: dir, Categories: []ServerLogCategory{{ID: "ai"}, {ID: "ai"}}}, false},
 		{"unknown locale", ServerLogConfig{Dir: dir, Categories: []ServerLogCategory{{ID: "ai", Label: map[string]string{"xx": "x"}}}}, false},
+		{"description", ServerLogConfig{Dir: dir, Categories: []ServerLogCategory{{ID: "ai", Description: map[string]string{"en": "Model calls", "de": "Modellaufrufe"}}}}, true},
+		{"long description", ServerLogConfig{Dir: dir, Categories: []ServerLogCategory{{ID: "ai", Description: map[string]string{"en": strings.Repeat("x", 161)}}}}, false},
+		{"description locale", ServerLogConfig{Dir: dir, Categories: []ServerLogCategory{{ID: "ai", Description: map[string]string{"xx": "x"}}}}, false},
 		{"none", ServerLogConfig{Dir: dir}, false},
 	} {
 		if err := tc.cfg.validate("Fixture"); (err == nil) != tc.ok {

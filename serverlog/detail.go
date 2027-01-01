@@ -51,6 +51,10 @@ type Category struct {
 	// Label maps UI locales (en, de, fr, ja, ko, zh-TW, zh-CN, es, it) to
 	// the checkbox label; "en" is required for an id that is not standard.
 	Label map[string]string
+	// Description maps the same locales to one short line under the label
+	// that says what the category writes (at most 160 bytes each). Optional;
+	// the SDK describes the standard ids, and an App's own description wins.
+	Description map[string]string
 }
 
 // Audit is what the App's audit hook records for one change.
@@ -113,10 +117,11 @@ func (a fileSig) same(b os.FileInfo) bool {
 
 // Detail is one declared category. On is one atomic load.
 type Detail struct {
-	id    string
-	label map[string]string
-	on    atomic.Bool
-	d     *Details
+	id          string
+	label       map[string]string
+	description map[string]string
+	on          atomic.Bool
+	d           *Details
 }
 
 var (
@@ -148,7 +153,17 @@ func Declare(categories ...Category) *Details {
 		for k, v := range c.Label {
 			label[k] = v
 		}
-		x := &Detail{id: c.ID, label: label, d: d}
+		var description map[string]string
+		for k, v := range c.Description {
+			if len(v) > 160 {
+				panic("serverlog: detail category " + c.ID + " has a description over 160 bytes")
+			}
+			if description == nil {
+				description = map[string]string{}
+			}
+			description[k] = v
+		}
+		x := &Detail{id: c.ID, label: label, description: description, d: d}
 		d.list = append(d.list, x)
 		d.byID[c.ID] = x
 	}
@@ -307,9 +322,12 @@ type CategoryStatus struct {
 	ID string `json:"id"`
 	// Label is the App's labels for its own category; empty for a standard
 	// id, which the SDK panel labels.
-	Label    map[string]string `json:"label,omitempty"`
-	Standard bool              `json:"standard"`
-	On       bool              `json:"on"`
+	Label map[string]string `json:"label,omitempty"`
+	// Description is the App's description of the category; empty when it
+	// declared none, and the SDK panel describes a standard id.
+	Description map[string]string `json:"description,omitempty"`
+	Standard    bool              `json:"standard"`
+	On          bool              `json:"on"`
 }
 
 // Status returns the current state.
@@ -320,7 +338,7 @@ func (d *Details) Status() Status {
 	s := Status{Categories: []CategoryStatus{}, ByteLimit: d.limit.Load(), BytesUsed: d.base.Load() + d.used.Load()}
 	any := false
 	for _, c := range d.list {
-		cs := CategoryStatus{ID: c.id, Standard: standardCategory(c.id), On: c.on.Load()}
+		cs := CategoryStatus{ID: c.id, Description: c.description, Standard: standardCategory(c.id), On: c.on.Load()}
 		if !cs.Standard {
 			cs.Label = c.label
 		}
