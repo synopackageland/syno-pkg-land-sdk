@@ -3,6 +3,7 @@ import { Writable } from 'node:stream';
 import { Channel } from './channel.js';
 import { Call } from './context.js';
 import { browserError } from './errors.js';
+import * as serverlog from './serverlog.js';
 /** The channel protocol version this SDK speaks. */
 export const VERSION = 1;
 /** The SDK's name in hello: node/<package version>. */
@@ -14,7 +15,7 @@ export class App {
     #methods = new Map();
     #log;
     constructor(options = {}) {
-        this.#log = options.log ?? ((error) => console.error(error));
+        this.#log = options.log;
     }
     /** Registers a method; its name must be in the package's bridge.json. */
     method(name, handler) {
@@ -65,6 +66,8 @@ export class App {
             states.set(id, state);
             const result = await this.#answer(id, call, state.ctx);
             state.close();
+            // The runtime ends the process after the result: its lines go first.
+            await serverlog.drained(500);
             await channel.write(result);
         }
     }
@@ -97,21 +100,26 @@ export class App {
     }
     // The encoded result frame. Data that JSON cannot encode fails here, before
     // anything is written.
+    // The handler runs with the request's number as serverlog.refOf(); an
+    // error after serverlog.failed() wrote that number's line carries it, and
+    // the runtime writes no second line.
     async #answer(id, call, ctx) {
         const encode = (frame) => JSON.stringify(frame);
+        const ref = serverlog.parseRef(call.ctx?.ref);
         try {
             const handler = this.#methods.get(call.method);
             if (!handler)
                 throw new Error(`the runtime called ${String(call.method)}, which the App does not have`);
-            const data = await handler(ctx, call.params);
+            const data = await serverlog.withRef(ref, () => handler(ctx, call.params));
             return encode({ t: 'result', id, ok: true, data: data === undefined ? null : data });
         }
         catch (e) {
+            const logged = ref !== undefined && serverlog.loggedFailure(ref) ? { ref } : {};
             const error = browserError(e);
             if (error)
-                return encode({ t: 'result', id, ok: false, error });
-            this.#log({ ...internal });
-            return encode({ t: 'result', id, ok: false, error: internal });
+                return encode({ t: 'result', id, ok: false, error: { ...error, ...logged } });
+            this.#log?.({ ...internal });
+            return encode({ t: 'result', id, ok: false, error: { ...internal, ...logged } });
         }
     }
 }

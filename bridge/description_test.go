@@ -27,6 +27,17 @@ func TestDescribeRuntimeRoutesUsesActualCapabilityRoutes(t *testing.T) {
 			t.Fatalf("incorrect runtime route set: %v", methods)
 		}
 	}
+	routes, err := DescribeRuntimeRoutes([]byte(`{"methods":["app.status"],"server_log":{"categories":[{"id":"db"}]}}`), permissions, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var methods []string
+	for _, route := range routes {
+		methods = append(methods, route["method"])
+	}
+	if strings.Join(methods, " ") != "app.status log.detail.set log.detail.status" {
+		t.Fatalf("server_log routes: %v", methods)
+	}
 }
 func TestRuntimeRegistryDigestAndEqualityBeforeAppExecution(t *testing.T) {
 	manifest := `{"schema":1,"runtime":"python","entry":"main.py","mode":"exec","methods":["app.status"]}`

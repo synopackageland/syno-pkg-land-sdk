@@ -145,6 +145,10 @@ the App writes nothing else. At most 128 faults fold at a time. In a CGI
   returns and before exiting, so it publishes its fold updates and detail
   usage after the response has been flushed. When the log directory cannot
   be written, lines go to `log.Writer()`.
+- **Native Node, Python or Rust App** (the bridge runtime): the runtime CGI
+  and its `--worker` call `Persist(<var>/serverlog)` themselves, and the
+  App process's own lines reach the same file through its stderr (see
+  [Node and Python Apps in a package](#node-and-python-apps-in-a-package)).
 
 ### Phases and causes
 
@@ -261,7 +265,16 @@ caller who is not an administrator (`admin_required`).
 ### Audit
 
 `SetAudit` sets the hook. Every process that opens the details sets it,
-before `Open`, because any of them may be the one that switches off.
+before `Open`, because any of them may be the one that switches off. An App
+without a database of its own takes the ready hook
+`serverlog.FileAudit(path)`: one line per change in a private file (0600,
+never through a link), moved to `<path>.1` at 256 KiB (one old file); the
+identity gateway and the bridge runtime use it:
+
+```go
+details.SetAudit(serverlog.FileAudit(filepath.Join(varDir, "serverlog-audit.log")))
+```
+
 `serverlog.Audit` carries `User`, `At`, `Categories` (on after the change,
 empty for off), `Until` and `Reason`:
 
@@ -318,9 +331,9 @@ any state, as for the external origins.
   field per id (none: all off now). The page shows a checkbox per
   category with its description on the line below, the minutes left, Apply and "Switch off now"; with `format=json` the answer is
   the `Status` of the administrator routes above.
-- **Audit**: the gateway's hook appends one line per change to the private
-  `<state_dir>/serverlog-audit.log` (kept at most 256 KiB, one previous
-  file): time, on or off, categories, until, reason and, for a person's
+- **Audit**: the gateway's hook (`serverlog.FileAudit`) appends one line
+  per change to the private `<state_dir>/serverlog-audit.log` (kept at most
+  256 KiB, one previous file): time, on or off, categories, until, reason and, for a person's
   change, `by=<user>`. If it cannot be written a person's change is refused
   and nothing changes. The gateway daemon sets the same hook, so the
   switch-off after 30 minutes, at the byte limit or at a restart is in the
@@ -365,15 +378,16 @@ The administrator panel, next to the SDK's other settings panels
 ```
 
 One line of controls under the section's description: the declared
-categories in the UI kit's multi-select (`TagPicker`; each option shows its
-name and description: standard ones from the SDK, the App's own `Label`
-and `Description`), Apply, and "Switch off now" while something is on.
+categories in the UI kit's multi-select (`TagPicker`, in the declared order,
+without a search field up to eight categories; each option shows its name
+and description: standard ones from the SDK, the App's own `Label` and
+`Description`), Apply, and "Switch off now" while something is on.
 Below it, only while something is on, the minutes left and the bytes used.
 On a phone the multi-select takes the full width and the buttons go below
 it; the list opens as a bottom sheet. It works inside a kit `Dialog`: the
 list is not clipped, and Escape closes the list before the dialog. A
-refusal shows its message with its number. The Vue entry needs
-`@synopackageland/ui` 0.25.76 or later.
+refusal shows its message with its number. The Vue entry needs the UI kit
+range in this package's `peerDependencies`.
 
 The panel re-reads the state once a minute while the page is visible, and
 when the page becomes visible or focused again, so another administrator's
@@ -460,6 +474,54 @@ if ai_log.on:
 The aiohttp web server behind the gateway answers a failure with the
 number in its own error body and writes no second line:
 `ref = serverlog.failed("call.start", "internal", e)`.
+
+### Node and Python Apps in a package
+
+In a native App (spec/bridge/v1, one App process per call) the Go runtime
+CGI writes and keeps the log, and the App's author writes almost nothing:
+
+- **A failure**: throw (raise). The runtime writes the one line
+  (`ERROR request op=<method> code=internal ref=…`) to
+  `<var>/serverlog/server.log`, and the browser gets the same number. The
+  App class prints nothing (its `log` option is off by default in Node).
+- **The request's number** reaches the App in the call frame (`ctx.ref`);
+  inside a handler `refOf()` / `ref_of()` returns it, so the App's failure
+  and detail lines carry it.
+- **A failure the App logs itself**, for a cause:
+  `serverlog.failed(method, 'internal', serverlog.cause(e, 'db.locked'))`,
+  then rethrow. The result then carries that number (`error.ref`) and the
+  runtime writes no second line.
+- **The App's lines**: the runtime reads the App process's stderr. Each whole
+  line of at most 1024 bytes in the line format goes to the same file, at
+  most 256 KiB per process (then one `WARN log event=dropped n=<lines>`);
+  anything else (a `print`, a traceback) goes to the runtime's stderr as
+  before, which DSM does not keep. The App drains its queue (at most 500 ms)
+  before the result, and the runtime waits at most 250 ms for the rest once
+  the process ends.
+- **Detail categories**: declare them in the App manifest (top-level
+  `server_log.categories`, the same rules as for container Apps). The runtime
+  serves `log.detail.status` and `log.detail.set` for administrators, audits
+  each change in `<var>/serverlog-audit.log` (`FileAudit`) and gives the
+  App process `SYNOPKGLAND_SERVERLOG_DIR=<var>/serverlog`, so
+  `details.open()` follows the state. The App declares the same ids with
+  `declare(...)` and opens before it serves (Node: `await details.open()`
+  before `app.run()`).
+
+```ts
+const details = serverlog.declare([{id: 'db'}])
+const dbLog = details.category('db')
+await details.open()
+app.method('files.list', async (ctx, p) => {
+  const rows = await query(p)
+  if (dbLog.on) dbLog.line('query', {rows: rows.length})            // DETAIL db.query ref=… rows=…
+  return rows
+})
+```
+
+There is no resident Node or Python process in bridge v1 (mode `socket` is
+reserved), so there is no daemon to wire. The package's background worker
+(`runtime --worker`) runs only the SDK's own jobs in Go; it persists its job
+lines to the same file.
 
 ### Never blocking
 
@@ -575,6 +637,7 @@ gone; each failure gives one line:
 | DSM sign-in service unavailable | `… code=auth_unavailable cause=<class>` |
 | a transfer that fails after its response started | `… started=true` (no number on screen); nothing when the browser went away (a failed write to it) |
 | bridge: the App could not start, a service failed, a download broke off | `code=app_unavailable cause=app.<class>`, `op=bridge.service`, `code=transfer_interrupted` |
+| bridge: an App method failed unexpectedly (unless the App wrote the line with `ctx.ref`) | `ERROR request op=<method> code=internal ref=…` |
 | an observer callback panic | `code=observer cause=panic` |
 | `InvokeAsAdministrator` handler panic | `code=internal cause=panic` |
 | background runner: schedule tick, claim, heartbeat, a job, its outcome | `ERROR job op=bg.…`, folded |
@@ -586,6 +649,19 @@ their format and the priority of failure lines.
 
 ## CLI
 
+- A native Node, Python or Rust App may declare top-level
+  `server_log.categories`. The CLI validates them as for a Compose App and
+  copies them into `bridge.json` as
+  `"server_log": {"categories": [{"id": "db"}, {"id": "calls", "label": {"en": "Calls"}, "description": {"en": "Each call with its length"}}]}`
+  (`description` optional, at most 160 bytes per locale)
+  (spec/bridge/v1/manifest.schema.json). The
+  runtime then registers `log.detail.status` and `log.detail.set`: the
+  route audit accepts them for such an App, they are not listed in its
+  `permissions.json` (the SDK policy gives them to administrators), and with
+  `ctl.registry` they belong in the generated
+  `synopkgland-operations.json` (the specs of `api/operations.json`). No
+  other key, permission or capability is needed: the runtime finds the
+  directories from the package ID.
 - `generate` and `check`: `log.detail.status` and `log.detail.set` are SDK
   routes like `gateway.passthrough.*` (group `serverLog` in
   `api/sdk-permissions.json`, typed specs in `api/operations.json`); an App

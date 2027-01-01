@@ -24,12 +24,12 @@ import secrets
 import select
 import threading
 import time
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Set
 
 __all__ = [
     "AI", "DATABASE", "DEBUG", "OUTBOUND", "PERFORMANCE", "REF_HEADER",
-    "Detail", "Details", "cause", "cause_of", "declare", "failed", "flush",
-    "job_failed", "job_finished", "job_recovered", "new_ref", "parse_ref",
+    "Detail", "Details", "cause", "cause_of", "declare", "drained", "failed", "flush",
+    "job_failed", "job_finished", "job_recovered", "logged_failure", "new_ref", "parse_ref",
     "recovered", "ref_of", "set_output", "slow_action", "started", "stopped",
     "with_ref",
 ]
@@ -421,8 +421,23 @@ def with_ref(ref: Optional[str]) -> Iterator[None]:
 
 
 def ref_of() -> str:
-    """The number of the surrounding with_ref, else ""."""
+    """The number of the surrounding with_ref, else "". Inside a handler of App it is
+    the request's number, which the browser gets with an error."""
     return _ref_var.get()
+
+
+_logged: Set[str] = set()
+
+
+def logged_failure(ref: str) -> bool:
+    """Whether failed() wrote (or folded) a line with ref, the number of its surrounding
+    with_ref, in this process. App asks it so the runtime writes no second line."""
+    return ref in _logged
+
+
+def drained(timeout: float) -> bool:
+    """Waits until the queued lines are written, at most timeout seconds."""
+    return _writer.wait_idle(timeout)
 
 
 # ---- causes ----
@@ -500,7 +515,12 @@ def failed(op: str, code: str, err_or_cause: Any = None) -> str:
     key = ("ERROR", "request", o, code, c)
     with _fold_lock:
         now = _clock()
-        ref = ref_of() or _active(key, now) or new_ref()
+        ref = ref_of()
+        if ref:
+            if len(_logged) >= 64:
+                _logged.clear()
+            _logged.add(ref)
+        ref = ref or _active(key, now) or new_ref()
         if _hit(key, ref, now, 0) is not None:
             return ref
         _open(key, ref, now, 0)

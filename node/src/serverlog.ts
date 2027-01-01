@@ -398,9 +398,28 @@ export function withRef<T>(ref: string | undefined, fn: () => T): T {
   return r ? refs.run(r, fn) : fn()
 }
 
-/** The number of the surrounding withRef, else ''. */
+/**
+ * The number of the surrounding withRef, else ''. Inside a handler of the App
+ * class it is the request's number, which the browser gets with an error.
+ */
 export function refOf(): string {
   return refs.getStore() ?? ''
+}
+
+const logged = new Set<string>()
+
+function noteLogged(ref: string): void {
+  if (logged.size >= 64) logged.clear()
+  logged.add(ref)
+}
+
+/**
+ * Whether failed() wrote (or folded) a line with ref, the number of its
+ * surrounding withRef, in this process. The App class asks it so the runtime
+ * writes no second line for the call.
+ */
+export function loggedFailure(ref: string): boolean {
+  return logged.has(ref)
 }
 
 // ---- causes ----
@@ -489,6 +508,7 @@ export function failed(op: string, code: string, errOrCause?: unknown): string {
   const now = clock()
   const key = foldKey('ERROR', 'request', o, code, c)
   let ref = refOf()
+  if (ref !== '') noteLogged(ref)
   if (ref === '') ref = active(key, now) ?? newRef()
   if (hit(key, ref, now, 0) !== undefined) return ref
   const l = new Line(now, 'ERROR', 'request')
@@ -597,7 +617,8 @@ export function stopped(reason: string): Promise<void> {
   return drained(2000)
 }
 
-function drained(ms: number): Promise<void> {
+/** Resolves once the queued lines are written, at most ms later. */
+export function drained(ms: number): Promise<void> {
   if (sink) {
     const s = sink
     if (s.writableLength === 0) return Promise.resolve()

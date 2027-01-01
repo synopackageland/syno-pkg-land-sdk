@@ -32,6 +32,7 @@ export interface CallContext {
   locale: string;
   request_id: string;
   deadline_ms: number;
+  ref?: string;
   on_behalf?: {
     via: string;
     actor: string;
@@ -71,6 +72,7 @@ export interface Result {
 export interface ResultError {
   code: string;
   message: string;
+  ref?: string;
 }
 export interface Batch {
   t: "batch";

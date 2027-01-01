@@ -44,8 +44,17 @@ export declare function newRef(): string;
 export declare function parseRef(s: unknown): string | undefined;
 /** Runs fn with ref as the number of every line it writes (also after awaits). An invalid ref is ignored. */
 export declare function withRef<T>(ref: string | undefined, fn: () => T): T;
-/** The number of the surrounding withRef, else ''. */
+/**
+ * The number of the surrounding withRef, else ''. Inside a handler of the App
+ * class it is the request's number, which the browser gets with an error.
+ */
 export declare function refOf(): string;
+/**
+ * Whether failed() wrote (or folded) a line with ref, the number of its
+ * surrounding withRef, in this process. The App class asks it so the runtime
+ * writes no second line for the call.
+ */
+export declare function loggedFailure(ref: string): boolean;
 /**
  * Attaches a safe cause to err for its failure line: 1 to 40 characters from
  * [a-z0-9_.-] naming a class, never a value ("db.locked", "stt.upstream").
@@ -89,6 +98,8 @@ export declare function started(version: string): void;
  * until the output has taken them.
  */
 export declare function stopped(reason: string): Promise<void>;
+/** Resolves once the queued lines are written, at most ms later. */
+export declare function drained(ms: number): Promise<void>;
 export interface CategorySpec {
     /** [a-z][a-z0-9_]{0,23}; the standard ids where they fit. */
     id: string;

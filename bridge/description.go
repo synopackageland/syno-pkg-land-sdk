@@ -23,5 +23,10 @@ func DescribeRuntimeRoutes(raw, permissions []byte, portalExecutor bool) ([]map[
 	}
 	cfg := Config{PackageID: "Description", DataDir: ".", PortalExecutor: portalExecutor}
 	session := &Session{Methods: m.Methods, Transfers: m.Transfers}
-	return api.DescribeRoutes(permissions, append(Routes(session), cfg.services(m).routes()...)...)
+	routes := append(Routes(session), cfg.services(m).routes()...)
+	if m.ServerLog != nil {
+		// Described, never served: no handler runs, so no state is opened.
+		routes = append(routes, api.LogDetailRoutes(nil)...)
+	}
+	return api.DescribeRoutes(permissions, routes...)
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/synopackageland/syno-pkg-land-sdk/background"
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 )
 
 // ErrNoBackground means bridge.json enables neither jobs nor delegate, so the
@@ -32,6 +33,10 @@ func Worker(ctx context.Context, cfg Config, info background.WorkerInfo) error {
 	}
 	if !m.Capabilities.Jobs && m.Capabilities.Delegate == nil {
 		return ErrNoBackground
+	}
+	// The job lines go to the same file as the CGI's.
+	if err := serverlog.Persist(cfg.serverLogDir()); err != nil {
+		return err
 	}
 	return cfg.delegate(m.Capabilities.Delegate, background.NewStore(cfg.jobDir())).Run(ctx, info)
 }

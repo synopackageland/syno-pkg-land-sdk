@@ -4,6 +4,7 @@ import { Channel, type Received } from './channel.js'
 import { Call, type Context } from './context.js'
 import { browserError } from './errors.js'
 import type { CallContext, Result } from './frames.js'
+import * as serverlog from './serverlog.js'
 
 /** The channel protocol version this SDK speaks. */
 export const VERSION = 1
@@ -21,8 +22,9 @@ export type Handler<P = unknown> = (ctx: Context, params: P) => unknown
 
 export interface AppOptions {
   /**
-   * Where a redacted failure event goes (stderr by default). Original
-   * exceptions and request bodies are never passed to this callback.
+   * Called with a redacted event when a handler fails unexpectedly; nothing
+   * by default, as the runtime writes the failure's server log line.
+   * Original exceptions and request bodies are never passed to it.
    */
   log?: (error: unknown) => void
 }
@@ -32,10 +34,10 @@ const internal = { code: 'internal', message: 'internal error' }
 /** The App: its methods, served on one channel per call. */
 export class App {
   readonly #methods = new Map<string, Handler<never>>()
-  readonly #log: (error: unknown) => void
+  readonly #log: ((error: unknown) => void) | undefined
 
   constructor(options: AppOptions = {}) {
-    this.#log = options.log ?? ((error) => console.error(error))
+    this.#log = options.log
   }
 
   /** Registers a method; its name must be in the package's bridge.json. */
@@ -77,6 +79,8 @@ export class App {
       states.set(id, state)
       const result = await this.#answer(id, call, state.ctx)
       state.close()
+      // The runtime ends the process after the result: its lines go first.
+      await serverlog.drained(500)
       await channel.write(result)
     }
   }
@@ -112,18 +116,23 @@ export class App {
 
   // The encoded result frame. Data that JSON cannot encode fails here, before
   // anything is written.
+  // The handler runs with the request's number as serverlog.refOf(); an
+  // error after serverlog.failed() wrote that number's line carries it, and
+  // the runtime writes no second line.
   async #answer(id: string, call: Received, ctx: Context): Promise<string> {
     const encode = (frame: Result) => JSON.stringify(frame)
+    const ref = serverlog.parseRef((call.ctx as CallContext | undefined)?.ref)
     try {
       const handler = this.#methods.get(call.method as string)
       if (!handler) throw new Error(`the runtime called ${String(call.method)}, which the App does not have`)
-      const data = await handler(ctx, call.params as never)
+      const data = await serverlog.withRef(ref, () => handler(ctx, call.params as never))
       return encode({ t: 'result', id, ok: true, data: data === undefined ? null : data })
     } catch (e) {
+      const logged = ref !== undefined && serverlog.loggedFailure(ref) ? { ref } : {}
       const error = browserError(e)
-      if (error) return encode({ t: 'result', id, ok: false, error })
-      this.#log({...internal})
-      return encode({ t: 'result', id, ok: false, error: internal })
+      if (error) return encode({ t: 'result', id, ok: false, error: { ...error, ...logged } })
+      this.#log?.({...internal})
+      return encode({ t: 'result', id, ok: false, error: { ...internal, ...logged } })
     }
   }
 }

@@ -80,7 +80,7 @@ onBeforeUnmount(()=>{
   <Skeleton v-if="!status&&!error" width="16rem" height="28px" data-placeholder-row />
   <template v-else-if="status">
    <div class="server-log-controls">
-    <TagPicker v-model="chosen" class="server-log-picker" :options="options" :colored="false" :disabled="busy" :placeholder="m.choose" :search-placeholder="m.search" :empty-text="m.noMatch" :label="m.title" width="30rem" :row-height="52" data-categories>
+    <TagPicker v-model="chosen" class="server-log-picker" :options="options" :colored="false" :disabled="busy" :placeholder="m.choose" :search-placeholder="m.search" :empty-text="m.noMatch" :label="m.title" width="30rem" preserve-order data-categories>
      <template #option="{row}">
       <span class="server-log-option" :data-category="row.value"><span>{{ row.label }}</span><small v-if="descriptions[row.value]">{{ descriptions[row.value] }}</small></span>
      </template>
