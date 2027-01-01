@@ -5,6 +5,7 @@ package serverlog
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log"
 	"os"
 	"os/exec"
@@ -143,5 +144,19 @@ func TestPersistTouchesNothingOnSuccess(t *testing.T) {
 	FlushDetails()
 	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
 		t.Fatalf("touched: %v", err)
+	}
+}
+
+func TestPersistClockSetBackDoesNotHideFailures(t *testing.T) {
+	dir := t.TempDir()
+	later := time.Now().Add(24 * time.Hour).UnixMilli()
+	raw := fmt.Sprintf(`[{"k":["ERROR","job","job.a","","error"],"ref":"7K3M-Q9TD","t":%d,"n":2}]`, later)
+	if err := os.WriteFile(filepath.Join(dir, foldsFile), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fileFolds(dir, logFile(dir), nil)
+	out, _ := os.ReadFile(filepath.Join(dir, logFileName))
+	if !strings.Contains(string(out), "n=2") {
+		t.Fatalf("summary not written: %q", out)
 	}
 }

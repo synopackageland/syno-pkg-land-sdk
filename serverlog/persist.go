@@ -58,7 +58,10 @@ func (dir logFile) Write(p []byte) (int, error) {
 		info, err := f.Stat()
 		if err == nil && info.Size() > 0 && info.Size()+int64(len(p)) > MaxLogFile && try == 0 {
 			f.Close()
-			_ = os.Rename(path, path+".1")
+			// Another process may have rotated it since.
+			if now, err := os.Lstat(path); err == nil && os.SameFile(now, info) {
+				_ = os.Rename(path, path+".1")
+			}
 			continue
 		}
 		defer f.Close()
@@ -123,7 +126,11 @@ func fileFolds(dir string, w io.Writer, fn func(*folder) []byte) (os.FileInfo, t
 			break
 		}
 		k := foldKey{s.K[0], s.K[1], s.K[2], s.K[3], s.K[4]}
-		f.open_[k] = &fold{key: k, ref: s.Ref, first: time.UnixMilli(s.First), n: s.N, refs: s.Refs, more: s.More, dur: time.Duration(s.Ms) * time.Millisecond}
+		first := time.UnixMilli(s.First)
+		if now := clock(); first.After(now) {
+			first = now.Add(-foldWindow) // the clock was set back: the window is over
+		}
+		f.open_[k] = &fold{key: k, ref: s.Ref, first: first, n: s.N, refs: s.Refs, more: s.More, dur: time.Duration(s.Ms) * time.Millisecond}
 	}
 	writeLines(w, runFolds(f, fn))
 	saved = saved[:0]
