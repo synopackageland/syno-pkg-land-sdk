@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.53.101 (2027-01-01)
 
 - v2 operation registries and descriptors accept authenticated file download declarations and cursor paging metadata for the matching CLI. Download declarations can keep the RPC available as an AI read tool.
+- Reuse the existing executor release and digests.
 
 ## 0.53.100 (2027-01-01)
 
