@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.53.103 (2027-01-01)
+
+- `serverlog.Persist(dir)`: a CGI, whose output DSM does not keep, writes its server log lines to `<dir>/server.log` (1 MiB and one old file), and repeats of one fault fold across its processes. Call it once at the start with the directory given to `Details.Open`. See [Server log](docs/server-log.md).
+- Reuse the existing executor release and digests.
+
 ## 0.53.102 (2027-01-01)
 
 - `serverlog` and `api.WithServerLog`: one line per unexpected failure or slow request (time, operation, code, duration, phase, cause) with an error number (`error.ref`) that the browser shows through `errorRef` and `withErrorNumber`. Success and expected refusals write nothing; repeats fold into one line. See [Server log](docs/server-log.md).

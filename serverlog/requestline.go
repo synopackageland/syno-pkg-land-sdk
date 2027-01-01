@@ -38,10 +38,7 @@ func (r *Request) FailureRef(op, code, cause string) Ref {
 	if r.ref != "" {
 		return r.ref
 	}
-	outMu.Lock()
-	ref, ok := folds.active(foldKey{levelError, "request", opOrDash(op), code, cause}, clock())
-	outMu.Unlock()
-	if ok {
+	if ref, ok := activeRef(foldKey{levelError, "request", opOrDash(op), code, cause}); ok {
 		r.ref, r.adopted = ref, true
 		return ref
 	}
@@ -59,12 +56,6 @@ func (r *Request) WriteFailure(f Failure, t Timing) {
 	}
 	key := foldKey{levelError, "request", opOrDash(f.Op), f.Code, f.Cause}
 	now := clock()
-	outMu.Lock()
-	_, folded := folds.hit(key, ref, now, t.Duration)
-	outMu.Unlock()
-	if folded {
-		return
-	}
 	l := newLine(now, levelError, "request")
 	l.add("op", opOrDash(f.Op))
 	l.add("code", f.Code)
@@ -86,10 +77,7 @@ func (r *Request) WriteFailure(f Failure, t Timing) {
 	if f.At != "" {
 		l.add("at", f.At)
 	}
-	outMu.Lock()
-	folds.open(key, ref, now, t.Duration)
-	outMu.Unlock()
-	emit(l)
+	foldOrWrite(key, ref, ref, now, t.Duration, l)
 }
 
 // WriteSlow writes the request's slow line (limit is the limit it passed).
@@ -101,12 +89,6 @@ func (r *Request) WriteSlow(op string, limit time.Duration, status int, t Timing
 	ref := r.Ref()
 	key := foldKey{levelWarn, "request", opOrDash(op), "", ""}
 	now := clock()
-	outMu.Lock()
-	_, folded := folds.hit(key, ref, now, t.Duration)
-	outMu.Unlock()
-	if folded {
-		return
-	}
 	l := newLine(now, levelWarn, "request")
 	l.add("op", opOrDash(op))
 	l.add("ref", ref)
@@ -116,10 +98,7 @@ func (r *Request) WriteSlow(op string, limit time.Duration, status int, t Timing
 	if status != 0 {
 		l.add("status", status)
 	}
-	outMu.Lock()
-	folds.open(key, ref, now, t.Duration)
-	outMu.Unlock()
-	emit(l)
+	foldOrWrite(key, ref, ref, now, t.Duration, l)
 }
 
 func (r *Request) addTiming(l *line, t Timing) {

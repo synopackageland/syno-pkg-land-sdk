@@ -18,7 +18,8 @@ const MaxLine = 1024
 // The first is written at once; the ones after it within the window only
 // count, and one line with n= and refs= follows when the window ends (on the
 // next line written after it, or Flush). Folding holds at most FoldKeys
-// faults and works within one process: a CGI writes each failure.
+// faults and works within one process, or across the processes of a CGI
+// that call Persist with the same directory.
 const (
 	FoldWindow = time.Minute
 	FoldKeys   = 128
@@ -52,6 +53,9 @@ func SetOutput(w io.Writer) {
 func writer() io.Writer {
 	if output != nil {
 		return output
+	}
+	if persistDir != "" {
+		return logFile(persistDir)
 	}
 	return log.Writer()
 }
@@ -227,12 +231,7 @@ func JobFailed(ctx context.Context, job string, err error) Ref {
 	ref := RefOf(ctx)
 	cause := CauseOf(err)
 	key := foldKey{level: levelError, event: "job", op: job, cause: cause}
-	outMu.Lock()
-	adopted, folded := folds.hit(key, ref, clock(), 0)
-	outMu.Unlock()
-	if folded {
-		return adopted
-	}
+	given := ref
 	if ref == "" {
 		ref = NewRef()
 	}
@@ -243,10 +242,9 @@ func JobFailed(ctx context.Context, job string, err error) Ref {
 	if at := AtOf(err); at != "" {
 		l.add("at", at)
 	}
-	outMu.Lock()
-	folds.open(key, ref, clock(), 0)
-	outMu.Unlock()
-	emit(l)
+	if adopted, folded := foldOrWrite(key, given, ref, clock(), 0, l); folded {
+		return adopted
+	}
 	return ref
 }
 
@@ -294,15 +292,7 @@ func SlowAction(ctx context.Context, op string, took time.Duration, summary ...a
 	ref := RefOf(ctx)
 	key := foldKey{level: levelWarn, event: "action", op: op}
 	now := clock()
-	outMu.Lock()
-	kept, folded := folds.hit(key, ref, now, took)
-	outMu.Unlock()
-	if folded {
-		if ref == "" {
-			return kept
-		}
-		return ref
-	}
+	given := ref
 	if ref == "" {
 		ref = NewRef()
 	}
@@ -311,10 +301,9 @@ func SlowAction(ctx context.Context, op string, took time.Duration, summary ...a
 	l.add("ref", ref)
 	l.add("ms", ms(took))
 	l.pairs(summary)
-	outMu.Lock()
-	folds.open(key, ref, now, took)
-	outMu.Unlock()
-	emit(l)
+	if kept, folded := foldOrWrite(key, given, ref, now, took, l); folded && given == "" {
+		return kept
+	}
 	return ref
 }
 
@@ -340,20 +329,11 @@ func (w errorLogWriter) Write(p []byte) (int, error) {
 	}
 	key := foldKey{level: level, event: "http", op: string(w), cause: cause}
 	now := clock()
-	outMu.Lock()
-	_, folded := folds.hit(key, "", now, 0)
-	outMu.Unlock()
-	if folded {
-		return len(p), nil
-	}
 	ref := NewRef()
 	l := newLine(now, level, "http")
 	l.add("op", string(w))
 	l.add("ref", ref)
 	l.add("cause", cause)
-	outMu.Lock()
-	folds.open(key, ref, now, 0)
-	outMu.Unlock()
-	emit(l)
+	foldOrWrite(key, "", ref, now, 0, l)
 	return len(p), nil
 }
