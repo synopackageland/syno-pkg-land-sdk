@@ -18,6 +18,7 @@ export {PageMetaMenu, PageMetaTarget, type PageMetaMenuHost} from './shell/page-
 export type {AppShellDenied, AppShellGroup, AppShellPage, AppShellPageEntry, AppShellPageFields, AppShellPageItem, AppShellPageSurface} from './shell/app-pages'
 export {useAppShellPage} from './shell/shell-page'
 export {default as PortalSettings} from './portal/PortalSettings.vue'
+export {default as ServerLogSettings} from './server-log/ServerLogSettings.vue'
 export {default as LoginPage} from './identity/LoginPage.vue'
 export {default as ExecutorNotice} from './delegate/ExecutorNotice.vue'
 export {default as AuthorizationGate} from './authorization/AuthorizationGate.vue'

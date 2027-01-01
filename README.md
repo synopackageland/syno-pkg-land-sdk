@@ -61,6 +61,10 @@ should not add it. Writes, AI and streams never auto-replay.
 For owner-bound asynchronous Go work, structured results and ctl integration, see
 [Structured background jobs](docs/background-results.md).
 
+[Server log](docs/server-log.md): one line per unexpected failure or slow
+request with an error number the browser shows, and detail categories an
+administrator switches on for 30 minutes.
+
 [Safe self-package restart](docs/self-package-restart.md) provides a pinned
 native DSM stop/start flow with protected confirmation and durable references.
 

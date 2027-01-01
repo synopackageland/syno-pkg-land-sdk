@@ -8,7 +8,7 @@ import (
 
 func TestSDKPolicyCannotBeOverridden(t *testing.T) {
 	h := func(context.Context, Caller, json.RawMessage) (any, error) { return nil, nil }
-	for _, method := range []string{"nas.files.list", "bg.jobs.purge", "identity.login", "portal.register", "portal.unregister", "gateway.passthrough.status", "gateway.passthrough.set"} {
+	for _, method := range []string{"nas.files.list", "bg.jobs.purge", "identity.login", "portal.register", "portal.unregister", "gateway.passthrough.status", "gateway.passthrough.set", "log.detail.status", "log.detail.set"} {
 		for _, permission := range []string{"public", "authenticated", "administrators"} {
 			raw := []byte(`{"schema":1,"default":"administrators","methods":{"` + method + `":"` + permission + `"}}`)
 			if _, err := NewServerWithPermissions(&fakeAuth{}, raw, Handle(method, h)); err == nil {

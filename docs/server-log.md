@@ -149,9 +149,11 @@ if dbLog.On() { dbLog.Line(ctx, "query", "table", table, "rows", n, "ms", ms) }
   off, and the process that does writes one `INFO detail event=off
   reason=restart|expired|bytes` line.
 - The state is the file `<dir>/detail.json`; every process of the App that
-  `Open`s the same directory follows it within two seconds. A CGI App has no
-  long-running process to call `Restarted`; its package start removes the
-  state file (see "CLI" below).
+  `Open`s the same directory (a front CGI, its daemon, a child process) follows
+  it within two seconds, so no parent has to pass it on. Bytes count per
+  process and add up in the state file at the end of each request and every
+  16 KiB. A CGI App has no long-running process to call `Restarted`; its
+  package start removes the state file (see "CLI" below).
 - Detail lines carry the request's number: `DETAIL db.query ref=… table=…`.
 
 ### Administrator routes
@@ -179,14 +181,31 @@ catch (e) { message.value = withErrorNumber(copy[e.code] ?? copy.failed, e, loca
 
 The client rejects with the server's error object as it came
 (`ApiError = {code, message, details?, ref?}`); a failed batch item has
-`error.ref` too. The administrator panel:
+`error.ref` too, and a failed SDK background job `errorRef`. `errorRef(e)`
+returns the number only when it has the accepted format;
+`errorNumberText(e, locale)` is "Error number 7K3M-Q9TD" in the SDK's nine
+languages.
+
+The administrator panel, next to the SDK's other settings panels
+(`PortalSettings`, `SharedFolderSettings`):
 
 ```vue
 <ServerLogSettings :access="createLogDetailAccess({call: client.call, locale})" />
 ```
 
-shows the declared categories as checkboxes, the time left and "Switch off
-now", in the SDK's languages.
+It shows the declared categories as checkboxes (standard ones labelled by
+the SDK, the App's own with their `Label`), the minutes left and the bytes
+used, Apply and "Switch off now". A refusal shows its message with its
+number.
+
+### UI kit
+
+The UI kit's `Callout` already shows a machine code after the message
+(`code` prop). The error number needs one change there, not a copy in the
+SDK: a `reference` prop (string) on `Callout`, shown after the message as
+"Error number 7K3M-Q9TD" in a quieter style with the kit's `CopyButton`, its
+label localized through the kit's text defaults (`referenceLabel`). Until it
+exists the SDK puts the number into the message text (`withErrorNumber`).
 
 ## Moving an App off `log.Printf`
 
@@ -230,9 +249,38 @@ now", in the SDK's languages.
 Node, Python and Rust runtimes follow this contract; the SDK builds it for Go
 only for now.
 
+## What the SDK writes itself
+
+The SDK's own `log.Print("… [redacted]")` places on the request path are
+gone; each failure gives one line:
+
+| Where | Line |
+| --- | --- |
+| a handler error that is not an `*api.Error` | `ERROR request … code=internal cause=<class>` |
+| a handler panic, a panic in a batch call or group | `… code=internal cause=panic` |
+| DSM sign-in service unavailable | `… code=auth_unavailable cause=<class>` |
+| a transfer that fails after its response started | `… started=true` (no number on screen) |
+| bridge: the App could not start, a service failed, a download broke off | `code=app_unavailable cause=app.<class>`, `op=bridge.service`, `code=transfer_interrupted` |
+| an observer callback panic | `code=observer cause=panic` |
+| `InvokeAsAdministrator` handler panic | `code=internal cause=panic` |
+| background runner: schedule tick, claim, heartbeat, a job, its outcome | `ERROR job op=bg.…`, folded |
+| `http.Server.ErrorLog` of `ServeIngress` | `WARN http op=ingress cause=tls\|accept\|http`, `ERROR … cause=panic`, folded, without net/http's text |
+| origin scheme differs from the transport (behind a TLS proxy) | `DETAIL debug.origin_scheme`, only with the App's `debug` category on |
+
+The supervisor's own lines in `daemonctl` (restart state, final error) keep
+their format and the priority of failure lines.
+
 ## CLI
 
 - `generate` and `check`: `log.detail.status` and `log.detail.set` are SDK
-  routes like `gateway.passthrough.*`; their specs come from the SDK catalog.
-- For an App without a resident process, the package start should remove
-  `<var>/serverlog/detail.json` so a restart switches detail off.
+  routes like `gateway.passthrough.*` (group `serverLog` in
+  `api/sdk-permissions.json`, typed specs in `api/operations.json`); an App
+  registers them with `api.LogDetailRoutes` and does not list them in its own
+  permissions. They belong to no capability, so no manifest change is
+  needed; the route audit finds them through the App's route exporter.
+- Needed: for an App without a long-running process, the package start
+  script removes `<var>/serverlog/detail.json`, so that a package restart
+  switches detail off (a long-running App calls `Restarted`; a machine
+  restart is detected by its boot id either way). The directory is the one
+  the App passes to `Open`; the CLI's templates should use
+  `<var>/serverlog`.
