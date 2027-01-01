@@ -122,21 +122,20 @@ func writeServerLogAudit(stateDir string, a serverlog.Audit) error {
 	if err != nil {
 		return err
 	}
-	token := func(s string) string {
-		if serverlog.Token(s) {
-			return s
-		}
-		return "?"
-	}
 	line := a.At.UTC().Format("2006-01-02T15:04:05.000Z") + " INFO detail"
 	if len(a.Categories) == 0 {
 		line += " event=off"
 	} else {
-		line += " event=on cats=" + token(strings.Join(a.Categories, ",")) + " until=" + a.Until.UTC().Format("2006-01-02T15:04:05Z")
+		line += " event=on cats=" + strings.Join(a.Categories, ",") + " until=" + a.Until.UTC().Format("2006-01-02T15:04:05Z")
 	}
-	line += " reason=" + token(a.Reason)
+	line += " reason=" + a.Reason
 	if a.User != "" {
-		line += " by=" + token(a.User)
+		// An account name may hold a space or a backslash; an audit line keeps it, quoted.
+		by := a.User
+		if !serverlog.Token(by) {
+			by = strconv.Quote(by)
+		}
+		line += " by=" + by
 	}
 	_, err = f.WriteString(line + "\n")
 	if cerr := f.Close(); err == nil {
