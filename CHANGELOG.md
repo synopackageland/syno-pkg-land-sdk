@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.53.105 (2027-01-02)
+
+- **Native Node, Python and Rust Apps keep a server log.** The bridge runtime writes `<var>/serverlog/server.log`, takes the App's own lines from its stderr, and passes the request's number into the App (`refOf()`, `ref_of()`), so one failure is one line with the number the browser shows. `bridge.json` accepts `server_log.categories`, served as `log.detail.status` and `log.detail.set`.
+- **The server log panel is one line**: a multi-select of the categories with their descriptions, the minutes left and Apply. It follows changes made elsewhere and can link to DSM Support Center. It needs `@synopackageland/ui` 0.25.88.
+- `serverlog.Category` has an optional `Description` (at most 160 bytes per locale).
+- Writing detail state, usage and folds no longer happens during a request: the two-second watcher and process exit do it. **A short CGI calls `serverlog.Flush()` after `cgi.Serve` returns.** Details opened without a directory now expire too.
+- `background.SubmitRequest.Kind` names the job in its server log line (`op=bg.job.<kind>`). Expected refusals of a job write no line and carry no number.
+- `api.NoteHTTPError(w, err)` gives a `HandleHTTP` handler that answers in its own format the error number and its one line.
+- `serverlog.FileAudit(path)` is a ready audit hook for an App without a database.
+- A folded line lists each error number once.
+- Reuse the existing executor release and digests.
+
 ## 0.53.104 (2027-01-02)
 
 - The server log for Node (`serverlog` in `@synopackageland/app`) and Python (`synopkgland_app.serverlog`): the same lines, error numbers, folding and detail categories as Go. A call never waits for the output. See [Server log](docs/server-log.md#node-and-python).
