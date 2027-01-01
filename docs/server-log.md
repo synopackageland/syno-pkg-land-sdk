@@ -761,7 +761,7 @@ gone; each failure gives one line:
 | an observer callback panic | `code=observer cause=panic` |
 | `InvokeAsAdministrator` handler panic | `code=internal cause=panic` |
 | background runner: schedule tick, claim, heartbeat, a job, its outcome | `ERROR job op=bg.…`, folded |
-| `http.Server.ErrorLog` of `ServeIngress` | `WARN http op=ingress cause=tls\|accept\|http`, `ERROR … cause=panic`, folded, without net/http's text |
+| `http.Server.ErrorLog` of `ServeIngress`, the identity gateway (`op=gateway`, `gateway.native`, `gateway.origin`, its proxy `gateway.proxy`), `ipc` and the outbound probe proxy (`probe`) | `WARN http op=<server> cause=tls\|accept\|upstream\|http`, `ERROR … cause=panic`, folded, without net/http's text; nothing for an ordinary end of a connection (a client that leaves, times out or refuses the certificate during the TLS handshake, plain HTTP or an old TLS version on the TLS port, a query with semicolons) |
 | origin scheme differs from the transport (behind a TLS proxy) | `DETAIL debug.origin_scheme`, only with the App's `debug` category on |
 
 The supervisor's own lines in `daemonctl` (restart state, final error) keep

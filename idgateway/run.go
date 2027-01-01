@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/synopackageland/syno-pkg-land-sdk/internal/runtimebudget"
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 	"log"
 	"math/big"
 	"net"
@@ -153,9 +154,6 @@ func Run(ctx context.Context, cfg Config, ports DSMPorts, app []string) error {
 			}
 		}()
 	}
-	// Keep-alive connections that send nothing are closed; request bodies and
-	// responses stream, so there is no read or write deadline.
-	const idleTimeout = 2 * time.Minute
 	var servers []*http.Server
 	errc := make(chan error, 4)
 	serve := func(addr string, h http.Handler, cert *tls.Certificate) error {
@@ -163,7 +161,7 @@ func Run(ctx context.Context, cfg Config, ports DSMPorts, app []string) error {
 		if err != nil {
 			return err
 		}
-		srv := &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: idleTimeout}
+		srv := gatewayServer(h, "gateway")
 		if cert != nil {
 			l = tls.NewListener(l, &tls.Config{Certificates: []tls.Certificate{*cert}, MinVersion: tls.VersionTLS12})
 		}
@@ -186,7 +184,7 @@ func Run(ctx context.Context, cfg Config, ports DSMPorts, app []string) error {
 		if err != nil {
 			return err
 		}
-		srv := &http.Server{Handler: nativeIngressHandler(cfg, gw.Front), ReadHeaderTimeout: 30 * time.Second, IdleTimeout: idleTimeout}
+		srv := gatewayServer(nativeIngressHandler(cfg, gw.Front), "gateway.native")
 		servers = append(servers, srv)
 		go func() { errc <- srv.Serve(listener) }()
 	}
@@ -195,7 +193,7 @@ func Run(ctx context.Context, cfg Config, ports DSMPorts, app []string) error {
 		if err != nil {
 			return err
 		}
-		srv := &http.Server{Handler: originIngressHandler(cfg, gw.Origin), ReadHeaderTimeout: 30 * time.Second, IdleTimeout: idleTimeout}
+		srv := gatewayServer(originIngressHandler(cfg, gw.Origin), "gateway.origin")
 		servers = append(servers, srv)
 		go func() { errc <- srv.Serve(listener) }()
 	}
@@ -279,4 +277,14 @@ func daemonReadiness(socket, digest string, budget time.Duration) func(context.C
 		line, err := bufio.NewReaderSize(conn, 256).ReadString('\n')
 		return err == nil && line == "ok\n"
 	}
+}
+
+// gatewayServer is one of the gateway's HTTP servers. Keep-alive
+// connections that send nothing are closed; request bodies and responses
+// stream, so there is no read or write deadline. net/http's reports go to
+// the server log as folded lines without their text, and an ordinary end
+// of a connection (a client that leaves during the TLS handshake or
+// refuses the certificate) writes none (serverlog.ErrorLog).
+func gatewayServer(h http.Handler, name string) *http.Server {
+	return &http.Server{Handler: h, ReadHeaderTimeout: 30 * time.Second, IdleTimeout: 2 * time.Minute, ErrorLog: serverlog.ErrorLog(name)}
 }

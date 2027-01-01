@@ -358,17 +358,56 @@ func SlowAction(ctx context.Context, op string, took time.Duration, summary ...a
 	return ref
 }
 
-// ErrorLog is an http.Server ErrorLog that writes a folded line for what
-// net/http reports, without its text (which can hold addresses, paths or a
-// panic value): ERROR with cause=panic for a handler panic, else WARN with
-// cause tls, accept or http. server names the server (a token).
+// ErrorLog is an http.Server or httputil.ReverseProxy ErrorLog that writes a
+// folded line for what net/http reports, without its text (which can hold
+// addresses, paths or a panic value): ERROR with cause=panic for a handler
+// panic, else WARN with cause tls, accept, upstream (a proxied response broke
+// off) or http. An ordinary end of a connection writes nothing: a client that
+// leaves or times out during the TLS handshake, refuses the certificate,
+// speaks plain HTTP or an old TLS version to the TLS port, or sends a query
+// with semicolons. server names the server (a token).
 func ErrorLog(server string) *log.Logger {
 	return log.New(errorLogWriter(server), "", 0)
 }
 
 type errorLogWriter string
 
+// ordinaryTLSEnds are the TLS handshake failures a client causes by leaving
+// or refusing: scanners, a browser that does not trust the certificate, a
+// connection closed early.
+var ordinaryTLSEnds = [][]byte{
+	[]byte("EOF"),
+	[]byte("connection reset by peer"),
+	[]byte("broken pipe"),
+	[]byte("i/o timeout"),
+	[]byte("use of closed network connection"),
+	[]byte("remote error: tls:"),
+	[]byte("first record does not look like a TLS handshake"),
+	[]byte("client sent an HTTP request to an HTTPS server"),
+	[]byte("client offered only unsupported versions"),
+	[]byte("no cipher suite supported by both client and server"),
+	[]byte("unsupported SSLv2 handshake received"),
+}
+
+func ordinaryEnd(p []byte) bool {
+	if bytes.Contains(p, []byte("URL query contains semicolon")) {
+		return true
+	}
+	if !bytes.Contains(p, []byte("TLS handshake error")) {
+		return false
+	}
+	for _, s := range ordinaryTLSEnds {
+		if bytes.Contains(p, s) {
+			return true
+		}
+	}
+	return false
+}
+
 func (w errorLogWriter) Write(p []byte) (int, error) {
+	if ordinaryEnd(p) {
+		return len(p), nil
+	}
 	level, cause := levelWarn, "http"
 	switch {
 	case bytes.Contains(p, []byte("panic serving")):
@@ -377,6 +416,8 @@ func (w errorLogWriter) Write(p []byte) (int, error) {
 		cause = "tls"
 	case bytes.Contains(p, []byte("Accept error")):
 		cause = "accept"
+	case bytes.Contains(p, []byte("httputil: ReverseProxy")):
+		cause = "upstream"
 	}
 	key := foldKey{level: level, event: "http", op: string(w), cause: cause}
 	now := clock()

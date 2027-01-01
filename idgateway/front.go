@@ -10,6 +10,7 @@ import (
 	"github.com/synopackageland/syno-pkg-land-sdk/internal/composeingress"
 	"github.com/synopackageland/syno-pkg-land-sdk/internal/runtimebudget"
 	"github.com/synopackageland/syno-pkg-land-sdk/ipc"
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 	"io"
 	"log"
 	"net"
@@ -361,7 +362,7 @@ func NewFront(cfg FrontConfig) (*Front, error) {
 	}
 	transport.ResponseHeaderTimeout = cfg.ResponseHeaderTimeout
 	transport.TLSHandshakeTimeout = runtimebudget.Operation
-	f.proxy = &httputil.ReverseProxy{Rewrite: f.rewrite, ModifyResponse: f.modifyProxyResponse, Transport: &boundedProxyTransport{base: transport, headers: make(chan struct{}, resourceWaitLimit)}, ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+	f.proxy = &httputil.ReverseProxy{ErrorLog: serverlog.ErrorLog("gateway.proxy"), Rewrite: f.rewrite, ModifyResponse: f.modifyProxyResponse, Transport: &boundedProxyTransport{base: transport, headers: make(chan struct{}, resourceWaitLimit)}, ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 		if errors.Is(err, errUpstreamBusy) {
 			writeStarting(w, r, f.brand)
 			return
