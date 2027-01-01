@@ -24,6 +24,7 @@ import re
 import secrets
 import select
 import stat as _stat
+import sys
 import threading
 import time
 from typing import Any, Dict, Iterator, List, Optional, Set
@@ -752,6 +753,9 @@ def _after_fork_in_child() -> None:
     _folds = {}
     _pending = []
     _writer.after_fork()
+    # A multiprocessing child forked here: Process._bootstrap clears the
+    # finalizers it inherited, then runs the after-fork registry.
+    _register_exit_hook()
 
 
 if hasattr(os, "register_at_fork"):
@@ -766,16 +770,19 @@ def _at_exit() -> None:
 # A multiprocessing child (fork, forkserver or spawn) ends with os._exit()
 # after multiprocessing's own exit function, so atexit never runs there: a
 # finalizer writes the open folds and the queue instead. Starting a Process
-# clears the finalizers it inherited, so the after-fork hook registers it
-# again in every child.
+# clears the finalizers it inherited, so the after-fork registry registers it
+# again in every child. Importing multiprocessing costs a native App (one
+# process per call) time on every call, so this module never imports it: it
+# registers at import when multiprocessing is already loaded (a forkserver or
+# spawn child, or an App that imported it first), else in the os.fork child
+# hook, once the App has loaded it.
 
 class _ExitHook:
     """Keeps the after-fork registration alive (multiprocessing holds it weakly)."""
 
     def register(self) -> None:
-        try:
-            from multiprocessing import util
-        except Exception:
+        util = sys.modules.get("multiprocessing.util")
+        if util is None:
             return
         if _writer.finalizer is not None:
             _writer.finalizer.cancel()
@@ -786,12 +793,14 @@ _exit_hook = _ExitHook()
 
 
 def _register_exit_hook() -> None:
-    try:
-        from multiprocessing import util
-    except Exception:
+    util = sys.modules.get("multiprocessing.util")
+    if util is None:
         return
-    _exit_hook.register()
-    util.register_after_fork(_exit_hook, lambda hook: hook.register())
+    try:
+        _exit_hook.register()
+        util.register_after_fork(_exit_hook, lambda hook: hook.register())
+    except Exception:
+        pass
 
 
 _register_exit_hook()

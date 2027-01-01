@@ -236,9 +236,12 @@ class ForkTest(unittest.TestCase):
 
 
 FORKSERVER_CHILD = r"""
-import multiprocessing, sys
+import sys
 sys.path.insert(0, sys.argv[1])
+if sys.argv[3:4] == ["multiprocessing-first"]:
+    import multiprocessing
 from synopkgland_app import serverlog
+import multiprocessing
 
 
 def work():
@@ -265,9 +268,12 @@ class ExitWithoutAtexitTest(unittest.TestCase):
             script = os.path.join(tmp, "child.py")
             with open(script, "w") as f:
                 f.write(FORKSERVER_CHILD)
-            for method in ("forkserver", "spawn", "fork"):
-                with self.subTest(method=method):
-                    run = subprocess.run([sys.executable, "-I", script, os.path.join(HERE, ".."), method],
+            # serverlog first: it registers in the fork child hook, not at import.
+            for method, order in (("forkserver", "multiprocessing-first"), ("spawn", "multiprocessing-first"),
+                                  ("fork", "multiprocessing-first"), ("fork", "serverlog-first"),
+                                  ("forkserver", "serverlog-first"), ("spawn", "serverlog-first")):
+                with self.subTest(method=method, order=order):
+                    run = subprocess.run([sys.executable, "-I", script, os.path.join(HERE, ".."), method, order],
                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60, cwd=tmp)
                     lines = run.stderr.decode().splitlines()
                     self.assertEqual(run.returncode, 0, lines)
@@ -276,6 +282,16 @@ class ExitWithoutAtexitTest(unittest.TestCase):
                     # The second failure only folded: the exit writes its summary.
                     self.assertTrue(any(" ERROR job op=twice " in x and x.endswith(" n=1") for x in lines), lines)
                     self.assertFalse(any("secret" in x for x in lines), lines)
+
+
+class ImportCostTest(unittest.TestCase):
+    def test_importing_serverlog_leaves_multiprocessing_out(self):
+        import subprocess
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from synopkgland_app import serverlog; "
+                "print(sorted(m for m in sys.modules if m.startswith('multiprocessing')))")
+        run = subprocess.run([sys.executable, "-I", "-c", code, os.path.join(HERE, "..")],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        self.assertEqual(run.stdout.decode().strip(), "[]", run.stderr.decode())
 
 
 class FlushTest(unittest.TestCase):
