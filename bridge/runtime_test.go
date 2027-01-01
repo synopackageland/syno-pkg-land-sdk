@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -267,10 +266,11 @@ func TestPythonOlderThan38IsUnavailable(t *testing.T) {
 		}
 		var logged bytes.Buffer
 		serverlog.Flush() // a new fault for each interpreter, not a folded repeat
-		log.SetOutput(&logged)
+		// The runtime persists its lines; capture them before the file.
+		serverlog.SetOutput(&logged)
 		dir := appDir(t, `{"schema":1,"runtime":"python","entry":"app.py","mode":"exec","methods":["hello.greet","hello.save"]}`, helloPolicy, nil)
 		got := serve(t, runtimeFor(t, Config{AppDir: dir, Python: python}), `{"method":"hello.greet"}`, nil)
-		log.SetOutput(os.Stderr)
+		serverlog.SetOutput(nil)
 		if !strings.Contains(got, `"code":"app_unavailable"`) || strings.Contains(got, version) || !strings.Contains(logged.String(), "code=app_unavailable") || strings.Contains(logged.String(), version) || strings.Contains(logged.String(), python) {
 			t.Errorf("%s: %s (log %q)", python, got, logged.String())
 		}
