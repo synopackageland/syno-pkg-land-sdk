@@ -143,6 +143,33 @@ try{
   await dialog.locator('[role=dialog]').waitFor({state:'detached'})
   assert.equal(await dialog.evaluate(()=>document.scrollingElement.scrollWidth>innerWidth),false)
   await dialog.close()
+
+  // In a dialog that names it (title ''): no second heading, the section
+  // keeps its name. Apply and "switch off now" turn disabled or go under the
+  // focus; it stays in the panel, so Escape still closes the dialog.
+  const named=await browser.newPage({viewport:{width,height:800}})
+  await named.goto(url(`locale=${locale}&dialog=1&title=`))
+  const openNamed=async()=>{await named.locator('[data-open-dialog]').click();await named.locator('[role=dialog] [data-categories]').waitFor()}
+  await openNamed()
+  assert.equal(await named.locator('[role=dialog] [data-ui-settings-title]').count(),0)
+  assert.ok(await named.locator('[data-server-log-settings]').getAttribute('aria-label'))
+  if(width===1024)await shot(named,'server-log-1024-dialog-titled')
+  await named.locator('[data-categories]').click()
+  await option(named,'db').click()
+  await named.keyboard.press('Escape')
+  await list(named).waitFor({state:'hidden'})
+  await named.locator('[data-apply]').click()
+  await named.locator('[data-switch-off]').waitFor()
+  await named.waitForFunction(()=>document.activeElement?.hasAttribute('data-categories'))
+  await named.keyboard.press('Escape')
+  await named.locator('[role=dialog]').waitFor({state:'detached'})
+  await openNamed()
+  await named.locator('[data-switch-off]').click()
+  await named.locator('[data-switch-off]').waitFor({state:'detached'})
+  assert.notEqual(await named.evaluate(()=>document.activeElement?.tagName),'BODY')
+  await named.keyboard.press('Escape')
+  await named.locator('[role=dialog]').waitFor({state:'detached'})
+  await named.close()
  }
  console.log('server log panel: ok')
 }finally{await browser.close();await server.close()}
