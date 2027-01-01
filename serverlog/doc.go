@@ -5,7 +5,8 @@
 //
 // It writes through the log package's current writer (log.Writer(), which the
 // App may redirect), one Write per line, so daemonctl's log file, rotation and
-// queue stay what they are. Lines never carry passwords, tokens or user
+// queue stay what they are. A CGI, whose output DSM does not keep, calls
+// Persist to write to <dir>/server.log instead. Lines never carry passwords, tokens or user
 // content: an error's text never reaches a line, only its code and a safe
 // cause (see Cause and CauseOf).
 //

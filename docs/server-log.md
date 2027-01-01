@@ -28,7 +28,8 @@ package `serverlog` and `api.WithServerLog`; browser: `errorRef`,
    codes only, never names, paths, addresses, search words or anything a user
    typed, although such a value may look like a token (`report.pdf`).
 5. **Nothing more.** The log file, its rotation and the writer stay
-   (`log.Writer()`, under a daemon `daemonctl`'s `daemon/daemon.log`). No log
+   (`log.Writer()`, under a daemon `daemonctl`'s `daemon/daemon.log`; a CGI
+   calls `serverlog.Persist`, see "Where the lines end up"). No log
    system, no always-on detail buffer, no line per SQL statement.
 
 ## Add the line (Go)
@@ -94,8 +95,34 @@ existed before it failed (for example passed to a job) keeps it; the folded
 line lists up to four such numbers in `refs=` and counts the rest in
 `more=`. When the window ends, one line with `n=` (how many were folded) and
 `ms=` (the longest duration among them) follows, written by a timer even when
-the App writes nothing else. At most 128 faults fold at a time. Folding is per process: a CGI
-answers one request per process and writes each failure.
+the App writes nothing else. At most 128 faults fold at a time. In a CGI
+(one process per request) folding works across processes with
+`serverlog.Persist`, below.
+
+### Where the lines end up
+
+- **Daemon** under `daemonctl`: `log.Writer()`, which daemonctl writes to
+  `daemon/daemon.log`.
+- **CGI**: DSM keeps a CGI's stderr only in its small system journal, lost
+  at a restart, and a CGI cannot append to `daemon/daemon.log` (daemonctl
+  owns it). So a CGI's main calls, once at the start, with the directory it
+  passes to `Details.Open`:
+
+  ```go
+  serverlog.Persist(filepath.Join(varDir, "serverlog")) // lines go to <var>/serverlog/server.log
+  ```
+
+  The lines, detail lines included (they count toward the byte limit as
+  before), go to `<dir>/server.log`: a private file (0600), never opened
+  through a link, one write per line, moved to `server.log.1` at 1 MiB (one
+  old file). The open folds live in `<dir>/folds.json`, changed under a
+  lock, so repeats fold across the CGI's processes by the same rule: the
+  first line at once, the rest counted, and one summary after the window,
+  written by the next process that fails or by the App's long-running
+  process that opened the directory (its two-second check). A request that
+  writes nothing touches neither file; a process waits at most 200 ms for
+  the lock, then writes its line without folding. When the directory
+  cannot be written, lines go to `log.Writer()`.
 
 ### Phases and causes
 
