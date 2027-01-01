@@ -108,9 +108,9 @@ await client.call('settings.get', {}, {signal})
 ```
 
 `sessionRetry.session` supplies this client's token and readiness callbacks.
-Run `synopkgland ctl generate` to emit `generated/session-retry.ts` from the
+Run `synopkgland generate` to emit `generated/session-retry.ts` from the
 operation registry and exported route declarations. Commit that artifact;
-`ctl generate --check` and normal check/build detect drift. Its exported
+`synopkgland generate --check` and normal check/build detect drift. Its exported
 `sessionRetryOperations` is a literal effect/kind map that can be passed directly
 to the SDK. The map is trusted App assembly metadata, snapshotted at client
 creation. Declare optional registry `kind: rpc | ai | stream` when needed;
