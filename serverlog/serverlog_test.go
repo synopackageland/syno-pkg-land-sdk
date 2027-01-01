@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -120,11 +122,12 @@ func TestDetailCategoryOnAndOff(t *testing.T) {
 	}
 	db.Line(ctx, "query", "rows", 4)
 	got := strings.Split(strings.TrimSpace(buf.String()), "\n")
-	if len(got) != 3 || !strings.Contains(got[0], "INFO detail event=on cats=db until=2027-01-01T09:30:00Z reason=admin by=admin") ||
-		!strings.Contains(got[1], "DETAIL db.query ref=7K3M-Q9TD rows=3") || !strings.Contains(got[2], "INFO detail event=off reason=admin by=admin") {
+	// With a hook the audit trail names the person, the log line does not.
+	if len(got) != 3 || !strings.HasSuffix(got[0], "INFO detail event=on cats=db until=2027-01-01T09:30:00Z reason=admin") ||
+		!strings.Contains(got[1], "DETAIL db.query ref=7K3M-Q9TD rows=3") || !strings.HasSuffix(got[2], "INFO detail event=off reason=admin") {
 		t.Fatalf("%q", got)
 	}
-	if len(audited) != 2 || audited[0].User != "admin" || audited[0].Categories[0] != Database || audited[1].Categories[0:] == nil && len(audited[1].Categories) != 0 {
+	if len(audited) != 2 || audited[0].User != "admin" || audited[0].Reason != "admin" || audited[0].Categories[0] != Database || len(audited[1].Categories) != 0 || audited[1].Reason != "admin" {
 		t.Fatalf("%+v", audited)
 	}
 	if _, err := d.Set(context.Background(), "admin", []string{"nope"}); !errors.Is(err, ErrUnknownCategory) {
@@ -132,12 +135,57 @@ func TestDetailCategoryOnAndOff(t *testing.T) {
 	}
 }
 
+func TestDetailLineNamesThePersonOnlyWithoutAHook(t *testing.T) {
+	buf := capture(t)
+	d, _ := declared(t, t.TempDir())
+	if _, err := d.Set(context.Background(), "admin", []string{Database}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "INFO detail event=on cats=db until=2027-01-01T09:30:00Z reason=admin by=admin\n") {
+		t.Fatalf("%q", buf)
+	}
+}
+
+// auditLog records the hook's calls.
+type auditLog struct {
+	mu   sync.Mutex
+	list []Audit
+	err  error
+}
+
+func (a *auditLog) hook(_ context.Context, x Audit) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.list = append(a.list, x)
+	if x.Reason == "admin" {
+		return nil
+	}
+	return a.err
+}
+
+func (a *auditLog) reasons() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []string
+	for _, x := range a.list {
+		if x.Reason != "admin" && (x.User != "" || len(x.Categories) != 0) {
+			out = append(out, "bad:"+x.Reason)
+			continue
+		}
+		out = append(out, x.Reason)
+	}
+	return out
+}
+
 func TestDetailSwitchesOffAfterThirtyMinutesOnce(t *testing.T) {
 	buf := capture(t)
 	dir := t.TempDir()
 	d, clock := declared(t, dir)
+	var audit auditLog
+	d.SetAudit(audit.hook)
 	d.Set(context.Background(), "admin", []string{Database})
 	other, otherClock := declared(t, dir) // a second process of the App
+	other.SetAudit(audit.hook)
 	other.check()
 	if !other.Category(Database).On() {
 		t.Fatal("the second process did not follow the state")
@@ -152,12 +200,34 @@ func TestDetailSwitchesOffAfterThirtyMinutesOnce(t *testing.T) {
 	if n := strings.Count(buf.String(), "event=off reason=expired"); n != 1 {
 		t.Fatalf("off said %d times: %q", n, buf)
 	}
+	if got := audit.reasons(); !slices.Equal(got, []string{"admin", "expired"}) {
+		t.Fatalf("audited %v", got)
+	}
+}
+
+func TestDetailFailingAuditHookLeavesTheCategoriesOff(t *testing.T) {
+	buf := capture(t)
+	d, clock := declared(t, t.TempDir())
+	audit := auditLog{err: errors.New("audit store read-only")}
+	d.SetAudit(audit.hook)
+	d.Set(context.Background(), "admin", []string{Database})
+	clock.t = clock.t.Add(DetailDuration)
+	d.check()
+	d.check()
+	if d.Category(Database).On() || !strings.Contains(buf.String(), "event=off reason=expired") || strings.Count(buf.String(), "ERROR job op=detail.audit ") != 1 {
+		t.Fatalf("%q", buf)
+	}
+	if got := audit.reasons(); !slices.Equal(got, []string{"admin", "expired"}) {
+		t.Fatalf("audited %v", got)
+	}
 }
 
 func TestDetailByteLimit(t *testing.T) {
 	buf := capture(t)
 	d, _ := declared(t, t.TempDir())
 	d.SetByteLimit(64 << 10)
+	var audit auditLog
+	d.SetAudit(audit.hook)
 	d.Set(context.Background(), "admin", []string{Database})
 	db := d.Category(Database)
 	for i := 0; i < 10000 && db.On(); i++ {
@@ -165,6 +235,9 @@ func TestDetailByteLimit(t *testing.T) {
 	}
 	if db.On() || !strings.Contains(buf.String(), "event=off reason=bytes") || buf.Len() > 70<<10 {
 		t.Fatalf("on=%t bytes=%d", db.On(), buf.Len())
+	}
+	if got := audit.reasons(); !slices.Equal(got, []string{"admin", "bytes"}) {
+		t.Fatalf("audited %v", got)
 	}
 }
 
@@ -194,9 +267,14 @@ func TestDetailRestartSwitchesOff(t *testing.T) {
 	buf := capture(t)
 	dir := t.TempDir()
 	d, _ := declared(t, dir)
+	var audit auditLog
+	d.SetAudit(audit.hook)
 	d.Set(context.Background(), "admin", []string{Database})
 	if err := d.Restarted(); err != nil || d.Category(Database).On() || !strings.Contains(buf.String(), "event=off reason=restart") {
 		t.Fatalf("%v %q", err, buf)
+	}
+	if got := audit.reasons(); !slices.Equal(got, []string{"admin", "restart"}) {
+		t.Fatalf("audited %v", got)
 	}
 	// State from another boot is off for a process that opens it.
 	d.Set(context.Background(), "admin", []string{Database})

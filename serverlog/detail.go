@@ -55,13 +55,19 @@ type Category struct {
 
 // Audit is what the App's audit hook records for one change.
 type Audit struct {
-	// User is the administrator who changed it.
+	// User is the administrator who changed it; empty for an automatic
+	// switch-off.
 	User string
 	At   time.Time
 	// Categories are on after the change; empty means all off.
 	Categories []string
 	// Until is when they switch off by themselves; zero when off.
 	Until time.Time
+	// Reason is "admin" for a person's change (Set), else why the
+	// categories switched off by themselves: "expired" (the 30 minutes
+	// ended), "bytes" (the byte limit) or "restart" (Restarted or a machine
+	// restart). Only the process that switched them off reports it.
+	Reason string
 }
 
 // Details are an App's declared detail categories and their switch state.
@@ -180,9 +186,15 @@ func (d *Details) SetByteLimit(n int64) {
 	d.limit.Store(max(n, 64<<10))
 }
 
-// SetAudit sets the App's audit hook. It runs before a change takes effect;
-// when it returns an error the change is refused with ErrAudit. Each change
-// also writes one INFO line.
+// SetAudit sets the App's audit hook; set it before Open in every process
+// that opens the details. For a person's change (Set, Reason "admin") it
+// runs before the change takes effect, and an error refuses the change with
+// ErrAudit. For an automatic switch-off (Reason "expired", "bytes" or
+// "restart") it runs once, in the process that switched off, after the
+// state is written and without a lock held; it cannot refuse, and an error
+// writes one folded failure line (job detail.audit). Each change also
+// writes one INFO line, which names the person (by=) only when there is no
+// hook.
 func (d *Details) SetAudit(audit func(context.Context, Audit) error) {
 	d.mu.Lock()
 	d.audit = audit
@@ -272,7 +284,11 @@ func (d *Details) watch() {
 // Restarted switches every category off because the service (re)started.
 // A long-running App calls it once at start, after Open.
 func (d *Details) Restarted() error {
-	return d.transition(context.Background(), "", nil, "restart", false)
+	changed, err := d.transition(context.Background(), "", nil, "restart", false)
+	if changed {
+		d.auditOff("restart")
+	}
+	return err
 }
 
 // Status is what the administrator panel shows.
@@ -338,7 +354,7 @@ func (d *Details) Set(ctx context.Context, user string, ids []string) (Status, e
 		on = append(on, id)
 	}
 	sort.Strings(on)
-	if err := d.transition(ctx, user, on, "admin", true); err != nil {
+	if _, err := d.transition(ctx, user, on, "admin", true); err != nil {
 		return Status{}, err
 	}
 	return d.Status(), nil
@@ -346,7 +362,7 @@ func (d *Details) Set(ctx context.Context, user string, ids []string) (Status, e
 
 // transition audits, then changes the state. The hook runs without mu and
 // without the directory lock, so it may write detail lines itself.
-func (d *Details) transition(ctx context.Context, user string, on []string, reason string, audited bool) error {
+func (d *Details) transition(ctx context.Context, user string, on []string, reason string, audited bool) (bool, error) {
 	d.setMu.Lock()
 	defer d.setMu.Unlock()
 	d.mu.Lock()
@@ -357,26 +373,42 @@ func (d *Details) transition(ctx context.Context, user string, on []string, reas
 		until = now.Add(DetailDuration).Truncate(time.Second)
 	}
 	if audited && audit != nil {
-		if err := audit(ctx, Audit{User: user, At: now, Categories: append([]string(nil), on...), Until: until}); err != nil {
-			return fmt.Errorf("%w: %w", ErrAudit, err)
+		if err := audit(ctx, Audit{User: user, At: now, Categories: append([]string(nil), on...), Until: until, Reason: reason}); err != nil {
+			return false, fmt.Errorf("%w: %w", ErrAudit, err)
 		}
 	}
-	unlock := d.lock()
-	defer unlock()
-	cur := d.load(true)
-	if !audited && len(cur.On) == 0 {
-		return nil
+	return func() (bool, error) {
+		unlock := d.lock()
+		defer unlock()
+		cur := d.load(true)
+		if !audited && len(cur.On) == 0 {
+			return false, nil
+		}
+		next := state{V: 1, On: on, Boot: d.bootID()}
+		if len(on) > 0 {
+			next.Until = until.UTC().Format(time.RFC3339)
+			next.Gen = string(NewRef())
+		}
+		if err := d.write(next); err != nil {
+			return false, err
+		}
+		d.logChange(on, until, reason, user)
+		return true, nil
+	}()
+}
+
+// auditOff reports an automatic switch-off to the audit hook. The caller
+// holds no lock; the hook cannot refuse it.
+func (d *Details) auditOff(reason string) {
+	d.mu.Lock()
+	audit, now := d.audit, d.now()
+	d.mu.Unlock()
+	if audit == nil {
+		return
 	}
-	next := state{V: 1, On: on, Boot: d.bootID()}
-	if len(on) > 0 {
-		next.Until = until.UTC().Format(time.RFC3339)
-		next.Gen = string(NewRef())
+	if err := audit(context.Background(), Audit{At: now, Reason: reason}); err != nil {
+		JobFailed(context.Background(), "detail.audit", err)
 	}
-	if err := d.write(next); err != nil {
-		return err
-	}
-	d.logChange(on, until, reason, user)
-	return nil
 }
 
 func (d *Details) bootID() string {
@@ -405,7 +437,11 @@ func (d *Details) logChange(on []string, until time.Time, reason, user string) {
 		l.add("until", until.UTC().Format("2006-01-02T15:04:05Z"))
 	}
 	l.add("reason", reason)
-	if user != "" {
+	d.mu.Lock()
+	hooked := d.audit != nil
+	d.mu.Unlock()
+	if user != "" && !hooked {
+		// With a hook the audit trail names the person; the log does not.
 		l.add("by", user)
 	}
 	emit(l)
@@ -542,20 +578,29 @@ func (d *Details) check() {
 // switchOff turns everything off when the state read under the lock still
 // calls for it; another process may have renewed it or switched it off.
 func (d *Details) switchOff() {
+	if reason := d.switchOffLocked(); reason != "" {
+		d.auditOff(reason)
+	}
+}
+
+// switchOffLocked writes the off state and its line; it returns the reason
+// when this process switched off.
+func (d *Details) switchOffLocked() string {
 	unlock := d.lock()
 	defer unlock()
 	d.addUsage(d.load(true))
 	s := d.snapshot()
 	reason := d.offReason(s)
 	if reason == "" {
-		return
+		return ""
 	}
 	if err := d.write(state{V: 1, On: []string{}, Boot: d.bootID()}); err != nil {
 		// Off in this process at least; the file stays for the next try.
 		d.apply(state{}, fileSig{})
-		return
+		return ""
 	}
 	d.logChange(nil, time.Time{}, reason, "")
+	return reason
 }
 
 // count adds the bytes of one detail line and switches off at the limit.

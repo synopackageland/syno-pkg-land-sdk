@@ -109,3 +109,31 @@ func TestServerLogConfigIsValidated(t *testing.T) {
 		}
 	}
 }
+
+func TestServerLogAutomaticSwitchOffIsAudited(t *testing.T) {
+	h := serverLogFixture(t)
+	if code, _ := logDetailPost(h, "log.detail.set", "ai"); code != 200 {
+		t.Fatal("set")
+	}
+	// The 30 minutes have passed when the gateway daemon looks next.
+	path := filepath.Join(h.Config.ServerLog.Dir, "detail.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state map[string]any
+	if err := json.Unmarshal(raw, &state); err != nil {
+		t.Fatal(err)
+	}
+	state["until"] = "2020-01-01T00:00:00Z"
+	raw, _ = json.Marshal(state)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.Config.switchServerLogOff()
+	audit, _ := os.ReadFile(filepath.Join(h.Config.StateDir, serverLogAuditFile))
+	lines := strings.Split(strings.TrimSpace(string(audit)), "\n")
+	if len(lines) != 2 || !strings.HasSuffix(lines[0], "reason=admin by=operator") || !strings.HasSuffix(lines[1], " INFO detail event=off reason=expired") {
+		t.Fatalf("audit: %q", lines)
+	}
+}

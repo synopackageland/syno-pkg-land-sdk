@@ -174,9 +174,9 @@ var logDetails = serverlog.Declare(
 var dbLog = logDetails.Category(serverlog.Database)
 
 // main: before serving
+logDetails.SetAudit(func(ctx context.Context, a serverlog.Audit) error { return audit.Write(ctx, a) }) // every process, before Open
 logDetails.Open(filepath.Join(varDir, "serverlog"))
 logDetails.Restarted()                   // long-running service only
-logDetails.SetAudit(func(ctx context.Context, a serverlog.Audit) error { return audit.Write(ctx, a) })
 routes = append(routes, api.LogDetailRoutes(logDetails)...)
 
 // at a place worth it
@@ -215,10 +215,33 @@ if dbLog.On() { dbLog.Line(ctx, "query", "table", table, "rows", n, "ms", ms) }
 "remaining_seconds", "byte_limit", "bytes_used"}`. Both routes are in the SDK
 policy (`api/sdk-permissions.json`, group `serverLog`) and catalog
 (`api/operations.json`), like `gateway.passthrough.*`; each also refuses a
-caller who is not an administrator (`admin_required`). `log.detail.set` calls
-the audit hook (who, what, when, until) before the change; if it fails the
-change is refused with `audit_unavailable` and nothing changes. Every change
-also writes `INFO detail event=on|off … by=<user>`.
+caller who is not an administrator (`admin_required`).
+
+### Audit
+
+`SetAudit` sets the hook. Every process that opens the details sets it,
+before `Open`, because any of them may be the one that switches off.
+`serverlog.Audit` carries `User`, `At`, `Categories` (on after the change,
+empty for off), `Until` and `Reason`:
+
+- `"admin"`: a person's change through `log.detail.set` (`Set`). The hook
+  runs first; if it fails the change is refused with `audit_unavailable` and
+  nothing changes.
+- `"expired"`, `"bytes"`, `"restart"`: the categories switched off by
+  themselves (the 30 minutes ended, the byte limit, `Restarted` or a machine
+  restart). `User` is empty and `Categories` empty. The hook runs once, in
+  the process that switched off, after the state is written and without a
+  lock held. It cannot refuse: an error never turns the categories back on,
+  and writes one folded failure line (`ERROR job op=detail.audit`).
+
+Every change also writes `INFO detail event=on|off … reason=<reason>`. The
+line names the person (`by=<user>`) only when the App has no audit hook;
+with a hook the audit trail names them and the server log does not:
+
+```
+2027-01-01T09:00:00.000Z INFO detail event=on cats=db until=2027-01-01T09:30:00Z reason=admin
+2027-01-01T09:30:01.000Z INFO detail event=off reason=expired
+```
 
 ### Container Apps: the switch
 
@@ -253,10 +276,18 @@ any state, as for the external origins.
   field per id (none: all off now). The page shows the checkboxes, the
   minutes left, Apply and "Switch off now"; with `format=json` the answer is
   the `Status` of the administrator routes above.
-- **Audit**: each change appends the `INFO detail event=on|off … by=<user>`
-  line to the private `<state_dir>/serverlog-audit.log` (kept at most
-  256 KiB, one previous file). If it cannot be written the change is refused
-  and nothing changes.
+- **Audit**: the gateway's hook appends one line per change to the private
+  `<state_dir>/serverlog-audit.log` (kept at most 256 KiB, one previous
+  file): time, on or off, categories, until, reason and, for a person's
+  change, `by=<user>`. If it cannot be written a person's change is refused
+  and nothing changes. The gateway daemon sets the same hook, so the
+  switch-off after 30 minutes, at the byte limit or at a restart is in the
+  file too:
+
+  ```
+  2027-01-01T09:00:00.000Z INFO detail event=on cats=calls until=2027-01-01T09:30:00Z reason=admin by=admin
+  2027-01-01T09:30:01.000Z INFO detail event=off reason=expired
+  ```
 - **State**: `<dir>/detail.json`, the same file and format. The package
   account creates `<dir>` (0700) before the containers start; every service
   mounts it read-only at `/synopkgland/serverlog` and gets

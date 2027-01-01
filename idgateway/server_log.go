@@ -73,6 +73,9 @@ func (c Config) serverLogDetails() (*serverlog.Details, error) {
 		categories = append(categories, serverlog.Category{ID: x.ID, Label: x.Label})
 	}
 	d := serverlog.Declare(categories...)
+	// Before Open: a switch-off Open or the daemon's watch makes is audited too.
+	stateDir := c.StateDir
+	d.SetAudit(func(_ context.Context, a serverlog.Audit) error { return writeServerLogAudit(stateDir, a) })
 	if err := d.Open(c.ServerLog.Dir); err != nil {
 		return nil, err
 	}
@@ -98,45 +101,53 @@ const (
 	serverLogAuditMax  = 256 << 10
 )
 
-// openServerLogAudit opens the audit file for one change; the serverlog
-// INFO line of the change (by=<user>) is written to it.
-func openServerLogAudit(stateDir string) (*os.File, error) {
+// writeServerLogAudit appends one line for a change to the private audit
+// file: time, on or off, categories, until, reason and the administrator.
+func writeServerLogAudit(stateDir string, a serverlog.Audit) error {
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
-		return nil, err
+		return err
 	}
 	path := filepath.Join(stateDir, serverLogAuditFile)
 	if st, err := os.Lstat(path); err == nil {
 		if !st.Mode().IsRegular() {
-			return nil, errors.New("audit log is not a regular file")
+			return errors.New("audit log is not a regular file")
 		}
 		if st.Size() > serverLogAuditMax {
 			if err := os.Rename(path, path+".1"); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
-	return os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	token := func(s string) string {
+		if serverlog.Token(s) {
+			return s
+		}
+		return "?"
+	}
+	line := a.At.UTC().Format("2006-01-02T15:04:05.000Z") + " INFO detail"
+	if len(a.Categories) == 0 {
+		line += " event=off"
+	} else {
+		line += " event=on cats=" + token(strings.Join(a.Categories, ",")) + " until=" + a.Until.UTC().Format("2006-01-02T15:04:05Z")
+	}
+	line += " reason=" + token(a.Reason)
+	if a.User != "" {
+		line += " by=" + token(a.User)
+	}
+	_, err = f.WriteString(line + "\n")
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // setServerLog switches exactly ids on (none: all off) for the verified
-// administrator user, audited in the state directory.
+// administrator user; the hook of serverLogDetails audits it first.
 func (c Config) setServerLog(ctx context.Context, d *serverlog.Details, user string, ids []string) (serverlog.Status, error) {
-	var audit *os.File
-	d.SetAudit(func(context.Context, serverlog.Audit) error {
-		f, err := openServerLogAudit(c.StateDir)
-		if err != nil {
-			return err
-		}
-		audit = f
-		serverlog.SetOutput(f)
-		return nil
-	})
-	defer func() {
-		if audit != nil {
-			serverlog.SetOutput(nil)
-			audit.Close()
-		}
-	}()
 	return d.Set(ctx, user, ids)
 }
 
