@@ -475,7 +475,8 @@ watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
     </template>
     <template v-if="slots.accessory && (phone || accessoryDesktop !== 'notices')" #accessory><slot name="accessory" :page="modelValue" :phone="phone" /></template>
     <template v-if="slots.aside" #aside="scope"><slot name="aside" v-bind="scope" /></template>
-    <template v-if="slots.tabbar" #tabbar><slot name="tabbar" :page="modelValue" :phone="phone" /></template>
+    <!-- Only in the mobile layout (a phone or a narrow window): UI 0.25.88 renders a given tabbar slot in a wide layout too, parked in a hidden element. -->
+    <template v-if="slots.tabbar && (phone || phoneShell.mobile)" #tabbar><slot name="tabbar" :page="modelValue" :phone="phone" /></template>
     <template v-else-if="phone && autoTabs" #tabbar><AppTabBar :items="tabItems" :model-value="navKey" @update:model-value="emit('update:modelValue', $event)" /></template>
     <template v-if="slots.toolbar || headerMode !== 'shown'" #toolbar>
       <slot name="toolbar" :page="modelValue" :phone="phone" />
