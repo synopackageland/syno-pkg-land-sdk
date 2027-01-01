@@ -97,10 +97,20 @@ func TestResetScratchEmptiesAndSetsPrivateMode(t *testing.T) {
 			case "symlink":
 				os.Symlink(t.TempDir(), target)
 			case "foreign":
-				target = "/usr" // owned by root
+				// Never name a real system directory here: where root maps to
+				// this UID (a user namespace) it is ours and gets emptied.
+				os.Mkdir(target, 0700)
+				os.WriteFile(filepath.Join(target, "keep"), nil, 0600)
+				packageUID = func() int { return os.Geteuid() + 1 }
+				defer func() { packageUID = os.Geteuid }()
 			}
 			if err := ResetScratch([]string{target}); err == nil || !strings.Contains(err.Error(), "COMPOSE_SCRATCH_NOT_READY") {
 				t.Fatalf("%s: %v", kind, err)
+			}
+			if kind == "foreign" {
+				if _, err := os.Stat(filepath.Join(target, "keep")); err != nil {
+					t.Fatal("emptied a directory owned by another UID")
+				}
 			}
 		})
 	}
