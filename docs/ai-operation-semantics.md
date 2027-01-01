@@ -7,7 +7,7 @@ declares none of them validates and generates exactly as before.
 The fields are metadata. They grant no authority: the App still authenticates,
 authorizes, checks targets, runs its draft gate and audits every call through
 its registered handler. Validation runs in the SDK (`ValidateOperationRegistry`,
-`NewToolCatalog`) and in `synopkgland ctl generate` / `synopkgland check`.
+`NewToolCatalog`) and in `synopkgland generate` / `synopkgland check`.
 
 ## AI classes
 
@@ -29,7 +29,7 @@ No AI write runs without a person's click. On the AI and MCP channels
 from its own UI; it only lets the model propose changes.
 
 `propose`, `local` and `one-click` need a per-turn decision that ctl does not
-have, so `ctl tool` returns a dry-run plan for them and never executes.
+have, so `synopkglandapp tool` returns a dry-run plan for them and never executes.
 
 ## Gate decisions
 

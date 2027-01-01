@@ -238,7 +238,7 @@ CLI binds the digest of generated `synopkgland-operations.json`, and startup
 refuses altered metadata or route/spec inequality before dispatch. No new
 transport, proxy or service is introduced.
 
-Run `synopkgland ctl generate`, `synopkgland ctl generate --check` and
+Run `synopkgland generate`, `synopkgland generate --check` and
 `synopkgland check` before building with matching SDK/CLI/templates releases.
 OpenAPI imports use the same v2 format; every imported operation is hidden until
 reviewed per API. Wrapper-owned specs and adapters stay under `synology/`.
