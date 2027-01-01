@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
+import warnings
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -191,6 +192,47 @@ class StateFollowingTest(unittest.TestCase):
             finally:
                 d.close()
                 serverlog.set_output()
+
+
+@unittest.skipUnless(hasattr(os, "fork"), "needs fork")
+class ForkTest(unittest.TestCase):
+    def test_a_forked_child_writes_its_lines(self):
+        # The parent has a running writer thread and an open fold before it forks.
+        out = Collect()
+        serverlog.set_output(out)
+        serverlog.job_failed("parent", Exception("x"))
+        self.assertTrue(serverlog._wait_idle(2))
+        r, w = os.pipe()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)  # fork with threads
+            pid = os.fork()
+        if pid == 0:
+            try:
+                os.close(r)
+                os.dup2(w, 2)
+                serverlog.set_output(None)
+                serverlog.job_failed("child", Exception("x"))
+                serverlog.stopped("done")
+            finally:
+                os._exit(0)
+        os.close(w)
+        try:
+            chunks = []
+            while True:
+                b = os.read(r, 65536)
+                if not b:
+                    break
+                chunks.append(b)
+            _, status = os.waitpid(pid, 0)
+        finally:
+            os.close(r)
+            serverlog.set_output()
+            serverlog._reset()
+        lines = b"".join(chunks).decode().splitlines()
+        self.assertEqual(os.waitstatus_to_exitcode(status) if hasattr(os, "waitstatus_to_exitcode") else status, 0)
+        self.assertTrue(any(" ERROR job op=child " in line for line in lines), lines)
+        self.assertTrue(lines and lines[-1].endswith("INFO service event=stop reason=done"), lines)
+        self.assertFalse(any("op=parent" in line for line in lines), "the child inherited the parent's folds")
 
 
 if __name__ == "__main__":

@@ -21,6 +21,7 @@ import json
 import os
 import re
 import secrets
+import select
 import threading
 import time
 from typing import Any, Dict, Iterator, List, Optional
@@ -136,6 +137,7 @@ def format_line(at: int, level: str, event: str, pairs) -> str:
 # ---- output: one bounded queue, one daemon thread ----
 
 _SOFT_BOUND = 256 << 10
+_MAX_WAIT = 30.0  # seconds a full non-blocking pipe may hold one batch
 _HARD_BOUND = 1 << 20
 
 
@@ -151,9 +153,27 @@ class _Writer:
         self.details: List["Details"] = []
 
     def start(self) -> None:
+        with self.cond:
+            self._start_locked()
+
+    def _start_locked(self) -> None:
+        # Under cond, so two callers cannot both start a thread.
         if self.thread is None or not self.thread.is_alive():
             self.thread = threading.Thread(target=self.run, name="serverlog", daemon=True)
             self.thread.start()
+
+    def after_fork(self) -> None:
+        """In a forked child: the thread is gone and a lock may be held by it."""
+        self.cond = threading.Condition(threading.Lock())
+        self.queue = collections.deque()
+        self.size = 0
+        self.dropped = 0
+        self.busy = False
+        self.thread = None
+        for d in self.details:
+            d._lock = threading.Lock()
+        if self.details:
+            self._start_locked()
 
     def put(self, text: str, level: str) -> None:
         bound = _HARD_BOUND if level in ("ERROR", "WARN") else _SOFT_BOUND
@@ -164,15 +184,26 @@ class _Writer:
             self.queue.append(text)
             self.size += len(text)
             self.cond.notify()
-        if self.thread is None:
-            self.start()
+            if self.thread is None:
+                self._start_locked()
 
     def write(self, text: str) -> None:
         try:
             if self.out is None:
                 data = text.encode("ascii", "replace")
+                waited = 0.0
                 while data:
-                    n = os.write(2, data)
+                    try:
+                        n = os.write(2, data)
+                    except BlockingIOError:
+                        # The pipe is non-blocking (another writer set it) and
+                        # full: wait until it takes more, at most _MAX_WAIT.
+                        if waited >= _MAX_WAIT:
+                            return
+                        start = time.monotonic()
+                        select.select([], [2], [], min(0.5, _MAX_WAIT - waited))
+                        waited += time.monotonic() - start
+                        continue
                     data = data[n:]
             else:
                 self.out.write(text)
@@ -577,6 +608,19 @@ def stopped(reason: str) -> None:
     line.add("reason", reason)
     _emit(line, "INFO")
     _writer.wait_idle(2.0)
+
+
+def _after_fork_in_child() -> None:
+    """A forked worker starts with no thread, free locks and no folds; kept Details are followed again."""
+    global _fold_lock, _folds, _pending
+    _fold_lock = threading.Lock()
+    _folds = {}
+    _pending = []
+    _writer.after_fork()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork_in_child)
 
 
 @atexit.register

@@ -8,7 +8,7 @@
 // text never reaches a line: only a cause class.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomBytes } from 'node:crypto'
-import { createWriteStream, promises as fsp, readFileSync } from 'node:fs'
+import fs, { promises as fsp, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Writable } from 'node:stream'
 
@@ -110,24 +110,30 @@ export function formatLine(at: number, level: Level, event: string, pairs: Reado
 }
 
 // ---- output ----
+//
+// Lines queue here and go to file descriptor 2 with one fs.write in flight
+// (libuv's thread pool, never the event loop; process.stderr on a pipe is
+// synchronous on Linux). The queue is ours, so a process 'exit' handler can
+// write what is left, and a full non-blocking pipe (EAGAIN, when the App also
+// uses process.stderr) is retried instead of losing every later line.
 
 const SOFT_BOUND = 256 << 10
 const HARD_BOUND = 1 << 20
+const RETRY_MS = 20
 
-let sink: Writable | undefined
+let sink: Writable | undefined // tests: a stream instead of fd 2
 let dropped = 0
 let dropNote = false
 
-function out(): Writable {
-  if (!sink) {
-    // process.stderr on a pipe is synchronous on Linux; this stream writes
-    // on libuv's thread pool, so a stalled reader never blocks the loop.
-    const s = createWriteStream('', { fd: 2, autoClose: false, highWaterMark: 16 << 10 })
-    s.on('error', () => { /* the reader went away: lines are lost, the App goes on */ })
-    sink = s
-  }
-  return sink
-}
+const queue: string[] = []
+let queued = 0 // characters in queue (lines are ASCII)
+let head: Buffer | undefined // queue[0] as bytes while it is written
+let headOff = 0
+let inFlight = false
+let retrying = false
+let broken = false
+let exitHook = false
+let idle: Array<() => void> = []
 
 /** Sends lines to stream instead of stderr; undefined goes back to stderr. For tests. */
 export function setOutput(stream?: Writable): void {
@@ -139,25 +145,123 @@ export function setOutput(stream?: Writable): void {
 /** Lines dropped because the output was full, since the last note. */
 export function droppedLines(): number { return dropped }
 
+function dropLine(): string {
+  const l = new Line(clock(), 'WARN', 'log')
+  l.add('event', 'dropped')
+  l.add('n', dropped)
+  dropped = 0
+  return l.text()
+}
+
 function write(text: string, level: Level): void {
-  const s = out()
   const bound = level === 'ERROR' || level === 'WARN' ? HARD_BOUND : SOFT_BOUND
-  if (s.writableLength + text.length > bound || s.destroyed) {
-    dropped++
-    if (!dropNote && !s.destroyed) {
-      dropNote = true
-      s.once('drain', () => {
-        dropNote = false
-        const l = new Line(clock(), 'WARN', 'log')
-        l.add('event', 'dropped')
-        l.add('n', dropped)
-        dropped = 0
-        s.write(l.text())
-      })
+  if (sink) {
+    const s = sink
+    if (s.writableLength + text.length > bound || s.destroyed) {
+      dropped++
+      if (!dropNote && !s.destroyed) {
+        dropNote = true
+        s.once('drain', () => { dropNote = false; s.write(dropLine()) })
+      }
+      return
     }
+    s.write(text)
     return
   }
-  s.write(text)
+  if (broken) return
+  if (queued + text.length > bound) {
+    dropped++
+    return
+  }
+  if (!exitHook) {
+    exitHook = true
+    process.on('exit', atExit)
+  }
+  queue.push(text)
+  queued += text.length
+  pump()
+}
+
+function shift(): void {
+  queued -= queue.shift()!.length
+  head = undefined
+  headOff = 0
+}
+
+function pump(): void {
+  if (inFlight || retrying || broken) return
+  if (queue.length === 0) {
+    if (dropped > 0) {
+      const t = dropLine()
+      queue.push(t)
+      queued += t.length
+    } else {
+      const waiting = idle
+      idle = []
+      for (const f of waiting) f()
+      return
+    }
+  }
+  head ??= Buffer.from(queue[0]!, 'latin1')
+  inFlight = true
+  fs.write(2, head, headOff, head.length - headOff, null, (err, n) => {
+    inFlight = false
+    if (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (code === 'EAGAIN') {
+        retrying = true
+        setTimeout(() => { retrying = false; pump() }, RETRY_MS).unref()
+        return
+      }
+      if (code === 'EPIPE' || code === 'EBADF') {
+        broken = true
+        queue.length = 0
+        queued = 0
+        head = undefined
+        const waiting = idle
+        idle = []
+        for (const f of waiting) f()
+        return
+      }
+      shift() // another error loses this line only
+    } else {
+      headOff += n
+      if (headOff >= head!.length) shift()
+    }
+    pump()
+  })
+}
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+// At exit (process.exit, a crash, the end of the loop): close the open folds
+// and write what is still queued, synchronously, with a few bounded EAGAIN
+// retries. A line whose write is in flight is left to the thread pool.
+function atExit(): void {
+  if (sink || broken) return
+  for (const e of folds.values()) close(e)
+  for (const t of pending) { queue.push(t); queued += t.length }
+  pending = []
+  if (dropped > 0) queue.push(dropLine())
+  let i = inFlight ? 1 : 0
+  let off = inFlight ? 0 : headOff
+  let retries = 0
+  while (i < queue.length) {
+    const buf = i === 0 && head ? head : Buffer.from(queue[i]!, 'latin1')
+    try {
+      off += fs.writeSync(2, buf, off, buf.length - off)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EAGAIN' && retries < 5) {
+        retries++
+        sleepSync(RETRY_MS)
+        continue
+      }
+      return
+    }
+    if (off >= buf.length) { i++; off = 0 }
+  }
 }
 
 // ---- folding ----
@@ -494,22 +598,21 @@ export function stopped(reason: string): Promise<void> {
 }
 
 function drained(ms: number): Promise<void> {
-  const s = out()
-  if (s.writableLength === 0) return Promise.resolve()
+  if (sink) {
+    const s = sink
+    if (s.writableLength === 0) return Promise.resolve()
+    return new Promise((resolve) => {
+      const t = setTimeout(resolve, ms)
+      t.unref?.()
+      s.write('', () => { clearTimeout(t); resolve() })
+    })
+  }
+  if (queue.length === 0 && !inFlight) return Promise.resolve()
+  // Kept referenced: the App awaits this, at most ms, and an EAGAIN retry
+  // timer alone does not keep the process alive.
   return new Promise((resolve) => {
-    const t = setTimeout(done, ms)
-    t.unref?.()
-    function done(): void {
-      clearTimeout(t)
-      s.off('drain', check)
-      resolve()
-    }
-    function check(): void {
-      if (s.writableLength === 0) done()
-    }
-    s.on('drain', check)
-    // A write smaller than the high-water mark never emits drain.
-    s.write('', done)
+    const t = setTimeout(resolve, ms)
+    idle.push(() => { clearTimeout(t); resolve() })
   })
 }
 

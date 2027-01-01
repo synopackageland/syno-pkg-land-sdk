@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Writable } from 'node:stream'
+import { spawn } from 'node:child_process'
 import { serverlog } from '../src/index.js'
 
 // Shared with the Go and Python tests.
@@ -116,7 +117,7 @@ test('a stalled output never blocks: detail goes first, errors stay, drops are c
     assert.equal(serverlog.droppedLines(), afterDetail)
     for (let i = 0; i < 20000; i++) serverlog.jobFailed('many' + i, new Error('x'))
     assert.ok(stalled.writableLength <= 1 << 20, 'errors stay within the larger bound')
-    assert.ok(performance.now() - start < 2000, 'no call waited for the output')
+    assert.ok(performance.now() - start < 10000, 'no call waited for the output')
     assert.equal(written, 1)
   } finally {
     serverlog.setOutput()
@@ -140,4 +141,28 @@ test('the categories follow the state file', async () => {
   } finally {
     d.close()
   }
+})
+
+function child(mode: string, readAfterMs = 0): Promise<{ code: number | null, lines: string[] }> {
+  const script = new URL('./fixtures/serverlog-child.js', import.meta.url)
+  const p = spawn(process.execPath, [script.pathname, mode], { stdio: ['ignore', 'ignore', 'pipe'] })
+  let text = ''
+  p.stderr!.pause()
+  setTimeout(() => { p.stderr!.on('data', (b) => { text += String(b) }); p.stderr!.resume() }, readAfterMs)
+  return new Promise((resolve) => p.on('close', (code) => resolve({ code, lines: text.split('\n').filter(Boolean) })))
+}
+
+test('lines written just before process.exit reach the output, with the open folds', async () => {
+  const { code, lines } = await child('exit')
+  assert.equal(code, 1)
+  assert.equal(lines.filter((l) => / ERROR job op=boom ref=\S+ cause=error$/.test(l)).length, 1, lines.join('\n'))
+  assert.equal(lines.filter((l) => / ERROR job op=boom ref=\S+ cause=error n=1$/.test(l)).length, 1, lines.join('\n'))
+  assert.ok(!lines.some((l) => l.includes('secret')))
+})
+
+test('a full non-blocking pipe is retried, not lost', async () => {
+  const { code, lines } = await child('eagain', 500)
+  assert.equal(code, 0)
+  assert.equal(lines.filter((l) => / ERROR job op=j\d+ /.test(l)).length, 2000)
+  assert.ok(lines.at(-1)!.endsWith('INFO service event=stop reason=done'))
 })

@@ -374,17 +374,26 @@ A call formats its line in memory and hands it to a small bounded queue; it
 never waits for the output.
 
 - Python: one daemon thread drains the queue to stderr (file descriptor 2).
-  The same thread follows the detail state.
-- Node: an `fs.WriteStream` on file descriptor 2 (writes happen on libuv's
-  thread pool, not on the event loop; `process.stderr` on a pipe is
-  synchronous on Linux and is not used). Its buffer is the queue: 256 KiB for
-  every level, 1 MiB for `ERROR` and `WARN`.
-- Full: `DETAIL` and `INFO` lines are dropped first, `ERROR` and `WARN` are
-  kept up to the larger bound; what was dropped is counted and written as one
+  The same thread follows the detail state. After `os.fork()` the child
+  starts with an empty queue, free locks and no folds, and its own thread.
+- Node: the SDK's own queue, written to file descriptor 2 with one
+  `fs.write` in flight (libuv's thread pool, not the event loop;
+  `process.stderr` on a pipe is synchronous on Linux and is not used). A
+  process `exit` handler (also after `process.exit()` or a crash) closes the
+  open folds and writes what is still queued synchronously.
+- Bounds: 256 KiB for every level, 1 MiB for `ERROR` and `WARN`. Full:
+  `DETAIL` and `INFO` lines are dropped first, `ERROR` and `WARN` are kept up
+  to the larger bound; what was dropped is counted and written as one
   `WARN log event=dropped n=<lines>` line once the queue drains.
+- A pipe another writer made non-blocking (the App's own `process.stderr`)
+  answers `EAGAIN` when full: Node retries after 20 ms (an unref'd timer),
+  Python waits with `select` (at most 30 s per batch); only a closed reader
+  (`EPIPE`, `EBADF`) ends the output. A partial write continues with the rest.
 - `stopped` writes the open folded lines and the stop line and waits (at
-  most 2 s) until the queue is written. Python also flushes at interpreter
-  exit.
+  most 2 s) until the queue is written. Exit handlers never wait longer:
+  Python's waits at most 1 s, Node's retries `EAGAIN` five times.
+- Nothing in the log keeps a process alive, except a write that is already
+  in flight on a stalled blocking pipe.
 
 `setOutput(stream)` (`set_output(fileobj)`) replaces stderr, for tests.
 
