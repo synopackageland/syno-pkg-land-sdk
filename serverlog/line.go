@@ -1,0 +1,276 @@
+package serverlog
+
+import (
+	"context"
+	"io"
+	"log"
+	"strconv"
+	"sync"
+	"time"
+)
+
+// MaxLine bounds one line, newline included; a longer one is cut at a field
+// and ends in " cut=1".
+const MaxLine = 1024
+
+// FoldWindow is how long identical failure lines fold into the first one.
+// The first is written at once; the ones after it within the window only
+// count, and one line with n= and refs= follows when the window ends (on the
+// next line written after it, or Flush). Folding holds at most FoldKeys
+// faults and works within one process: a CGI writes each failure.
+const (
+	FoldWindow = time.Minute
+	FoldKeys   = 128
+	// MaxFoldRefs other error numbers are listed in a folded line's refs=.
+	MaxFoldRefs = 4
+)
+
+const (
+	levelError  = "ERROR"
+	levelWarn   = "WARN"
+	levelInfo   = "INFO"
+	levelDetail = "DETAIL"
+)
+
+var (
+	outMu  sync.Mutex
+	output io.Writer // nil: log.Writer()
+	clock  = time.Now
+	folds  = newFolder()
+)
+
+// SetOutput sends lines to w instead of the log package's writer; nil goes
+// back to log.Writer(). It is for tests and for an App that keeps its own
+// log file.
+func SetOutput(w io.Writer) {
+	outMu.Lock()
+	output = w
+	outMu.Unlock()
+}
+
+func writer() io.Writer {
+	if output != nil {
+		return output
+	}
+	return log.Writer()
+}
+
+// line builds one line in a fixed buffer.
+type line struct {
+	buf []byte
+	cut bool
+}
+
+func newLine(now time.Time, level, event string) *line {
+	l := &line{buf: make([]byte, 0, 256)}
+	l.buf = now.UTC().AppendFormat(l.buf, "2006-01-02T15:04:05.000Z07:00")
+	l.buf = append(l.buf, ' ')
+	l.buf = append(l.buf, level...)
+	l.buf = append(l.buf, ' ')
+	l.buf = appendValue(l.buf, event)
+	return l
+}
+
+func (l *line) add(key string, value any) {
+	if l.cut || !validKey(key) {
+		return
+	}
+	start := len(l.buf)
+	l.buf = append(l.buf, ' ')
+	l.buf = append(l.buf, key...)
+	l.buf = append(l.buf, '=')
+	l.buf = appendAny(l.buf, value)
+	if len(l.buf) > MaxLine-len(" cut=1\n") {
+		l.buf = append(l.buf[:start], " cut=1"...)
+		l.cut = true
+	}
+}
+
+// pairs adds key, value, key, value, …; an odd last key is dropped.
+func (l *line) pairs(kv []any) {
+	for i := 0; i+1 < len(kv); i += 2 {
+		key, _ := kv[i].(string)
+		l.add(key, kv[i+1])
+	}
+}
+
+func (l *line) bytes() []byte { return append(l.buf, '\n') }
+
+func validKey(k string) bool {
+	if len(k) == 0 || len(k) > 24 || k[0] < 'a' || k[0] > 'z' {
+		return false
+	}
+	for i := 1; i < len(k); i++ {
+		c := k[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+func safeChar(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+		c == '.' || c == '_' || c == ':' || c == '/' || c == '@' || c == '+' || c == '-' || c == ','
+}
+
+// Token reports whether s is written as it is: 1 to 64 characters from
+// [A-Za-z0-9._:/@+,-]. Other strings are written as "?", so free text, a
+// path with spaces or a sentence from an error never reaches a line.
+func Token(s string) bool {
+	if len(s) == 0 || len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if !safeChar(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func appendValue(b []byte, s string) []byte {
+	if !Token(s) {
+		return append(b, '?')
+	}
+	return append(b, s...)
+}
+
+func appendAny(b []byte, v any) []byte {
+	switch v := v.(type) {
+	case string:
+		return appendValue(b, v)
+	case Ref:
+		return appendValue(b, string(v))
+	case int:
+		return strconv.AppendInt(b, int64(v), 10)
+	case int32:
+		return strconv.AppendInt(b, int64(v), 10)
+	case int64:
+		return strconv.AppendInt(b, v, 10)
+	case uint:
+		return strconv.AppendUint(b, uint64(v), 10)
+	case uint32:
+		return strconv.AppendUint(b, uint64(v), 10)
+	case uint64:
+		return strconv.AppendUint(b, v, 10)
+	case bool:
+		return strconv.AppendBool(b, v)
+	case time.Duration:
+		return appendValue(b, v.Round(time.Millisecond).String())
+	case error:
+		return appendValue(b, CauseOf(v))
+	}
+	return append(b, '?')
+}
+
+func ms(d time.Duration) int64 { return d.Milliseconds() }
+
+// emit writes one finished line. Folded summaries that are due go first.
+func emit(l *line) int {
+	p := l.bytes()
+	outMu.Lock()
+	defer outMu.Unlock()
+	for _, due := range folds.due(clock()) {
+		_, _ = writer().Write(due)
+	}
+	_, _ = writer().Write(p)
+	return len(p)
+}
+
+// Flush writes the folded lines that are still open. Stopped calls it; call
+// it before a process that folded failures exits.
+func Flush() {
+	outMu.Lock()
+	defer outMu.Unlock()
+	for _, due := range folds.all() {
+		_, _ = writer().Write(due)
+	}
+}
+
+// Started writes the one success line of a service start.
+func Started(version string) {
+	l := newLine(clock(), levelInfo, "service")
+	l.add("event", "start")
+	l.add("version", version)
+	emit(l)
+}
+
+// Stopped writes the folded lines still open and the stop line. reason is a
+// token such as "signal" or "update".
+func Stopped(reason string) {
+	Flush()
+	l := newLine(clock(), levelInfo, "service")
+	l.add("event", "stop")
+	l.add("reason", reason)
+	emit(l)
+}
+
+// Recovered writes one line when something works again after a fault: what
+// (a token such as "db" or "upstream"), how long it was down and after how
+// many failures.
+func Recovered(what string, down time.Duration, failures int) {
+	l := newLine(clock(), levelInfo, "recovered")
+	l.add("what", what)
+	l.add("ms", ms(down))
+	l.add("failures", failures)
+	emit(l)
+}
+
+// JobFailed writes the failure line of a background job or other work
+// outside a request: job names it (a token such as "sync.nightly"); the
+// cause is CauseOf(err), never its text. Repeats fold like request failures.
+// The line carries RefOf(ctx) or a fresh number, which it returns for the
+// job's stored result.
+func JobFailed(ctx context.Context, job string, err error) Ref {
+	ref := RefOf(ctx)
+	cause := CauseOf(err)
+	key := foldKey{level: levelError, event: "job", op: job, cause: cause}
+	outMu.Lock()
+	adopted, folded := folds.hit(key, ref, clock())
+	outMu.Unlock()
+	if folded {
+		return adopted
+	}
+	if ref == "" {
+		ref = NewRef()
+	}
+	l := newLine(clock(), levelError, "job")
+	l.add("op", job)
+	l.add("ref", ref)
+	l.add("cause", cause)
+	outMu.Lock()
+	folds.open(key, ref, l, clock())
+	outMu.Unlock()
+	emit(l)
+	return ref
+}
+
+// JobRecovered writes one line when a job succeeds again after failures.
+func JobRecovered(ctx context.Context, job string, down time.Duration, failures int) {
+	l := newLine(clock(), levelInfo, "job")
+	l.add("op", job)
+	l.add("event", "recovered")
+	if ref := RefOf(ctx); ref != "" {
+		l.add("ref", ref)
+	}
+	l.add("ms", ms(down))
+	l.add("failures", failures)
+	emit(l)
+}
+
+// JobFinished writes the one summary line when a large background job ends:
+// job, how long it took and summary pairs such as "files", 1200, "bytes",
+// n. Values are numbers, durations, booleans or tokens (see Token); other
+// values are written as "?". Small or frequent jobs write nothing.
+func JobFinished(ctx context.Context, job string, took time.Duration, summary ...any) {
+	l := newLine(clock(), levelInfo, "job")
+	l.add("op", job)
+	l.add("event", "finished")
+	if ref := RefOf(ctx); ref != "" {
+		l.add("ref", ref)
+	}
+	l.add("ms", ms(took))
+	l.pairs(summary)
+	emit(l)
+}

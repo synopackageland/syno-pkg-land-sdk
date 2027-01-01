@@ -1,0 +1,18 @@
+{
+  "serverLog.title": "Server log details",
+  "serverLog.description": "Write more detail to the server log while you look into a problem. It switches off by itself after 30 minutes, after a restart or when its size limit is reached.",
+  "serverLog.errorNumber": "Error number {ref}",
+  "serverLog.category.debug": "Debug",
+  "serverLog.category.perf": "Performance",
+  "serverLog.category.db": "Database",
+  "serverLog.category.outbound": "Outbound connections",
+  "serverLog.category.ai": "AI",
+  "serverLog.allOff": "All details are off",
+  "serverLog.remaining": "On for {minutes} more min",
+  "serverLog.used": "{used} of {limit} used",
+  "serverLog.apply": "Apply",
+  "serverLog.switchOff": "Switch off now",
+  "serverLog.unavailable": "The server log settings are unavailable",
+  "serverLog.admin_required": "Only an administrator can change this",
+  "serverLog.audit_unavailable": "The change could not be recorded in the audit log, so it was not applied"
+}

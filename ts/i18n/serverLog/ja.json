@@ -1,0 +1,18 @@
+{
+  "serverLog.title": "サーバーログの詳細",
+  "serverLog.description": "問題を調べる間、サーバーログに詳しい情報を書き込みます。30 分後、再起動後、またはサイズ上限に達すると自動的にオフになります。",
+  "serverLog.errorNumber": "エラー番号 {ref}",
+  "serverLog.category.debug": "デバッグ",
+  "serverLog.category.perf": "パフォーマンス",
+  "serverLog.category.db": "データベース",
+  "serverLog.category.outbound": "外部接続",
+  "serverLog.category.ai": "AI",
+  "serverLog.allOff": "詳細はすべてオフです",
+  "serverLog.remaining": "あと {minutes} 分オン",
+  "serverLog.used": "{limit} 中 {used} 使用",
+  "serverLog.apply": "適用",
+  "serverLog.switchOff": "今すぐオフにする",
+  "serverLog.unavailable": "サーバーログの設定を利用できません",
+  "serverLog.admin_required": "この設定を変更できるのは管理者だけです",
+  "serverLog.audit_unavailable": "変更を監査ログに記録できなかったため、適用されませんでした"
+}

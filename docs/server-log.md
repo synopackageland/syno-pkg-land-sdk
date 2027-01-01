@@ -1,0 +1,238 @@
+# Server log
+
+One shared way for an App and the SDK to write the App's server log. Go:
+package `serverlog` and `api.WithServerLog`; browser: `errorRef`,
+`withErrorNumber` and `ServerLogSettings` in `@synopackageland/sdk`.
+
+## Rules
+
+1. **Normal work writes nothing.** Success lines only for a service start,
+   stop and version (`serverlog.Started`, `serverlog.Stopped`), recovery
+   after a fault (`serverlog.Recovered`, `serverlog.JobRecovered`) and one
+   summary when a large background job ends (`serverlog.JobFinished`).
+2. **A failure or a slow request writes exactly one line**, always on: time,
+   level, operation, error code, duration, phase, cause and an error number.
+   The browser shows the same number ("Error number 7K3M-Q9TD"), so a user's
+   report leads to the line. Expected refusals (no permission, wrong input,
+   sign in again, cancelled by the caller, not found, an App's own refusal)
+   write nothing and carry no number. Repeats of the same fault fold into one
+   line with a count.
+3. **Detail categories** an administrator ticks (debug, performance,
+   database, outbound, AI and the App's own): no restart, off by themselves
+   after 30 minutes, after a restart and at a byte limit; every change is
+   audited. When off, each place costs one atomic load and its arguments are
+   not computed.
+4. **Never passwords, tokens or user content.** An error's text never reaches
+   a line; only its code and a cause class. String values that are not
+   tokens (`[A-Za-z0-9._:/@+,-]`, at most 64 characters) are written as `?`.
+5. **Nothing more.** The log file, its rotation and the writer stay
+   (`log.Writer()`, under a daemon `daemonctl`'s `daemon/daemon.log`). No log
+   system, no always-on detail buffer, no line per SQL statement.
+
+## Add the line (Go)
+
+```go
+handler := api.WithRequestDeadline(api.WithServerLog(server))          // one line per failure or slow request
+serverlog.Phase(ctx, "db")                                             // optional: which phase the request is in
+return nil, serverlog.Cause(err, "db.locked")                          // optional: a safe cause instead of "error"
+```
+
+Without `WithServerLog` the `api.Server` still writes the failure line and
+puts the number in the response; `WithServerLog` adds the slow line, the
+time before the Server and the limits:
+
+```go
+api.WithServerLog(server,
+	api.SlowAfter(2*time.Second),           // default api.DefaultSlowRequest (3 s)
+	api.SlowRoute("events.wait", 0),        // a long poll: never slow
+	api.SlowRoute("report.build", 20*time.Second))
+```
+
+HTTP transfers (`HandleStream`, `HandleHTTP`) are never slow; a handler that
+waits by design calls `serverlog.NoSlow(ctx)`. It shares its record with
+`WithObserver`, whose `Outcome.Ref` is the number the response carried.
+
+### Expected or unexpected
+
+`api.IsUnexpected(err)` is the one place that decides. A mark decides first:
+`api.Unexpected(err)` and `api.Expected(err)`. Otherwise any error that is
+not an `*api.Error` (answered as `internal`) is unexpected, and an
+`*api.Error` is unexpected only for `internal`, `auth_unavailable`,
+`unavailable`, `service_unavailable`, `app_unavailable`, `request_timeout`,
+`bad_response`, `storage_error` and `audit_unavailable`. The SDK's own early
+refusals follow the same rule: DSM sign-in unavailable, a panic, a failed
+batch call and a transfer that fails before its response starts carry a
+number; a transfer that fails after it started writes its line with
+`started=true` (the browser saw no error).
+
+### The error number
+
+`serverlog.Ref`: two groups of four characters from Crockford's base 32
+(`0-9`, `A-Z` without `I L O U`), e.g. `7K3M-Q9TD`; 40 random bits, made by
+the server, grants nothing. Every line of one request carries the same
+number. `serverlog.RefOf(ctx)` returns it (and makes it on first use);
+pass it to a job or another process with `serverlog.WithRef(ctx, ref)` or
+the header `serverlog.RefHeader` (`X-Spl-Log-Ref`). Only a trusted internal
+caller's value is taken, through `serverlog.ParseRef`, which accepts exactly
+`^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$`. The SDK never reads a number
+the browser sends.
+
+A process that relays another process's error envelope (a front CGI in front
+of the App's daemon) returns `api.Relay(code, message, details, ref)`: code,
+message, details and number stay, and the relaying process writes no second
+line.
+
+### Folding
+
+The first line of a fault (same level, operation, code and cause) is written
+at once. Identical failures in the next `serverlog.FoldWindow` (one minute)
+only count, and **take the number of the line that was written**, so the
+number a user reads for a repeat leads to that line. A request whose number
+existed before it failed (for example passed to a job) keeps it; the folded
+line lists up to four such numbers in `refs=` and counts the rest in
+`more=`. When the window ends, one line with `n=` (how many were folded)
+follows. At most 128 faults fold at a time. Folding is per process: a CGI
+answers one request per process and writes each failure.
+
+### Phases and causes
+
+`serverlog.Phase(ctx, name)` says the request is in phase `name` from now
+on; the line names the phase it ended in (`phase=`) and the one with the most
+time (`top=name:ms`). Up to 8 names; without an SDK request it does nothing
+and it never allocates. `serverlog.Cause(err, "db.locked")` attaches a cause;
+without one `serverlog.CauseOf` reads a class from the error's type: 
+`deadline`, `canceled`, an errno such as `enospc`, `not_exist`,
+`permission`, `net_timeout`, `net`, `fs`, `json`, `sql_no_rows`, `eof`,
+else `error`.
+
+## Jobs and background work
+
+```go
+serverlog.JobFailed(ctx, "sync.nightly", err)                          // ERROR, folded, returns the number
+serverlog.JobRecovered(ctx, "sync.nightly", downFor, failures)         // INFO once it works again
+serverlog.JobFinished(ctx, "import", took, "files", n, "bytes", size)  // one summary for a large job
+```
+
+SDK background jobs keep `errorRef` beside `errorCode`, so a later status
+poll shows the number; jobs stored before keep working without it.
+
+## Detail categories
+
+Declare once, open the App's state directory, register the routes:
+
+```go
+var logDetails = serverlog.Declare(
+	serverlog.Category{ID: serverlog.Database},
+	serverlog.Category{ID: serverlog.Outbound},
+	serverlog.Category{ID: "sync", Label: map[string]string{"en": "Sync", "de": "Synchronisierung"}},
+)
+var dbLog = logDetails.Category(serverlog.Database)
+
+// main: before serving
+logDetails.Open(filepath.Join(varDir, "serverlog"))
+logDetails.Restarted()                   // long-running service only
+logDetails.SetAudit(func(ctx context.Context, a serverlog.Audit) error { return audit.Write(ctx, a) })
+routes = append(routes, api.LogDetailRoutes(logDetails)...)
+
+// at a place worth it
+if dbLog.On() { dbLog.Line(ctx, "query", "table", table, "rows", n, "ms", ms) }
+```
+
+- Standard ids: `debug`, `perf`, `db`, `outbound`, `ai` (the SDK panel
+  labels them). An App's own id needs an `en` label and may bring the other
+  UI locales (`en`, `zh-TW`, `zh-CN`, `ja`, `ko`, `de`, `fr`, `es`, `it`).
+  At most 16; ids match `[a-z][a-z0-9_]{0,23}`.
+- `On` is one atomic load; the guard keeps the arguments from being computed.
+- Switched on, categories stay on for 30 minutes (`serverlog.DetailDuration`)
+  and at most `serverlog.DefaultDetailBytes` (8 MiB; `SetByteLimit`).
+  `Restarted`, a machine restart, the time and the byte limit switch them
+  off, and the process that does writes one `INFO detail event=off
+  reason=restart|expired|bytes` line.
+- The state is the file `<dir>/detail.json`; every process of the App that
+  `Open`s the same directory follows it within two seconds. A CGI App has no
+  long-running process to call `Restarted`; its package start removes the
+  state file (see "CLI" below).
+- Detail lines carry the request's number: `DETAIL db.query ref=… table=…`.
+
+### Administrator routes
+
+| Method | Permission | Params | Result |
+| --- | --- | --- | --- |
+| `log.detail.status` | administrators | `{}` | `Status` |
+| `log.detail.set` | administrators | `{"categories": ["db"]}` (`[]`: all off now) | `Status` |
+
+`Status` is `{"categories": [{"id", "label"?, "standard", "on"}], "until"?,
+"remaining_seconds", "byte_limit", "bytes_used"}`. Both routes are in the SDK
+policy (`api/sdk-permissions.json`, group `serverLog`) and catalog
+(`api/operations.json`), like `gateway.passthrough.*`; each also refuses a
+caller who is not an administrator (`admin_required`). `log.detail.set` calls
+the audit hook (who, what, when, until) before the change; if it fails the
+change is refused with `audit_unavailable` and nothing changes. Every change
+also writes `INFO detail event=on|off … by=<user>`.
+
+## Browser
+
+```ts
+import {withErrorNumber, errorRef} from '@synopackageland/sdk'
+catch (e) { message.value = withErrorNumber(copy[e.code] ?? copy.failed, e, locale) }  // "Could not save. Error number 7K3M-Q9TD"
+```
+
+The client rejects with the server's error object as it came
+(`ApiError = {code, message, details?, ref?}`); a failed batch item has
+`error.ref` too. The administrator panel:
+
+```vue
+<ServerLogSettings :access="createLogDetailAccess({call: client.call, locale})" />
+```
+
+shows the declared categories as checkboxes, the time left and "Switch off
+now", in the SDK's languages.
+
+## Moving an App off `log.Printf`
+
+1. Wrap the Server: `api.WithServerLog(server)`.
+2. Delete `log.Printf("… failed: %v", err)` before `return nil, err` in
+   handlers: the SDK writes the line. Keep the code (`*api.Error`), add
+   `serverlog.Cause` where a class helps.
+3. Success prints go, except start/stop/version (`serverlog.Started`,
+   `Stopped`), recovery and one summary per large job.
+4. Diagnostic prints become detail lines behind a category guard.
+5. Prints with paths, names, queries or error text go (rule 4).
+
+## Wire contract (all runtimes)
+
+- **Error object** in every failed response and batch item:
+  `{"code": string, "message": string, "details"?: any, "ref"?: string}`.
+  `ref` is present exactly for an unexpected failure and has the format
+  above.
+- **Passing a number** between processes of one App or trusted peers:
+  header `X-Spl-Log-Ref` (or a field `ref` in the runtime's own frame) with
+  that exact format; anything else is ignored. Never from a browser.
+- **Line format**, one line per `write`, at most 1024 bytes:
+
+  ```
+  line  = time SP level SP event *(SP key "=" value) LF
+  time  = UTC RFC 3339 with milliseconds   e.g. 2027-01-01T09:30:00.123Z
+  level = "ERROR" / "WARN" / "INFO" / "DETAIL"
+  key   = [a-z][a-z0-9_]{0,23}
+  value = 1*64[A-Za-z0-9._:/@+,-] ; anything else is written as "?"
+  ```
+
+  Request keys in order: `op code ref ms slow phase top cause status started
+  more n refs`. A cut line ends in `cut=1`.
+- **Detail state** `<dir>/detail.json`: `{"v":1,"on":["db"],"until":"RFC
+  3339","boot":"<boot id>","used":<bytes>}`; all off when missing, `on` empty,
+  `until` past or `boot` not this boot's id.
+- **daemonctl** keeps `ERROR` and `WARN` lines first when its queue is full,
+  then ordinary output, and drops `DETAIL` lines first; it writes whole lines
+  only and reports what it dropped (`DAEMON_LOG_DROPPED lines=… bytes=…`).
+
+Node, Python and Rust runtimes follow this contract; the SDK builds it for Go
+only for now.
+
+## CLI
+
+- `generate` and `check`: `log.detail.status` and `log.detail.set` are SDK
+  routes like `gateway.passthrough.*`; their specs come from the SDK catalog.
+- For an App without a resident process, the package start should remove
+  `<var>/serverlog/detail.json` so a restart switches detail off.

@@ -1,0 +1,18 @@
+{
+  "serverLog.title": "Détails du journal du serveur",
+  "serverLog.description": "Écrit plus de détails dans le journal du serveur pendant que vous examinez un problème. Se désactive seul après 30 minutes, après un redémarrage ou une fois la taille limite atteinte.",
+  "serverLog.errorNumber": "Numéro d’erreur {ref}",
+  "serverLog.category.debug": "Débogage",
+  "serverLog.category.perf": "Performances",
+  "serverLog.category.db": "Base de données",
+  "serverLog.category.outbound": "Connexions sortantes",
+  "serverLog.category.ai": "IA",
+  "serverLog.allOff": "Tous les détails sont désactivés",
+  "serverLog.remaining": "Encore {minutes} min",
+  "serverLog.used": "{used} sur {limit} utilisés",
+  "serverLog.apply": "Appliquer",
+  "serverLog.switchOff": "Désactiver maintenant",
+  "serverLog.unavailable": "Les réglages du journal du serveur sont indisponibles",
+  "serverLog.admin_required": "Seul un administrateur peut modifier ce réglage",
+  "serverLog.audit_unavailable": "La modification n’a pas pu être consignée dans le journal d’audit ; elle n’a donc pas été appliquée"
+}

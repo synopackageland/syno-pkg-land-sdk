@@ -1,0 +1,18 @@
+{
+  "serverLog.title": "服务器日志详细信息",
+  "serverLog.description": "排查问题时，在服务器日志中写入更多详细信息。30 分钟后、重新启动后或达到大小上限时会自动关闭。",
+  "serverLog.errorNumber": "错误编号 {ref}",
+  "serverLog.category.debug": "调试",
+  "serverLog.category.perf": "性能",
+  "serverLog.category.db": "数据库",
+  "serverLog.category.outbound": "外部连接",
+  "serverLog.category.ai": "AI",
+  "serverLog.allOff": "所有详细信息均已关闭",
+  "serverLog.remaining": "还将开启 {minutes} 分钟",
+  "serverLog.used": "已使用 {used}／{limit}",
+  "serverLog.apply": "应用",
+  "serverLog.switchOff": "立即关闭",
+  "serverLog.unavailable": "无法使用服务器日志设置",
+  "serverLog.admin_required": "只有管理员可以更改此设置",
+  "serverLog.audit_unavailable": "无法将此更改写入审计日志，因此未应用"
+}

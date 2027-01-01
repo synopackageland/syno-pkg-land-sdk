@@ -1,0 +1,18 @@
+{
+  "serverLog.title": "Detalles del registro del servidor",
+  "serverLog.description": "Escribe más detalles en el registro del servidor mientras investiga un problema. Se desactiva solo tras 30 minutos, tras un reinicio o al alcanzar el límite de tamaño.",
+  "serverLog.errorNumber": "Número de error {ref}",
+  "serverLog.category.debug": "Depuración",
+  "serverLog.category.perf": "Rendimiento",
+  "serverLog.category.db": "Base de datos",
+  "serverLog.category.outbound": "Conexiones salientes",
+  "serverLog.category.ai": "IA",
+  "serverLog.allOff": "Todos los detalles están desactivados",
+  "serverLog.remaining": "Activo {minutes} min más",
+  "serverLog.used": "{used} de {limit} usados",
+  "serverLog.apply": "Aplicar",
+  "serverLog.switchOff": "Desactivar ahora",
+  "serverLog.unavailable": "La configuración del registro del servidor no está disponible",
+  "serverLog.admin_required": "Solo un administrador puede cambiar esto",
+  "serverLog.audit_unavailable": "No se pudo anotar el cambio en el registro de auditoría, así que no se aplicó"
+}

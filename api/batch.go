@@ -24,6 +24,10 @@ type BatchError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
 	Details any    `json:"details,omitempty"`
+	// Ref is the error number of an unexpected failure (serverlog.Ref): the
+	// server log line of the request carries it. Absent for an expected
+	// refusal.
+	Ref string `json:"ref,omitempty"`
 }
 
 func BatchFailure(err error) BatchResult {

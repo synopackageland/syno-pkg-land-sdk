@@ -37,6 +37,9 @@ type Outcome struct {
 	// accepted for the request (for a batch, the one its calls carried); nil
 	// for other callers and requests without one.
 	OnBehalf *OnBehalf
+	// Ref is the error number the response carried (see serverlog.Ref); ""
+	// when the request did not fail unexpectedly.
+	Ref string
 }
 
 type observation struct {

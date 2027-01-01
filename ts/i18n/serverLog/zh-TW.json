@@ -1,0 +1,18 @@
+{
+  "serverLog.title": "伺服器記錄詳細資料",
+  "serverLog.description": "排查問題時，在伺服器記錄中寫入更多詳細資料。30 分鐘後、重新啟動後或達到大小上限時會自動關閉。",
+  "serverLog.errorNumber": "錯誤編號 {ref}",
+  "serverLog.category.debug": "除錯",
+  "serverLog.category.perf": "效能",
+  "serverLog.category.db": "資料庫",
+  "serverLog.category.outbound": "對外連線",
+  "serverLog.category.ai": "AI",
+  "serverLog.allOff": "所有詳細資料都已關閉",
+  "serverLog.remaining": "還會開啟 {minutes} 分鐘",
+  "serverLog.used": "已使用 {used}／{limit}",
+  "serverLog.apply": "套用",
+  "serverLog.switchOff": "立即關閉",
+  "serverLog.unavailable": "無法使用伺服器記錄設定",
+  "serverLog.admin_required": "只有管理員可以變更此設定",
+  "serverLog.audit_unavailable": "無法將此變更寫入稽核記錄，因此未套用"
+}
