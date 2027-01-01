@@ -256,8 +256,16 @@ func (d *Details) Open(dir string) error {
 func (d *Details) watch() {
 	t := time.NewTicker(2 * time.Second)
 	defer t.Stop()
+	var sig fileSig
+	var due time.Time
 	for range t.C {
 		d.check()
+		d.mu.Lock()
+		dir := d.dir
+		d.mu.Unlock()
+		if dir != "" { // the folds of the App's CGI processes (Persist)
+			sig, due = watchFolds(dir, sig, due)
+		}
 	}
 }
 
