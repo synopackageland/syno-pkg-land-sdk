@@ -1,6 +1,9 @@
 package serverlog
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // Failure is what an SDK handler knows about a request that failed
 // unexpectedly, for WriteFailure.
@@ -45,9 +48,13 @@ func (r *Request) FailureRef(op, code, cause string) Ref {
 }
 
 // WriteFailure writes the request's one failure line, or counts it into the
-// identical line folding now.
+// identical line folding now. A request writes at most one line: a second
+// WriteFailure or WriteSlow does nothing.
 func (r *Request) WriteFailure(f Failure, t Timing) {
 	ref := r.FailureRef(f.Op, f.Code, f.Cause)
+	if !r.claim() {
+		return
+	}
 	key := foldKey{levelError, "request", opOrDash(f.Op), f.Code, f.Cause}
 	now := clock()
 	outMu.Lock()
@@ -83,6 +90,9 @@ func (r *Request) WriteFailure(f Failure, t Timing) {
 // WriteSlow writes the request's slow line (limit is the limit it passed).
 // Repeats for the same method fold like failures.
 func (r *Request) WriteSlow(op string, limit time.Duration, status int, t Timing) {
+	if !r.claim() {
+		return
+	}
 	ref := r.Ref()
 	key := foldKey{levelWarn, "request", opOrDash(op), "", ""}
 	now := clock()
@@ -136,4 +146,23 @@ func itoa(n int64) string {
 		b[i] = '-'
 	}
 	return string(b[i:])
+}
+
+// Failed writes a request failure line outside an SDK request record: in a
+// process that answers through its own protocol (the bridge runtime, an
+// administrator invocation) or for a writer outside every SDK handler. op is
+// the method ("" written as "-"), code the error code, cause a token. It
+// uses the number of ctx (RefOf) or makes one, folds like request failures,
+// and returns the number for the error the caller answers with.
+func Failed(ctx context.Context, op, code, cause string) Ref {
+	if r := RequestOf(ctx); r != nil {
+		r.WriteFailure(Failure{Op: op, Code: code, Cause: cause}, r.Finish(clock()))
+		return r.Ref()
+	}
+	r := &Request{start: clock(), current: -1}
+	if ref := RefOf(ctx); ref != "" {
+		r.ref = ref
+	}
+	r.WriteFailure(Failure{Op: op, Code: code, Cause: cause}, Timing{})
+	return r.Ref()
 }

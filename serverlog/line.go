@@ -1,6 +1,7 @@
 package serverlog
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log"
@@ -273,4 +274,44 @@ func JobFinished(ctx context.Context, job string, took time.Duration, summary ..
 	l.add("ms", ms(took))
 	l.pairs(summary)
 	emit(l)
+}
+
+// ErrorLog is an http.Server ErrorLog that writes a folded line for what
+// net/http reports, without its text (which can hold addresses, paths or a
+// panic value): ERROR with cause=panic for a handler panic, else WARN with
+// cause tls, accept or http. server names the server (a token).
+func ErrorLog(server string) *log.Logger {
+	return log.New(errorLogWriter(server), "", 0)
+}
+
+type errorLogWriter string
+
+func (w errorLogWriter) Write(p []byte) (int, error) {
+	level, cause := levelWarn, "http"
+	switch {
+	case bytes.Contains(p, []byte("panic serving")):
+		level, cause = levelError, "panic"
+	case bytes.Contains(p, []byte("TLS handshake")):
+		cause = "tls"
+	case bytes.Contains(p, []byte("Accept error")):
+		cause = "accept"
+	}
+	key := foldKey{level: level, event: "http", op: string(w), cause: cause}
+	now := clock()
+	outMu.Lock()
+	_, folded := folds.hit(key, "", now)
+	outMu.Unlock()
+	if folded {
+		return len(p), nil
+	}
+	ref := NewRef()
+	l := newLine(now, level, "http")
+	l.add("op", string(w))
+	l.add("ref", ref)
+	l.add("cause", cause)
+	outMu.Lock()
+	folds.open(key, ref, l, now)
+	outMu.Unlock()
+	emit(l)
+	return len(p), nil
 }

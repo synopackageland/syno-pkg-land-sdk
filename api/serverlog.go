@@ -70,7 +70,183 @@ func (h *serverLogHandler) IntegrationRoute(r *http.Request) string {
 }
 func (h *serverLogHandler) HTTPRoute(r *http.Request) string { return HTTPRouteMethod(h.next, r) }
 func (h *serverLogHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	h.next.ServeHTTP(w, r) // contract: implementation follows
+	w, r, seen, owner := observe(w, r)
+	seen.mu.Lock()
+	if seen.slow == nil {
+		seen.slow = &h.opts
+	}
+	seen.mu.Unlock()
+	h.next.ServeHTTP(w, r)
+	if owner {
+		seen.finish()
+	}
+}
+
+// finish writes the request's one line, if any: the failure noted, else a
+// slow line when WithServerLog set limits. The owner calls it once.
+func (seen *observation) finish() {
+	t := seen.log.Finish(time.Now())
+	seen.mu.Lock()
+	failure, slow, transfer := seen.failure, seen.slow, seen.transfer
+	op, code := seen.method, seen.code
+	if seen.inBatch && op == "" {
+		op = "batch"
+	}
+	status := seen.response.status
+	seen.mu.Unlock()
+	if status == 0 {
+		status = http.StatusOK
+	}
+	switch {
+	case failure != nil:
+		f := *failure
+		f.Status = status
+		seen.log.WriteFailure(f, t)
+	case slow != nil && code == "" && !transfer && !t.NoSlow:
+		limit := slow.slow
+		if d, ok := slow.routes[op]; ok {
+			limit = d
+		}
+		if limit > 0 && t.Duration > limit {
+			seen.log.WriteSlow(op, limit, status, t)
+		}
+	}
+	serverlog.FlushDetails()
+}
+
+// noteError records an error the SDK answers with and returns the number the
+// response carries: the one place that applies IsUnexpected to a response.
+// Without a record (a writer outside every SDK handler) an unexpected
+// failure writes its line at once.
+func noteError(w http.ResponseWriter, err error) (*Error, serverlog.Ref) {
+	e := asError(err)
+	seen := observationIn(w)
+	var relayed *relayedError
+	if errors.As(err, &relayed) {
+		if seen != nil {
+			seen.mu.Lock()
+			seen.code = e.Code
+			if relayed.ref != "" {
+				seen.ref = relayed.ref
+			}
+			seen.mu.Unlock()
+			if relayed.ref != "" {
+				seen.log.Adopt(relayed.ref)
+			}
+		}
+		return e, relayed.ref
+	}
+	if !IsUnexpected(err) {
+		if seen != nil {
+			noteCode(w, e.Code)
+		}
+		return e, ""
+	}
+	if seen == nil {
+		return e, serverlog.Failed(context.Background(), "", e.Code, causeOf(err, ""))
+	}
+	seen.mu.Lock()
+	op, cause := seen.method, causeOf(err, seen.cause)
+	seen.mu.Unlock()
+	ref := seen.log.FailureRef(op, e.Code, cause)
+	seen.mu.Lock()
+	seen.code, seen.ref = e.Code, ref
+	if seen.failure == nil {
+		seen.failure = &serverlog.Failure{Op: op, Code: e.Code, Cause: cause}
+	}
+	seen.mu.Unlock()
+	return e, ref
+}
+
+// noteStartedFailure records a transfer that failed after its response
+// started: the browser saw no error, the line says started=true.
+func noteStartedFailure(w http.ResponseWriter, ctx context.Context, err error) {
+	if errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled || !IsUnexpected(err) {
+		return
+	}
+	e := asError(err)
+	seen := observationIn(w)
+	if seen == nil {
+		serverlog.Failed(ctx, "", e.Code, causeOf(err, ""))
+		return
+	}
+	seen.mu.Lock()
+	defer seen.mu.Unlock()
+	if seen.failure == nil {
+		seen.failure = &serverlog.Failure{Op: seen.method, Code: e.Code, Cause: causeOf(err, seen.cause), Started: true}
+	}
+}
+
+// noteCause keeps a cause for the failure the request may answer next, for
+// example the class of a sign-in service error.
+func noteCause(r *http.Request, cause string) {
+	if seen := observationOf(r); seen != nil {
+		seen.mu.Lock()
+		seen.cause = cause
+		seen.mu.Unlock()
+	}
+}
+
+// noteTransfer marks an HTTP transfer, which is never slow.
+func noteTransfer(r *http.Request) {
+	if seen := observationOf(r); seen != nil {
+		seen.mu.Lock()
+		seen.transfer = true
+		seen.mu.Unlock()
+	}
+}
+
+// noteBatchFailures gives every unexpected failure of a batch the request's
+// number and records one line for them: the first failed method, and how
+// many more failed.
+func noteBatchFailures(w http.ResponseWriter, calls []BatchCall, out []BatchResult) {
+	seen := observationIn(w)
+	first, more := -1, 0
+	for i, result := range out {
+		if result.Error == nil || result.Error.fault == faultRelayed || !result.Error.unexpected() {
+			continue
+		}
+		if first < 0 {
+			first = i
+		} else {
+			more++
+		}
+	}
+	if first < 0 {
+		return
+	}
+	e := out[first].Error
+	var ref serverlog.Ref
+	if seen == nil {
+		ref = serverlog.Failed(context.Background(), calls[first].Method, e.Code, e.cause)
+	} else {
+		ref = seen.log.FailureRef(calls[first].Method, e.Code, e.cause)
+		seen.mu.Lock()
+		seen.ref = ref
+		if seen.failure == nil {
+			seen.failure = &serverlog.Failure{Op: calls[first].Method, Code: e.Code, Cause: e.cause, More: more}
+		}
+		seen.mu.Unlock()
+	}
+	for _, result := range out {
+		if result.Error != nil && result.Error.fault != faultRelayed && result.Error.unexpected() {
+			result.Error.Ref = string(ref)
+		}
+	}
+}
+
+// causeOf is the cause written for err: one attached with serverlog.Cause,
+// else noted, else the class of an error that is not an *Error.
+func causeOf(err error, noted string) string {
+	c := serverlog.CauseOf(err)
+	var apiErr *Error
+	if c == "error" && errors.As(err, &apiErr) {
+		c = ""
+	}
+	if c == "" || c == "error" && noted != "" {
+		return noted
+	}
+	return c
 }
 
 // Unexpected marks err as an unexpected failure: the response carries an

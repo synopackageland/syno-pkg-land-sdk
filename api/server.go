@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"mime"
 	"net/http"
 	"net/url"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/synopackageland/syno-pkg-land-sdk/internal/runtimebudget"
 	"github.com/synopackageland/syno-pkg-land-sdk/jsonlimits"
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 )
 
 // MaxRequestBytes is the default bound on the request body the CGI reads
@@ -209,7 +209,10 @@ type request struct {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	r = arrived(r)
+	w, r, seen, owner := observe(w, r)
+	if owner {
+		defer seen.finish()
+	}
 	ctx, cancel := r.Context(), context.CancelFunc(func() {})
 	if _, ok := ctx.Deadline(); !ok {
 		ctx, cancel = context.WithTimeout(ctx, DefaultRequestTimeout)
@@ -221,11 +224,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer io.Copy(io.Discard, r.Body)
 	writeFailure := writeError
 	if r.URL.Query().Get("method") != "" || s.HTTPRoute(r) != "" {
+		noteTransfer(r)
 		transfer := &transferResponse{ResponseWriter: w}
 		w = transfer
 		writeFailure = func(_ http.ResponseWriter, err error) {
 			if transfer.started {
-				log.Print("transfer failed after response started: [redacted]")
+				noteStartedFailure(transfer, ctx, err)
 				return
 			}
 			writeStreamError(transfer, err)
@@ -236,7 +240,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if p == http.ErrAbortHandler {
 				panic(p)
 			}
-			log.Print("handler panic: [redacted]")
+			noteCause(r, "panic")
 			writeFailure(w, internalError)
 		}
 	}()
@@ -342,8 +346,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			err = asRequestError(ctx, err)
-			reply = encodeJSON(errorBody(err))
-			noteCode(w, asError(err).Code)
+			e, ref := noteError(w, err)
+			reply = encodeJSON(errorBodyOf(e, err, ref))
 		} else {
 			reply = encodeJSON(map[string]any{"success": true, "data": data})
 		}
@@ -420,7 +424,7 @@ func (s *Server) authorize(r *http.Request, method string) (Caller, Route, *Erro
 		return Caller{}, Route{}, &Error{"app_privilege_denied", "DSM Application Privileges do not allow this account to use this app"}
 	}
 	if err != nil {
-		log.Print("authentication unavailable: [redacted]")
+		noteCause(r, serverlog.CauseOf(err))
 		return Caller{}, Route{}, &Error{"auth_unavailable", "DSM authentication is unavailable"}
 	}
 	// Signed-in callers learn that a method is unregistered; method names
@@ -572,7 +576,11 @@ func CheckOrigin(r *http.Request) *Error {
 		scheme = "https"
 	}
 	if u.Scheme != scheme {
-		log.Print("origin scheme differs from request transport; HTTP remains allowed")
+		// An ordinary condition behind a TLS-terminating proxy: a detail
+		// line when the App declared and switched on the debug category.
+		if debug := serverlog.Declared(serverlog.Debug); debug.On() {
+			debug.Line(r.Context(), "origin_scheme", "origin", u.Scheme, "transport", scheme)
+		}
 	}
 	return nil
 }
@@ -612,14 +620,15 @@ func writePayload(w http.ResponseWriter, status int, payload []byte) {
 }
 
 func writeError(w http.ResponseWriter, err error) {
-	noteCode(w, asError(err).Code)
-	writeJSON(w, http.StatusOK, errorBody(err))
+	e, ref := noteError(w, err)
+	writeJSON(w, http.StatusOK, errorBodyOf(e, err, ref))
 }
 
-func errorBody(err error) map[string]any {
-	e := asError(err)
+// errorBodyOf is the error envelope: ref is present only for an unexpected
+// failure (or a relayed one that carried it).
+func errorBodyOf(e *Error, err error, ref serverlog.Ref) map[string]any {
 	return map[string]any{
 		"success": false,
-		"error":   BatchError{Code: e.Code, Message: e.Message, Details: errorDetails(err)},
+		"error":   BatchError{Code: e.Code, Message: e.Message, Details: errorDetails(err), Ref: string(ref)},
 	}
 }

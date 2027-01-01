@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -26,18 +27,24 @@ const (
 // A pipe drainer never does filesystem I/O, and it drops output when the
 // bounded queue is full. Keep draining even if every disk write fails, so
 // storage trouble neither fills the child's pipe nor closes it under the child.
+//
+// Drainers cut the output into whole lines (at most logBlockSize bytes; a
+// longer line keeps its start and loses the rest). When the queue is full,
+// DETAIL lines go first, then ordinary output; ERROR and WARN lines of the
+// server log (docs/server-log.md) and the supervisor's own lines go last.
+// Each child gets its own pipe (childOutput), so a line a stopped child left
+// unfinished is ended there and never joins the next child's first line.
 type daemonLogCapture struct {
 	input, output *os.File
 	pumped, done  chan struct{}
-	queue         chan logBlock
+	queue         *lineQueue
 	dropped       atomic.Uint64
 	stopBy        time.Time
 	finalError    error
-}
 
-type logBlock struct {
-	data [logBlockSize]byte
-	size int
+	mu     sync.Mutex
+	inputs []*os.File
+	drains sync.WaitGroup
 }
 
 func newDaemonLogCapture() (*daemonLogCapture, error) {
@@ -47,53 +54,121 @@ func newDaemonLogCapture() (*daemonLogCapture, error) {
 	}
 	log := &daemonLogCapture{
 		input: input, output: output, pumped: make(chan struct{}), done: make(chan struct{}),
-		queue: make(chan logBlock, logQueueSize),
+		queue: newLineQueue(logQueueSize * logBlockSize),
 	}
-	go log.drain()
+	log.startDrain(input)
 	return log, nil
 }
 
-func (l *daemonLogCapture) drain() {
-	defer close(l.pumped)
-	defer l.input.Close()
-	var block logBlock
+// childOutput is a fresh pipe for one child's stdout and stderr. The caller
+// closes its copy once the child started.
+func (l *daemonLogCapture) childOutput() (*os.File, error) {
+	input, output, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	l.startDrain(input)
+	return output, nil
+}
+
+func (l *daemonLogCapture) startDrain(input *os.File) {
+	l.mu.Lock()
+	l.inputs = append(l.inputs, input)
+	l.drains.Add(1)
+	l.mu.Unlock()
+	go l.drain(input)
+}
+
+func (l *daemonLogCapture) drain(input *os.File) {
+	defer l.drains.Done()
+	defer input.Close()
+	buf := make([]byte, logBlockSize)
+	line := make([]byte, 0, logBlockSize)
+	skipping := false
 	for {
-		n, err := l.input.Read(block.data[:])
-		if n > 0 {
-			block.size = n
-			l.enqueue(block)
+		n, err := input.Read(buf)
+		data := buf[:n]
+		for len(data) > 0 {
+			i := bytes.IndexByte(data, '\n')
+			part := data
+			if i >= 0 {
+				part = data[:i]
+			}
+			if skipping {
+				l.dropped.Add(uint64(len(part)))
+			} else {
+				room := logBlockSize - 1 - len(line)
+				if len(part) > room {
+					l.dropped.Add(uint64(len(part) - room))
+					line = append(line, part[:room]...)
+					l.enqueue(line)
+					line, skipping = line[:0], true
+				} else {
+					line = append(line, part...)
+				}
+			}
+			if i < 0 {
+				break
+			}
+			if skipping {
+				skipping = false
+			} else {
+				l.enqueue(line)
+				line = line[:0]
+			}
+			data = data[i+1:]
 		}
 		if err != nil {
+			if len(line) > 0 && !skipping {
+				l.enqueue(line)
+			}
 			return
 		}
 	}
 }
 
-func (l *daemonLogCapture) enqueue(block logBlock) {
-	select {
-	case l.queue <- block:
-	default:
-		l.dropped.Add(uint64(block.size))
+// enqueue copies one line (without its newline) into the queue.
+func (l *daemonLogCapture) enqueue(line []byte) {
+	l.push(line, lineClass(line))
+}
+
+func (l *daemonLogCapture) push(line []byte, class int) {
+	entry := make([]byte, len(line)+1)
+	copy(entry, line)
+	entry[len(line)] = '\n'
+	if dropped := l.queue.push(entry, class); dropped > 0 {
+		l.dropped.Add(uint64(dropped))
 	}
 }
 
-// Supervisor messages use the same queue without writing back into the pipe.
+// Supervisor messages use the same queue without writing back into the pipe,
+// at the priority of failure lines.
 func (l *daemonLogCapture) Write(p []byte) (int, error) {
 	size := len(p)
 	for len(p) > 0 {
-		var block logBlock
-		block.size = copy(block.data[:], p)
-		l.enqueue(block)
-		p = p[block.size:]
+		line := p
+		if i := bytes.IndexByte(p, '\n'); i >= 0 {
+			line, p = p[:i], p[i+1:]
+		} else {
+			p = nil
+		}
+		if len(line) > logBlockSize-1 {
+			line = line[:logBlockSize-1]
+		}
+		l.push(line, classFailure)
 	}
 	return size, nil
 }
 
 func (l *daemonLogCapture) collect(dst io.Writer) {
-	for block := range l.queue {
-		n, _ := dst.Write(block.data[:block.size])
-		if n < block.size {
-			l.dropped.Add(uint64(block.size - n))
+	for {
+		entry, ok := l.queue.pop()
+		if !ok {
+			break
+		}
+		n, _ := dst.Write(entry)
+		if n < len(entry) {
+			l.dropped.Add(uint64(len(entry) - n))
 		} else {
 			l.reportDropped(dst)
 		}
@@ -116,19 +191,27 @@ func (l *daemonLogCapture) reportDropped(dst io.Writer) {
 // flush, including when a descendant kept the pipe or a disk write is stuck.
 func (l *daemonLogCapture) finish(budget time.Duration, err error) {
 	l.output.Close()
+	go func() {
+		l.drains.Wait()
+		close(l.pumped)
+	}()
 	timer := time.NewTimer(budget)
 	defer timer.Stop()
 	select {
 	case <-l.pumped:
 	case <-timer.C:
-		l.input.Close()
+		l.mu.Lock()
+		for _, input := range l.inputs {
+			input.Close()
+		}
+		l.mu.Unlock()
 		<-l.pumped
 		l.finalError = err
-		close(l.queue)
+		l.queue.close()
 		return
 	}
 	l.finalError = err
-	close(l.queue)
+	l.queue.close()
 	select {
 	case <-l.done:
 	case <-timer.C:

@@ -269,7 +269,7 @@ func TestPythonOlderThan38IsUnavailable(t *testing.T) {
 		dir := appDir(t, `{"schema":1,"runtime":"python","entry":"app.py","mode":"exec","methods":["hello.greet","hello.save"]}`, helloPolicy, nil)
 		got := serve(t, runtimeFor(t, Config{AppDir: dir, Python: python}), `{"method":"hello.greet"}`, nil)
 		log.SetOutput(os.Stderr)
-		if !strings.Contains(got, `"code":"app_unavailable"`) || strings.Contains(got, version) || !strings.Contains(logged.String(), "bridge: app unavailable: [redacted]") || strings.Contains(logged.String(), version) || strings.Contains(logged.String(), python) {
+		if !strings.Contains(got, `"code":"app_unavailable"`) || strings.Contains(got, version) || !strings.Contains(logged.String(), "code=app_unavailable") || strings.Contains(logged.String(), version) || strings.Contains(logged.String(), python) {
 			t.Errorf("%s: %s (log %q)", python, got, logged.String())
 		}
 	}

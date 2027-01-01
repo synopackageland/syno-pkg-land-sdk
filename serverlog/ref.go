@@ -73,6 +73,9 @@ func WithRef(ctx context.Context, ref Ref) context.Context {
 	if _, ok := ParseRef(string(ref)); !ok {
 		return ctx
 	}
+	if r := RequestOf(ctx); r != nil {
+		r.Adopt(ref)
+	}
 	return context.WithValue(ctx, refKey{}, ref)
 }
 

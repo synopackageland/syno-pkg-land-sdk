@@ -57,14 +57,13 @@ func streamStatus(code string) int {
 }
 
 func writeStreamError(w http.ResponseWriter, err error) {
-	e := asError(err)
-	noteCode(w, e.Code)
+	e, ref := noteError(w, err)
 	// Prepared file headers must not turn a JSON refusal into a saved attachment.
 	for _, name := range []string{"Content-Disposition", "Content-Encoding", "Content-Range", "Accept-Ranges"} {
 		w.Header().Del(name)
 	}
 	writeJSON(w, streamStatus(e.Code), map[string]any{
 		"success": false,
-		"error":   BatchError{Code: e.Code, Message: e.Message, Details: errorDetails(err)},
+		"error":   BatchError{Code: e.Code, Message: e.Message, Details: errorDetails(err), Ref: string(ref)},
 	})
 }

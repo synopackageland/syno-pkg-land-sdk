@@ -23,6 +23,19 @@ type Request struct {
 	since   time.Time
 	noSlow  bool
 	adopted bool // ref came from a folded line or a trusted caller
+	written bool // the request's one line is out
+}
+
+// claim reports whether the request's one line may still be written, and
+// takes it.
+func (r *Request) claim() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.written {
+		return false
+	}
+	r.written = true
+	return true
 }
 
 type phaseTime struct {
@@ -142,4 +155,17 @@ func (r *Request) Finish(now time.Time) Timing {
 		}
 	}
 	return t
+}
+
+// Adopt gives the request ref, the number of a trusted caller or of the
+// process whose error it relays, unless it has a number already.
+func (r *Request) Adopt(ref Ref) {
+	if _, ok := ParseRef(string(ref)); !ok {
+		return
+	}
+	r.mu.Lock()
+	if r.ref == "" {
+		r.ref, r.adopted = ref, true
+	}
+	r.mu.Unlock()
 }

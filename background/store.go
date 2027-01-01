@@ -152,6 +152,7 @@ type Job struct {
 	StartedAt        time.Time `json:"startedAt,omitzero"`
 	FinishedAt       time.Time `json:"finishedAt,omitzero"`
 	ErrorCode        string    `json:"errorCode,omitempty"`
+	ErrorRef         string    `json:"errorRef,omitempty"` // the failure's server log number; older jobs have none
 	Result           *Result   `json:"result,omitempty"`
 	Progress         *Progress `json:"progress,omitempty"`
 	// Checkpoint is the resume state the Work last saved; cleared when the job ends.
@@ -170,6 +171,7 @@ type SubmitRequest struct {
 type Outcome struct {
 	State       State
 	ErrorCode   string
+	ErrorRef    string // the number of the failure's server log line, if any
 	Result      *Result
 	Progress    *Progress
 	Checkpoint  string
@@ -504,7 +506,7 @@ func (s *Store) removeInput(root *os.Root, id string) {
 }
 
 func (s *Store) finishJob(root *os.Root, job *Job, state State, code string) {
-	job.State, job.ErrorCode, job.FinishedAt = state, code, s.now().UTC()
+	job.State, job.ErrorCode, job.ErrorRef, job.FinishedAt = state, code, "", s.now().UTC()
 	job.PauseRequested, job.PauseReason, job.PausedAt, job.Checkpoint = false, "", time.Time{}, ""
 	if state != StateSucceeded {
 		job.CopyRetained = false
@@ -735,6 +737,7 @@ func (s *Store) Finish(ctx context.Context, id string, outcome Outcome) error {
 			return true, nil
 		}
 		s.finishJob(root, job, outcome.State, outcome.ErrorCode)
+		job.ErrorRef = outcome.ErrorRef
 		if outcome.State == StateSucceeded {
 			job.Result = outcome.Result
 		}

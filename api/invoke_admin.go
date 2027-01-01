@@ -4,8 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
 	"os"
+
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 )
 
 // AdministratorAdmitter verifies, without a session, that a named account is
@@ -57,7 +58,7 @@ func (s *Server) InvokeAsAdministrator(ctx context.Context, user, method string,
 	}
 	defer func() {
 		if p := recover(); p != nil {
-			log.Print("handler panic: [redacted]")
+			serverlog.Failed(ctx, method, internalError.Code, "panic")
 			out, err = nil, internalError
 		}
 	}()

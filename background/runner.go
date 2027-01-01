@@ -7,8 +7,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"github.com/synopackageland/syno-pkg-land-sdk/internal/runtimebudget"
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 	"io"
-	"log"
 	"sync"
 	"time"
 )
@@ -138,11 +138,11 @@ func (r *Runner) Run(ctx context.Context) error {
 	for ctx.Err() == nil {
 		due, tickErr := r.Store.TickDue(ctx)
 		if tickErr != nil && ctx.Err() == nil {
-			log.Print("schedule tick failed: [redacted]")
+			serverlog.JobFailed(ctx, "bg.schedule_tick", tickErr)
 		}
 		job, err := r.Store.Claim(ctx)
 		if err != nil && ctx.Err() == nil {
-			log.Print("claim failed: [redacted]")
+			serverlog.JobFailed(ctx, "bg.claim", err)
 		}
 		if job != nil && err == nil {
 			r.Process(ctx, job)
@@ -184,7 +184,7 @@ func (r *Runner) heartbeat(ctx context.Context) {
 			return
 		}
 		if err := r.Store.Heartbeat(ctx, r.Info); err != nil && ctx.Err() == nil {
-			log.Print("heartbeat failed: [redacted]")
+			serverlog.JobFailed(ctx, "bg.heartbeat", err)
 		}
 	}
 }
@@ -213,12 +213,13 @@ func (r *Runner) Process(parent context.Context, job *Job) {
 	case errors.Is(context.Cause(ctx), errPauseRequested):
 		outcome = Outcome{State: StatePaused, PauseReason: PauseUser}
 	case errors.Is(context.Cause(ctx), errTimeout):
-		outcome = Outcome{State: StateFailed, ErrorCode: "timeout"}
+		ref := serverlog.JobFailed(ctx, "bg.job."+jobKind(job), serverlog.Cause(errTimeout, "timeout"))
+		outcome = Outcome{State: StateFailed, ErrorCode: "timeout", ErrorRef: string(ref)}
 	case errors.Is(err, errInputChanged):
 		outcome = Outcome{State: StateFailed, ErrorCode: "input-changed"}
 	case err != nil:
-		log.Printf("job %s failed: [redacted]", job.ID)
-		outcome = Outcome{State: StateFailed, ErrorCode: "worker-error"}
+		ref := serverlog.JobFailed(ctx, "bg.job."+jobKind(job), err)
+		outcome = Outcome{State: StateFailed, ErrorCode: "worker-error", ErrorRef: string(ref)}
 	}
 	cancel(nil)
 	watcher.Wait()
@@ -227,7 +228,7 @@ func (r *Runner) Process(parent context.Context, job *Job) {
 	fin, done := context.WithTimeout(context.Background(), runtimebudget.Operation)
 	defer done()
 	if err := r.Store.Finish(fin, job.ID, outcome); err != nil {
-		log.Printf("job %s outcome not recorded: [redacted]", job.ID)
+		serverlog.JobFailed(fin, "bg.finish", err)
 	}
 }
 
@@ -306,4 +307,13 @@ func NewRunner(dir string, info WorkerInfo) *Runner {
 		Store: NewStore(dir), Work: SHA256V1, Timeout: JobTimeout,
 		Poll: 500 * time.Millisecond, CancelPoll: 250 * time.Millisecond, ProgressEvery: time.Second, Beat: 5 * time.Second, Info: info,
 	}
+}
+
+// jobKind names a job in its server log line: its name when that is a
+// token, else "job".
+func jobKind(job *Job) string {
+	if serverlog.Token(job.Name) {
+		return job.Name
+	}
+	return "job"
 }

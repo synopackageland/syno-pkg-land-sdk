@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log"
 	"mime"
 	"net/http"
 	"os"
@@ -23,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/synopackageland/syno-pkg-land-sdk/api"
+	"github.com/synopackageland/syno-pkg-land-sdk/serverlog"
 	"github.com/synopackageland/syno-pkg-land-sdk/filestation"
 )
 
@@ -207,8 +207,8 @@ func (s *Session) download(method string) api.StreamHandler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(http.StatusOK)
 		// Once headers are sent a failed transfer stays truncated.
-		if _, err := io.Copy(w, io.LimitReader(contextReader{ctx, body}, info.Size())); err != nil {
-			log.Printf("bridge: download of %s interrupted: [redacted]", method)
+		if _, err := io.Copy(w, io.LimitReader(contextReader{ctx, body}, info.Size())); err != nil && ctx.Err() == nil {
+			serverlog.Failed(ctx, method, "transfer_interrupted", serverlog.CauseOf(err))
 		}
 		return nil
 	}

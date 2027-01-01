@@ -548,3 +548,17 @@ func bootID() string {
 	}
 	return strings.TrimSpace(string(raw))
 }
+
+// Declared returns the first declared category id of this process, or nil
+// (whose On is false). The SDK writes its own detail lines through it, under
+// the categories the App declared.
+func Declared(id string) *Detail {
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	for _, d := range registry {
+		if c := d.byID[id]; c != nil {
+			return c
+		}
+	}
+	return nil
+}
