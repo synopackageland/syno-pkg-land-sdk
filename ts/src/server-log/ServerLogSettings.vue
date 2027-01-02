@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,useTemplateRef,watch} from 'vue'
-import {Button,Callout,FormActions,Link,SettingsSection,Skeleton,TagPicker} from '@synopackageland/ui'
+import {Button,Callout,Link,SettingsRow,SettingsSection,Skeleton,TagPicker} from '@synopackageland/ui'
 import {format,joinSentences,uiLocale} from '../i18n'
 import {logCategoryDescription,logCategoryLabel,withErrorNumber,type LogDetailAccess,type LogDetailStatus} from '../server-log'
 import {canOpenSupportCenter,openSupportCenter} from '../dsm/support-center'
@@ -52,6 +52,12 @@ const summary=computed(()=>{
  if(!s||!anyOn.value||minutes.value<=0)return ''
  return joinSentences([format(m.value.remaining!,{minutes:minutes.value},props.access.locale),format(m.value.used!,{used:size(s.bytes_used),limit:size(s.byte_limit)},props.access.locale)],props.access.locale)
 })
+// On a settings page the controls start on the label column, level with the
+// other panels' fields; in a dialog (title "") they take the whole width.
+// Apply is a tool button beside the categories, there only while the choice
+// differs from what is on: the page's own Apply is the only capsule.
+const row=computed(()=>props.title===''?'div':SettingsRow)
+const rowProps=computed(()=>props.title===''?{}:{label:'',fieldWidth:'full' as const})
 const supportCenter=computed(()=>!!props.access.packageId&&canOpenSupportCenter())
 // Apply and "switch off now" turn disabled (or go) under the focus while the
 // request runs and after it: the focus would fall to the page, where Escape no
@@ -102,19 +108,17 @@ onBeforeUnmount(()=>{
  <SettingsSection ref="section" :title="title??m.title" :aria-label="title===''?m.title:undefined" :description="m.description" :collapsible="false" :aria-busy="busy||!status" data-server-log-settings>
   <Skeleton v-if="!status&&!error" width="16rem" height="28px" data-placeholder-row />
   <template v-else-if="status">
-   <div class="server-log-controls">
+   <component :is="row" v-bind="rowProps" class="server-log-row"><div class="server-log-controls">
     <TagPicker v-model="chosen" class="server-log-picker" :options="options" :colored="false" :disabled="busy" :placeholder="m.choose" :search-placeholder="m.search" :empty-text="m.noMatch" :label="m.title" width="30rem" preserve-order data-categories>
      <template #option="{row}">
       <span class="server-log-option" :data-category="row.value"><span>{{ row.label }}</span><small v-if="descriptions[row.value]">{{ descriptions[row.value] }}</small></span>
      </template>
     </TagPicker>
-    <FormActions>
-     <Button variant="primary" :disabled="busy||!changed" data-apply @click="apply">{{ m.apply }}</Button>
-     <Button v-if="anyOn" variant="secondary" :disabled="busy" data-switch-off @click="off">{{ m.switchOff }}</Button>
-    </FormActions>
+    <Button v-if="changed" variant="secondary" :disabled="busy" data-apply @click="apply">{{ m.apply }}</Button>
+    <Button v-if="anyOn" variant="secondary" :disabled="busy" data-switch-off @click="off">{{ m.switchOff }}</Button>
     <Link v-if="supportCenter" class="server-log-support" data-support-center @click="openSupportCenter(access.packageId!)">{{ m.supportCenter }}</Link>
    </div>
-   <p class="server-log-left" role="status" data-time-left>{{ summary }}</p>
+   <p class="server-log-left" role="status" data-time-left>{{ summary }}</p></component>
   </template>
   <Callout v-if="error" tone="danger" dismiss-scope="occurrence"><span role="alert">{{ error }}</span></Callout>
  </SettingsSection>

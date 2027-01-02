@@ -457,8 +457,10 @@ returns the number only when it has the accepted format;
 `errorNumberText(e, locale)` is "Error number 7K3M-Q9TD" in the SDK's nine
 languages.
 
-The administrator panel, next to the SDK's other settings panels
-(`PortalSettings`, `SharedFolderSettings`):
+The administrator panel. `AppSettingsPage` shows it in its Advanced tab when
+given `logDetails` and the backend serves the categories; an App that places
+it itself, next to the SDK's other settings panels (`PortalSettings`,
+`SharedFolderSettings`):
 
 ```vue
 <ServerLogSettings :access="createLogDetailAccess({call: client.call, locale, packageId: 'MyApp'})" />
@@ -468,7 +470,10 @@ One line of controls under the section's description: the declared
 categories in the UI kit's multi-select (`TagPicker`, in the declared order,
 without a search field up to eight categories; each option shows its name
 and description: standard ones from the SDK, the App's own `Label` and
-`Description`), Apply, and "Switch off now" while something is on.
+`Description`), Apply while the choice differs from what is on, and
+"Switch off now" while something is on; both are grey tool buttons, so a
+settings page's own Apply stays its only main button. On a settings page the
+controls start on the label column, level with the other panels' fields.
 Below it, only while something is on, the minutes left and the bytes used.
 On a phone the multi-select takes the full width and the buttons go below
 it; the list opens as a bottom sheet. It works inside a kit `Dialog`: the

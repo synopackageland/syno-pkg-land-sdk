@@ -237,26 +237,43 @@ test('refreshing the executor settings reads the portal status again',async()=>{
 // column, then the control; the actions share one row under the alias.
 const rowOf=(node:Element)=>node.closest('[data-field-control]')!.parentElement!.parentElement!
 const rowLabel=(node:Element)=>rowOf(node).firstElementChild!.textContent!.trim()
-test('the alias and the link are settings rows, Apply ends the form and the entry actions share the section footer',async()=>{
- const portal={messages:new Proxy({},{get:(_,k)=>String(k)}),status:async()=>({...active,entry:'registered'}),apply:async()=>active,disable:async()=>inactive,openControlPanel(){},mountPanel(){}} as unknown as PortalAccess
+test('the alias and the link are settings rows; no button looks like the page\'s Apply',async()=>{
+ const portal={messages:new Proxy({},{get:(_,k)=>String(k)}),status:async()=>({...active,entry:'registered'}),apply:async()=>active,disable:async()=>inactive,openControlPanel:vi.fn(),mountPanel(){}} as unknown as PortalAccess
  const root=document.createElement('div');document.body.append(root)
  const app=createApp({render:()=>h(AppRoot,{},()=>h(PortalSettings,{portal}))})
  try{
   app.mount(root);await settle()
-  expect(rowLabel(root.querySelector('#portal-alias')!)).toBe('alias')
+  const input=root.querySelector<HTMLInputElement>('#portal-alias')!
+  expect(rowLabel(input)).toBe('alias')
   expect(rowLabel(root.querySelector('a[href="https://nas/demo/"]')!)).toBe('link')
-  const button=(label:string)=>Array.from(root.querySelectorAll('button')).find(b=>b.textContent===label)!
-  const row=(label:string)=>button(label).parentElement
-  expect(row('advanced')).toBe(row('disable'))
-  expect(row('unregister')).toBe(row('disable'))
-  expect(row('disable')!.hasAttribute('data-ui-settings-footer')).toBe(true)
-  expect(root.querySelector('form')!.contains(button('disable'))).toBe(false)
-  // One main action in the section: Apply; the entry actions are tool buttons.
-  expect(Array.from(root.querySelectorAll('button')).filter(b=>b.matches('[data-variant="primary"]')).map(b=>b.textContent)).toEqual(['apply'])
-  expect(rowLabel(button('apply'))).toBe('')
-  // The actions wrap only at the row's own width, not at a field's.
-  expect((button('apply').closest('[data-field-control]') as HTMLElement).style.maxWidth).toBe('')
-  expect(root.querySelector('form')!.contains(button('apply'))).toBe(true)
+  const button=(label:string)=>Array.from(root.querySelectorAll('button')).find(b=>b.textContent===label)
+  // Turn off follows the link it turns off, as a text action.
+  expect(rowLabel(button('disable')!)).toBe('link')
+  expect(button('disable')!.matches('[data-variant="text"]')).toBe(true)
+  // Control Panel is a link and Remove entry a quiet text action, in the section footer.
+  const footer=root.querySelector('[data-ui-settings-footer]')!
+  expect(footer.querySelector('[data-portal-control-panel]')!.textContent).toBe('advanced')
+  expect(footer.contains(button('unregister')!)).toBe(true)
+  expect(button('unregister')!.matches('[data-variant="text"]')).toBe(true)
+  // Apply shows beside the alias only once it would change something.
+  expect(button('apply')).toBeUndefined()
+  input.value='other';input.dispatchEvent(new Event('input'));await settle()
+  expect(rowLabel(button('apply')!)).toBe('alias')
+  expect(button('apply')!.matches('[data-variant="secondary"]')).toBe(true)
+  expect(root.querySelector('form')!.contains(button('apply')!)).toBe(true)
+  input.value='demo';input.dispatchEvent(new Event('input'));await settle()
+  expect(button('apply')).toBeUndefined()
+  expect(root.querySelector('[data-variant="primary"]')).toBeNull()
+ }finally{app.unmount();root.remove()}
+})
+// An inactive entry turns on with the alias it shows: Apply is there unedited.
+test('Apply shows for an inactive entry without an edit',async()=>{
+ const portal={messages:new Proxy({},{get:(_,k)=>String(k)}),status:async()=>inactive,apply:async()=>active,disable:async()=>inactive,openControlPanel(){},mountPanel(){}} as unknown as PortalAccess
+ const root=document.createElement('div');document.body.append(root)
+ const app=createApp({render:()=>h(AppRoot,{},()=>h(PortalSettings,{portal}))})
+ try{
+  app.mount(root);await settle()
+  expect(root.querySelector('[data-portal-apply]')).not.toBeNull()
  }finally{app.unmount();root.remove()}
 })
 // The link text ends in a colon for the CLI's plain panel; a row label has none.

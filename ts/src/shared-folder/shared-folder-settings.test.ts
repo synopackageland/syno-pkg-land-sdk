@@ -48,7 +48,7 @@ test('no configured folder renders nothing, and neither does an unreadable statu
  }
 })
 
-test('a pending folder tells an administrator to grant, with the steps and a Control Panel button',async()=>{
+test('a pending folder tells an administrator to grant, with the steps and a Control Panel link',async()=>{
  const open=vi.fn()
  const {root,unmount}=mount({status:async()=>status(folder()),openControlPanel:open})
  try{
@@ -58,9 +58,14 @@ test('a pending folder tells an administrator to grant, with the steps and a Con
   expect(notice).toContain('System internal user')
   expect(notice).toContain('OpenList')
   expect(notice).toContain('Media')
+  // Grant is a tool button in the row, Control Panel a link: no main action
+  // that looks like a settings page's Apply.
   const buttons=Array.from(root.querySelectorAll('button'))
-  expect(buttons.map(b=>b.textContent!.trim())).toEqual(['Grant access','Open Control Panel'])
-  buttons[1]!.click();expect(open).toHaveBeenCalledOnce()
+  expect(buttons.map(b=>b.textContent!.trim())).toEqual(['Grant access'])
+  expect(buttons[0]!.matches('[data-variant="primary"]')).toBe(false)
+  const link=root.querySelector<HTMLElement>('[data-shared-folder-control-panel]')!
+  expect(link.textContent!.trim()).toBe('Open Control Panel')
+  link.click();expect(open).toHaveBeenCalledOnce()
  }finally{unmount()}
 })
 

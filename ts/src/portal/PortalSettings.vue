@@ -4,7 +4,7 @@ const pageRemovals=new WeakMap<PortalAccess,'removedFromPage'|'removalUnconfirme
 </script>
 <script setup lang="ts">
 import {computed,onBeforeUnmount,onMounted,ref} from 'vue'
-import {Button,Callout,Dialog,Form,FormActions,Input,Link,SettingsRow,SettingsSection,Skeleton} from '@synopackageland/ui'
+import {Button,Callout,Dialog,Form,Input,InputGroup,Link,SettingsRow,SettingsSection,Skeleton,Space} from '@synopackageland/ui'
 import type {PortalAccess,PortalStatus} from '../context'
 import {useExecutorSetup} from '../delegate/use-executor-setup'
 // SDK text in DSM's language comes with ctx.portal; DSM decides who may change the alias.
@@ -64,11 +64,15 @@ const note=computed(()=>{
  if(s.canManage)return m.inactive
  return s.controlPanel?undefined:m.askAdmin
 })
-// Apply is the form's one main action, beside the alias it applies; Disable,
-// Control Panel and Remove act on the entry at once, so they are the section's
-// tool buttons (the UI's button policy), not part of the form.
+// The panel sits among other settings (the SDK's AppSettingsPage), so none of
+// its buttons looks like the page's Apply: Apply is a tool button beside the
+// alias (InputGroup), there only while it would change something (an edited
+// alias, or an inactive entry that an alias turns on). Turn off is a text
+// action after the link it turns off; Control Panel is a link; Remove entry,
+// rare, is a quiet text action beside it (the UI's button policy).
 // link ends in a colon for the CLI's plain panel; the row's label column separates it.
 const linkLabel=m.link?.replace(/\s*[:：]\s*$/,'')
+const aliasChanged=computed(()=>!!status.value&&(status.value.state!=='active'||alias.value.trim()!==(status.value.alias||status.value.defaultAlias)))
 // Enabling the entry also applies the alias: an entry without one stays inactive.
 // A refused alias leaves the registered entry and the form to choose another.
 async function enable(){
@@ -99,28 +103,34 @@ onBeforeUnmount(()=>{disposed=true})
   <Link href="/" external>{{ m.openDesktop }}</Link>
  </SettingsSection>
  <SettingsSection v-else-if="status||reading" :title="m.title" :description="note" :collapsible="false" :aria-busy="busy||!status">
-  <template v-if="!status"><SettingsRow v-for="([label,height],i) in [[linkLabel,'20px'],[m.alias,'32px'],['','32px']]" :key="i" :label="label" data-placeholder-row><Skeleton width="16rem" :height="height" /></SettingsRow></template>
+  <template v-if="!status"><SettingsRow v-for="([label,height],i) in [[linkLabel,'20px'],[m.alias,'32px']]" :key="i" :label="label" data-placeholder-row><Skeleton width="16rem" :height="height" /></SettingsRow></template>
   <template v-else>
-  <SettingsRow v-if="status.state==='active'" :label="linkLabel"><Link :href="status.url" external>{{ status.url }}</Link></SettingsRow>
+  <SettingsRow v-if="status.state==='active'" :label="linkLabel">
+   <Space align-items="center" spacing="compact" wrap>
+    <Link :href="status.url" external>{{ status.url }}</Link>
+    <Button v-if="status.canManage&&!entryPending" variant="text" :disabled="busy" data-portal-disable @click="run(()=>portal.disable())">{{ m.disable }}</Button>
+   </Space>
+  </SettingsRow>
   <Form v-if="status.canManage&&!entryPending" @submit.prevent="run(()=>portal.apply(alias))">
-   <SettingsRow :label="m.alias"><Input id="portal-alias" v-model="alias" :aria-label="m.alias" maxlength="64" autocomplete="off" :disabled="busy" /></SettingsRow>
-   <SettingsRow label="" field-width="full">
-    <FormActions><Button type="submit" variant="primary" :disabled="busy">{{ m.apply }}</Button></FormActions>
+   <SettingsRow :label="m.alias">
+    <InputGroup>
+     <Input id="portal-alias" v-model="alias" :aria-label="m.alias" maxlength="64" autocomplete="off" :disabled="busy" />
+     <Button v-if="aliasChanged" type="submit" variant="secondary" :disabled="busy" data-portal-apply>{{ m.apply }}</Button>
+    </InputGroup>
    </SettingsRow>
   </Form>
   <Callout v-if="error" tone="danger"><span role="alert">{{ error }}</span></Callout>
   </template>
   <template v-if="status&&entryPending" #footer>
-   <Button v-if="status.entry==='unregistered'" variant="primary" :disabled="busy" @click="run(enable)">{{ m.register }}</Button>
-   <Button v-else variant="primary" :disabled="busy" @click="remove">{{ m.unregister }}</Button>
+   <Button v-if="status.entry==='unregistered'" variant="secondary" :disabled="busy" @click="run(enable)">{{ m.register }}</Button>
+   <Button v-else variant="secondary" :disabled="busy" @click="remove">{{ m.unregister }}</Button>
   </template>
   <template v-else-if="status?.canManage" #footer>
-   <Button v-if="status.state==='active'" variant="secondary" :disabled="busy" @click="run(()=>portal.disable())">{{ m.disable }}</Button>
-   <Button variant="secondary" @click="portal.openControlPanel()">{{ m.advanced }}</Button>
-   <Button v-if="status.entry" variant="secondary" :disabled="busy" @click="remove">{{ m.unregister }}</Button>
+   <Link data-portal-control-panel @click="portal.openControlPanel()">{{ m.advanced }}</Link>
+   <Button v-if="status.entry" variant="text" tone="neutral" :disabled="busy" data-portal-remove @click="remove">{{ m.unregister }}</Button>
   </template>
   <template v-else-if="status&&status.controlPanel" #footer>
-   <Button variant="secondary" @click="portal.openControlPanel()">{{ m.controlPanel }}</Button>
+   <Link data-portal-control-panel @click="portal.openControlPanel()">{{ m.controlPanel }}</Link>
   </template>
  </SettingsSection>
  <Dialog v-model:open="confirmRemoval" :title="m.unregister" :description="m.removeFromPage" :close-label="m.cancel">

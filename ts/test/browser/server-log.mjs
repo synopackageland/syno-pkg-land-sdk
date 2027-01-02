@@ -32,9 +32,10 @@ try{
   await page.clock.install()
   await page.goto(url(`locale=${locale}&desktop=1`))
   const picker=page.locator('[data-categories]')
-  await page.locator('[data-apply]').waitFor()
+  await picker.waitFor()
   console.log(`server log panel at ${width}px, nothing on: ${Math.round(await page.locator('[data-server-log-settings]').evaluate(e=>e.getBoundingClientRect().height))}px`)
-  assert.equal(await page.locator('[data-apply]').isDisabled(),true)
+  // Apply shows only once the choice differs from what is on, as a tool button.
+  assert.equal(await page.locator('[data-apply]').count(),0)
   assert.equal(await page.locator('[data-switch-off]').count(),0)
   assert.equal((await page.locator('[data-time-left]').textContent()).trim(),'')
   await shot(page,`server-log-${width}-off`)
@@ -53,6 +54,7 @@ try{
   assert.deepEqual(await list(page).locator('[data-category]').evaluateAll(rows=>rows.map(r=>r.dataset.category)),['debug','perf','db','outbound','ai','sync'])
   await page.keyboard.press('Escape')
   await list(page).waitFor({state:'hidden'})
+  assert.equal(await page.locator('[data-apply][data-variant=secondary]').count(),1)
   await page.locator('[data-apply]').click()
   await page.locator('[data-switch-off]').waitFor()
   assert.deepEqual((await page.evaluate(()=>window.calls)).map(c=>c.toSorted()),[['db','perf']])
@@ -117,7 +119,7 @@ try{
   // Outside the DSM desktop there is no Support Center link.
   const plain=await browser.newPage({viewport:{width,height:800}})
   await plain.goto(url(`locale=${locale}`))
-  await plain.locator('[data-apply]').waitFor()
+  await plain.locator('[data-categories]').waitFor()
   assert.equal(await plain.locator('[data-support-center]').count(),0)
   await plain.close()
 
@@ -126,7 +128,7 @@ try{
   const dialog=await browser.newPage({viewport:{width,height:800}})
   await dialog.goto(url(`locale=${locale}&dialog=1&desktop=1`))
   await dialog.locator('[data-open-dialog]').click()
-  await dialog.locator('[role=dialog] [data-apply]').waitFor()
+  await dialog.locator('[role=dialog] [data-categories]').waitFor()
   await dialog.locator('[data-categories]').click()
   await list(dialog).waitFor()
   await dialog.waitForTimeout(300)

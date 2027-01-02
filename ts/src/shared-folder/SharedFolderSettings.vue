@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,onBeforeUnmount,onMounted,ref} from 'vue'
-import {Badge,Button,Callout,SettingsRow,SettingsSection,Skeleton} from '@synopackageland/ui'
+import {Badge,Button,Callout,Link,SettingsRow,SettingsSection,Skeleton} from '@synopackageland/ui'
 import type {SharedFolderAccess,SharedFolderItem,SharedFolderStatus} from '../context'
 import {format,joinSentences,labelSeparator} from '../i18n'
 // The Shared Folders the install wizard stored, and what the package account may do in each.
@@ -8,6 +8,8 @@ import {format,joinSentences,labelSeparator} from '../i18n'
 // answers, shows each folder's state, and raises a callout only when a folder needs attention.
 // An administrator grants the access in one click where the window offers DSM's session
 // channel; everyone else, and every failure, gets the Control Panel steps.
+// Grant is a tool button in the folder's row and Control Panel a link: on a
+// settings page the page's own Apply is the only main action.
 const props=defineProps<{shared:SharedFolderAccess;locale?:string}>()
 const m=props.shared.messages
 const status=ref<SharedFolderStatus>(),failed=ref(false),busy=ref(''),error=ref('')
@@ -45,7 +47,7 @@ onBeforeUnmount(()=>{disposed=true})
     <Badge :tone="tone[folder.state]" :data-shared-folder-state="folder.state">{{ m[folder.state] }}</Badge>
     <span>{{ m.required }}{{ sep }}{{ m[folder.required] }}</span>
     <span>{{ m.granted }}{{ sep }}{{ m[folder.granted] }}</span>
-    <Button v-if="folder.state==='pending'&&canGrant" variant="primary" :disabled="!!busy" @click="grant(folder)">{{ m.grant }}</Button>
+    <Button v-if="folder.state==='pending'&&canGrant" variant="secondary" :disabled="!!busy" data-shared-folder-grant @click="grant(folder)">{{ m.grant }}</Button>
    </div>
   </SettingsRow>
   <div class="sf-notices">
@@ -59,7 +61,7 @@ onBeforeUnmount(()=>{disposed=true})
   <Callout v-if="error" tone="danger"><span role="alert">{{ error }}</span></Callout>
   </div>
   <template v-if="attention.some(f=>f.state==='pending')" #footer>
-   <Button variant="secondary" @click="shared.openControlPanel()">{{ m.openControlPanel }}</Button>
+   <Link data-shared-folder-control-panel @click="shared.openControlPanel()">{{ m.openControlPanel }}</Link>
   </template>
  </SettingsSection>
 </template>

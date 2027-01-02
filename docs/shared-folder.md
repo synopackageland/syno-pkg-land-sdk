@@ -145,7 +145,7 @@ DSM's way, and the only one that needs nothing from the App: an administrator op
 **Control Panel > Shared Folder**, selects the folder, **Edit > Permissions**,
 chooses **System internal user** and gives the package account the access the App
 needs. `status.account` is that account's name. The settings page shows exactly
-these steps with the names filled in, and a button that opens Control Panel.
+these steps with the names filled in, and a link that opens Control Panel.
 
 **One-click grant** (administrators, when the window provides `ctx.webApi`, DSM's
 WebAPI in the signed-in user's own session): the page calls
