@@ -8,6 +8,7 @@
   "portal.disable": "끄기",
   "portal.advanced": "제어판의 고급 설정",
   "portal.controlPanel": "제어판 Application Portal 열기",
+  "portal.openControlPanel": "제어판에서 열기",
   "portal.entryOff": "이 앱은 아직 응용 프로그램 포털에 등록되지 않았습니다. 항목을 활성화하면 DSM 로그인 후 별칭으로 바로 열 수 있습니다",
   "portal.cleanupRequired": "응용 프로그램 포털 항목이 완전히 제거되지 않았습니다. 항목을 다시 제거하십시오",
   "portal.register": "항목 활성화",

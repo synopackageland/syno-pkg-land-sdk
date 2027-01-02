@@ -8,6 +8,7 @@
   "portal.disable": "停用",
   "portal.advanced": "在控制台進行進階設定",
   "portal.controlPanel": "開啟控制台 Application Portal",
+  "portal.openControlPanel": "在控制台中開啟",
   "portal.entryOff": "這個 App 尚未加入應用程式入口。啟用入口後，即可用別名在 DSM 登入後直接開啟",
   "portal.cleanupRequired": "應用程式入口未完全移除。請再移除一次入口",
   "portal.register": "啟用入口",

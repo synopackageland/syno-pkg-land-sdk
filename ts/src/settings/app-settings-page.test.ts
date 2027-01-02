@@ -149,3 +149,36 @@ test('refresh() reads the platform panels again and keeps the App\'s drafts',asy
  expect(status.mock.calls.length).toBeGreaterThan(before)
  expect(root.querySelector<HTMLInputElement>('input[data-field="General"]')!.value).toBe('edited')
 })
+
+// A Shared Folder answer arriving late turns one tab into two, and log details
+// that are not served turn two into one: the App's tab stays mounted through
+// both, with the draft typed meanwhile and the same field.
+test('the App\'s tab stays mounted when the platform tab comes or goes',async()=>{
+ let answerFolders:(s:SharedFolderStatus)=>void=()=>{}
+ const refusals:((e:unknown)=>void)[]=[]
+ const shared={...folders(1),status:()=>new Promise<SharedFolderStatus>(r=>{answerFolders=r})} as SharedFolderAccess
+ const saved=reactive({value:'first'})
+ const General=section('General',saved)
+ const one=await mount({tabs:[{id:'general',title:'General'}],sharedFolders:shared,admin:true},{'tab-general':()=>h(General)})
+ expect(one.tabs()).toEqual([])
+ const field=one.field('General')
+ await one.type('General','typed before')
+ answerFolders(await folders(1).status());await settle()
+ expect(one.tabs()).toEqual(['general','platform'])
+ expect(one.field('General')).toBe(field)
+ expect(field.value).toBe('typed before')
+ expect(one.buttons('[data-settings-apply]').length).toBe(1)
+
+ const Other=section('General',reactive({value:'first'}))
+ const log={locale:'en',status:()=>new Promise<LogDetailStatus>((_,r)=>{refusals.push(r)}),set:async()=>logStatus} as LogDetailAccess
+ const two=await mount({tabs:[{id:'general',title:'General'}],logDetails:log,admin:true},{'tab-general':()=>h(Other)})
+ expect(two.tabs()).toEqual(['general','platform'])
+ const second=two.field('General')
+ await two.type('General','typed meanwhile')
+ // The page's probe and the panel's own read both learn it is not served.
+ for(const refuse of refusals)refuse({code:'unknown_method'});await settle()
+ expect(two.tabs()).toEqual([])
+ expect(two.field('General')).toBe(second)
+ expect(second.value).toBe('typed meanwhile')
+ expect(two.root.querySelector('[data-app-settings] [data-settings-tab=general]')).not.toBeNull()
+},20000)

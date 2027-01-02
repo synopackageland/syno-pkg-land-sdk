@@ -4,7 +4,7 @@ const pageRemovals=new WeakMap<PortalAccess,'removedFromPage'|'removalUnconfirme
 </script>
 <script setup lang="ts">
 import {computed,onBeforeUnmount,onMounted,ref} from 'vue'
-import {Button,Callout,Dialog,Form,Input,InputGroup,Link,SettingsRow,SettingsSection,Skeleton,Space} from '@synopackageland/ui'
+import {Button,Callout,Dialog,Form,FormItem,Input,Link,SettingsRow,SettingsSection,Skeleton,Space} from '@synopackageland/ui'
 import type {PortalAccess,PortalStatus} from '../context'
 import {useExecutorSetup} from '../delegate/use-executor-setup'
 // SDK text in DSM's language comes with ctx.portal; DSM decides who may change the alias.
@@ -65,13 +65,21 @@ const note=computed(()=>{
  return s.controlPanel?undefined:m.askAdmin
 })
 // The panel sits among other settings (the SDK's AppSettingsPage), so none of
-// its buttons looks like the page's Apply: Apply is a tool button beside the
-// alias (InputGroup), there only while it would change something (an edited
-// alias, or an inactive entry that an alias turns on). Turn off is a text
-// action after the link it turns off; Control Panel is a link; Remove entry,
-// rare, is a quiet text action beside it (the UI's button policy).
+// its buttons looks like the page's Apply. The rows are one Form: Apply is a
+// tool button after the alias (FormItem #after, so the field keeps its width),
+// there only while it would change something (an edited alias, or an inactive
+// entry that an alias turns on); Turn off is a text action after the link it
+// turns off; Control Panel is a link and Remove entry a quiet text action on
+// the value column under them (the UI's button policy).
 // link ends in a colon for the CLI's plain panel; the row's label column separates it.
 const linkLabel=m.link?.replace(/\s*[:：]\s*$/,'')
+// The row of tools: the entry to enable or remove, or the way to Control Panel.
+// It starts on the value column under the fields it belongs to; with no field
+// above it (someone who may only open Control Panel) it starts at the edge.
+const tools=computed(()=>!!status.value&&(entryPending.value||status.value.canManage||!!status.value.controlPanel))
+const hasRows=computed(()=>!!status.value&&(status.value.state==='active'||(status.value.canManage&&!entryPending.value)))
+// Older CLIs build ctx.portal's messages without this text.
+const openControlPanel=computed(()=>m.openControlPanel??m.controlPanel)
 const aliasChanged=computed(()=>!!status.value&&(status.value.state!=='active'||alias.value.trim()!==(status.value.alias||status.value.defaultAlias)))
 // Enabling the entry also applies the alias: an entry without one stays inactive.
 // A refused alias leaves the registered entry and the form to choose another.
@@ -104,36 +112,40 @@ onBeforeUnmount(()=>{disposed=true})
  </SettingsSection>
  <SettingsSection v-else-if="status||reading" :title="m.title" :description="note" :collapsible="false" :aria-busy="busy||!status">
   <template v-if="!status"><SettingsRow v-for="([label,height],i) in [[linkLabel,'20px'],[m.alias,'32px']]" :key="i" :label="label" data-placeholder-row><Skeleton width="16rem" :height="height" /></SettingsRow></template>
-  <template v-else>
-  <SettingsRow v-if="status.state==='active'" :label="linkLabel">
-   <Space align-items="center" spacing="compact" wrap>
-    <Link :href="status.url" external>{{ status.url }}</Link>
-    <Button v-if="status.canManage&&!entryPending" variant="text" :disabled="busy" data-portal-disable @click="run(()=>portal.disable())">{{ m.disable }}</Button>
-   </Space>
-  </SettingsRow>
-  <Form v-if="status.canManage&&!entryPending" @submit.prevent="run(()=>portal.apply(alias))">
-   <SettingsRow :label="m.alias">
-    <InputGroup>
-     <Input id="portal-alias" v-model="alias" :aria-label="m.alias" maxlength="64" autocomplete="off" :disabled="busy" />
-     <Button v-if="aliasChanged" type="submit" variant="secondary" :disabled="busy" data-portal-apply>{{ m.apply }}</Button>
-    </InputGroup>
-   </SettingsRow>
+  <Form v-else class="portal-form" @submit.prevent="run(()=>portal.apply(alias))">
+   <FormItem v-if="status.state==='active'" :label="linkLabel" field-width="full" text-only>
+    <Space align-items="center" spacing="compact" wrap>
+     <Link :href="status.url" external>{{ status.url }}</Link>
+     <Button v-if="status.canManage&&!entryPending" variant="text" :disabled="busy" data-portal-disable @click="run(()=>portal.disable())">{{ m.disable }}</Button>
+    </Space>
+   </FormItem>
+   <FormItem v-if="status.canManage&&!entryPending" :label="m.alias">
+    <Input id="portal-alias" v-model="alias" :aria-label="m.alias" maxlength="64" autocomplete="off" :disabled="busy" />
+    <template v-if="aliasChanged" #after><Button type="submit" variant="secondary" :disabled="busy" data-portal-apply>{{ m.apply }}</Button></template>
+   </FormItem>
+   <!-- The way to Control Panel, and the rare entry actions, follow the fields on the value column. -->
+   <FormItem v-if="tools" :label="false" :inset="hasRows" data-portal-tools>
+    <Space align-items="center" spacing="regular" wrap>
+     <template v-if="entryPending">
+      <Button v-if="status.entry==='unregistered'" variant="secondary" :disabled="busy" @click="run(enable)">{{ m.register }}</Button>
+      <Button v-else variant="secondary" :disabled="busy" @click="remove">{{ m.unregister }}</Button>
+     </template>
+     <Link v-else-if="status.canManage||status.controlPanel" data-portal-control-panel @click="portal.openControlPanel()">{{ status.canManage?openControlPanel:m.controlPanel }}</Link>
+     <Button v-if="status.canManage&&!entryPending&&status.entry" variant="text" tone="neutral" :disabled="busy" data-portal-remove @click="remove">{{ m.unregister }}</Button>
+    </Space>
+   </FormItem>
+   <Callout v-if="error" tone="danger"><span role="alert">{{ error }}</span></Callout>
   </Form>
-  <Callout v-if="error" tone="danger"><span role="alert">{{ error }}</span></Callout>
-  </template>
-  <template v-if="status&&entryPending" #footer>
-   <Button v-if="status.entry==='unregistered'" variant="secondary" :disabled="busy" @click="run(enable)">{{ m.register }}</Button>
-   <Button v-else variant="secondary" :disabled="busy" @click="remove">{{ m.unregister }}</Button>
-  </template>
-  <template v-else-if="status?.canManage" #footer>
-   <Link data-portal-control-panel @click="portal.openControlPanel()">{{ m.advanced }}</Link>
-   <Button v-if="status.entry" variant="text" tone="neutral" :disabled="busy" data-portal-remove @click="remove">{{ m.unregister }}</Button>
-  </template>
-  <template v-else-if="status&&status.controlPanel" #footer>
-   <Link data-portal-control-panel @click="portal.openControlPanel()">{{ m.controlPanel }}</Link>
-  </template>
  </SettingsSection>
  <Dialog v-model:open="confirmRemoval" :title="m.unregister" :description="m.removeFromPage" :close-label="m.cancel">
   <template #footer><Button variant="secondary" @click="confirmRemoval=false">{{ m.cancel }}</Button><Button variant="danger" :disabled="busy" @click="removeFromPage">{{ m.unregister }}</Button></template>
  </Dialog>
 </template>
+<style scoped>
+/* The kit's FormItem shrinks the field to make room for #after (and keeps
+   #after beside it when the row stacks its label): the field would narrow when
+   Apply appears. Here the field keeps its width (its fieldWidth cap) and the
+   buttons wrap under it when the row has no room beside it. */
+.portal-form :deep(div:has(> [data-field-after])){flex-wrap:wrap}
+.portal-form :deep(div:has(> [data-field-after]) > [data-field-control]){flex:0 0 100%}
+</style>

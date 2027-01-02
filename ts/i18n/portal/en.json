@@ -8,6 +8,7 @@
   "portal.disable": "Turn off",
   "portal.advanced": "Advanced settings in Control Panel",
   "portal.controlPanel": "Open Control Panel Application Portal",
+  "portal.openControlPanel": "Open in Control Panel",
   "portal.entryOff": "This app has no Application Portal entry yet. Enable the entry so that an alias can open it after DSM sign-in",
   "portal.cleanupRequired": "The Application Portal entry was not fully removed. Remove the entry again",
   "portal.register": "Enable entry",

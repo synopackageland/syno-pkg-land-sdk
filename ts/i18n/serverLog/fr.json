@@ -1,5 +1,6 @@
 {
   "title": "Détails du journal du serveur",
+  "categories": "Catégories",
   "description": "Écrit plus de détails dans le journal du serveur pendant que vous examinez un problème. Se désactive seul après 30 minutes ou une fois la taille limite atteinte",
   "errorNumber": "Numéro d’erreur {ref}",
   "category.debug": "Débogage",

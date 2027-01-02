@@ -41,6 +41,8 @@ try{
   await shot(page,`server-log-${width}-off`)
 
   // The list: six categories, each with its name and description.
+  const fieldWidth=async()=>Math.round((await picker.boundingBox()).width)
+  const widthBefore=await fieldWidth()
   await picker.click()
   await list(page).waitFor()
   assert.equal(await list(page).locator('[data-category]').count(),6)
@@ -55,6 +57,8 @@ try{
   await page.keyboard.press('Escape')
   await list(page).waitFor({state:'hidden'})
   assert.equal(await page.locator('[data-apply][data-variant=secondary]').count(),1)
+  // Nothing moves while the user chooses: the field keeps its width beside or above Apply.
+  assert.equal(await fieldWidth(),widthBefore,'the categories field keeps its width when Apply appears')
   await page.locator('[data-apply]').click()
   await page.locator('[data-switch-off]').waitFor()
   assert.deepEqual((await page.evaluate(()=>window.calls)).map(c=>c.toSorted()),[['db','perf']])

@@ -8,6 +8,7 @@
   "portal.disable": "Disattiva",
   "portal.advanced": "Impostazioni avanzate nel Pannello di controllo",
   "portal.controlPanel": "Apri Application Portal nel Pannello di controllo",
+  "portal.openControlPanel": "Apri nel Pannello di controllo",
   "portal.entryOff": "Questa app non ha ancora una voce nel Portale applicazioni. Attivare la voce per aprirla con un alias dopo l'accesso a DSM",
   "portal.cleanupRequired": "La voce del Portale applicazioni non è stata rimossa completamente. Rimuovere di nuovo la voce",
   "portal.register": "Attiva voce",

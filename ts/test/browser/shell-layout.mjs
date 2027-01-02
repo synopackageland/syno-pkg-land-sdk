@@ -124,6 +124,12 @@ for(const [width,height] of [[1280,800],[390,844]]){
  if(primary)fail(`${width} app-settings: a primary button on the platform tab`)
  const alias=await box(page,'#portal-alias')
  if(width>=640&&appField&&alias&&Math.abs(alias.left-appField.left)>1)fail(`${width} app-settings: alias at ${alias.left}, App field at ${appField.left}`)
+ // Nothing moves while the user types: Apply appears after the alias, which keeps its width.
+ const aliasBefore=await box(page,'#portal-alias')
+ await page.fill('#portal-alias','other-alias');await page.waitForTimeout(200)
+ if(!await page.$('[data-portal-apply]'))fail(`${width} app-settings: no Apply after an edited alias`)
+ const aliasAfter=await box(page,'#portal-alias')
+ if(JSON.stringify(aliasBefore)!==JSON.stringify(aliasAfter))fail(`${width} app-settings: the alias moved ${JSON.stringify({aliasBefore,aliasAfter})}`)
  await shot('app-settings-platform')
  await openTab('general')
  const kept=await page.evaluate(()=>document.querySelector('input[data-drafted], [data-drafted] input')?.value)

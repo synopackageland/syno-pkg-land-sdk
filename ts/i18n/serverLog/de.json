@@ -1,5 +1,6 @@
 {
   "title": "Details im Serverprotokoll",
+  "categories": "Kategorien",
   "description": "Schreibt mehr Details ins Serverprotokoll, während Sie ein Problem untersuchen. Schaltet sich nach 30 Minuten oder bei Erreichen der Größengrenze selbst aus",
   "errorNumber": "Fehlernummer {ref}",
   "category.debug": "Fehlersuche",

@@ -38,6 +38,10 @@ test('a folder in good standing is shown without any notice or button',async()=>
   expect(root.textContent).toContain('Media')
   expect(root.querySelector('[data-shared-folder-notice]')).toBeNull()
   expect(root.textContent).not.toContain('Grant access')
+  // Ready with the access it needs: the badge and the access once, not needed and current.
+  expect(root.querySelector('[data-shared-folder-access]')!.textContent).toBe('Read/Write')
+  expect(root.textContent).not.toContain('Needed')
+  expect(root.querySelector('.sf-notices')).toBeNull()
  }finally{unmount()}
 })
 

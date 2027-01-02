@@ -20,7 +20,7 @@ const served = new WeakMap<object, boolean>()
 // After the App's tabs comes the platform's, by itself: the Application
 // Portal, the Shared Folders and the server log details, as far as this user
 // has anything there. With one tab in all there is no tab strip.
-import {computed, ref, watch} from 'vue'
+import {computed, ref, shallowReactive, watch} from 'vue'
 import {SectionTabs} from '@synopackageland/ui'
 import type {Context, SharedFolderAccess} from '../context'
 import type {LogDetailAccess} from '../server-log'
@@ -84,17 +84,33 @@ const platformProps = computed(() => ({
  sharedFolders: showFolders.value ? props.sharedFolders : undefined,
  logDetails: showLog.value ? props.logDetails : undefined,
 }))
+// Where each App tab's panel goes: the element that holds its marker (the
+// tab strip's panel, or the one-tab wrapper). One ref function per tab, so a
+// render does not set it again; it writes only when the element changes.
+const targets = shallowReactive<Record<string, Element | null>>({})
+const markers = new Map<string, (el: unknown) => void>()
+function marker(id: string) {
+ let set = markers.get(id)
+ if(!set) markers.set(id, set = el => {
+  const next = el instanceof Element ? el.parentElement : null
+  if(targets[id] !== next) targets[id] = next
+ })
+ return set
+}
 const only = computed(() => items.value.length === 1 ? items.value[0]!.value : undefined)
 </script>
 <template>
  <SectionTabs v-if="items.length > 1" v-model="active" :items="items" :aria-label="copy.settings" fill keep-mounted data-app-settings>
-  <template v-for="t in tabs" :key="t.id" #[`panel-${t.id}`]>
-   <SettingsTabPanel :copy="copy" :data-settings-tab="t.id"><slot :name="`tab-${t.id}`" /></SettingsTabPanel>
-  </template>
+  <template v-for="t in tabs" :key="t.id" #[`panel-${t.id}`]><span :ref="marker(t.id)" hidden data-settings-target /></template>
   <template v-if="platform" #[`panel-${PLATFORM_TAB}`]>
    <PlatformSettings :key="reads" v-bind="platformProps" :data-settings-tab="PLATFORM_TAB" />
   </template>
  </SectionTabs>
  <PlatformSettings v-else-if="only === PLATFORM_TAB" :key="reads" v-bind="platformProps" :data-settings-tab="PLATFORM_TAB" data-app-settings />
- <SettingsTabPanel v-else-if="only" :copy="copy" :data-settings-tab="only" data-app-settings><slot :name="`tab-${only}`" /></SettingsTabPanel>
+ <div v-else-if="only" data-app-settings><span :ref="marker(only)" hidden data-settings-target /></div>
+ <!-- The App's tabs live here and are moved into whichever layout shows them:
+      a tab strip that comes or goes never remounts them, so a draft stays. -->
+ <Teleport v-for="t in tabs" :key="t.id" :to="targets[t.id] ?? undefined" :disabled="!targets[t.id]">
+  <SettingsTabPanel v-show="!!targets[t.id]" :copy="copy" :data-settings-tab="t.id"><slot :name="`tab-${t.id}`" /></SettingsTabPanel>
+ </Teleport>
 </template>
