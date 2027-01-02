@@ -26,6 +26,7 @@ import {PageActionsTarget} from './page-actions'
 import {PageInfoTarget, ShellLocale} from './page-info'
 import {entryKeys, PageMetaMenu, PageMetaTarget} from './page-meta'
 import {ShellPageKey} from './shell-page'
+import {ExecutorNoticeHoldKey, createNoticeHolds} from './notice-hold'
 import {narrowSidebarSupported, sidebarExtrasSupported, warnUnsupported} from './ui-support'
 
 const props = withDefaults(defineProps<{
@@ -438,6 +439,11 @@ provide(PageMetaMenu, {
 })
 provide(ShellLocale, computed(() => props.locale))
 provide(ShellPageKey, current)
+// A page that shows the executor's approval itself (AppSettingsPage's visible
+// tab) holds the shell's notice back on that page only.
+const noticeHolds = createNoticeHolds()
+provide(ExecutorNoticeHoldKey, noticeHolds)
+const noticeHeld = computed(() => [...noticeHolds.values()].some(page => page === undefined || page === props.modelValue))
 // The notices block shows by what its slot renders: a notice component that
 // renders nothing passes the slot a vnode all the same.
 const noticesBlock = useTemplateRef<HTMLElement>('notices')
@@ -538,7 +544,7 @@ watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
       </PageHeader>
       <h1 v-else-if="headerMode === 'hidden'" class="app-page-title">{{ title }}</h1>
       <UiUpdateNotice v-if="ctx?.uiUpdate" :ctx="ctx" :locale="locale" />
-      <ExecutorNotice v-if="ctx?.executor" :ctx="ctx" :locale="locale" />
+      <ExecutorNotice v-if="ctx?.executor && !noticeHeld" :ctx="ctx" :locale="locale" />
       <div v-if="hasContent(slots.notices?.({page: modelValue, phone})) || (!phone && accessoryDesktop === 'notices' && hasContent(slots.accessory?.({page: modelValue, phone})))" ref="notices" class="app-notices" :hidden="noticesEmpty"><slot name="notices" :page="modelValue" :phone="phone" /><slot v-if="!phone && accessoryDesktop === 'notices'" name="accessory" :page="modelValue" :phone="phone" /></div>
       <div ref="contentEl" class="app-page-content"><LoadingArea v-if="loading" :text="copy.loading" /><template v-else><component :is="page.component" v-if="page?.component" :key="page.id" /><slot :page="modelValue" :phone="phone" /></template></div>
     </PageContent>

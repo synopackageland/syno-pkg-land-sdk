@@ -19,7 +19,7 @@ import {isFullPage,type Context} from '../context'
 import ExecutorSettings from './ExecutorSettings.vue'
 import ExecutorConsent from './ExecutorConsent.vue'
 import type {CapabilityState,CapabilityStatus} from './executor-setup'
-import {ExecutorPreloadKey,ExecutorSetupKey,confirmFailure,lifecycleStatus} from './use-executor-setup'
+import {ExecutorPreloadKey,ExecutorSetupKey,confirmFailure,lifecycleStatus,listenExecutorStatus} from './use-executor-setup'
 import {ShellPageKey} from '../shell/shell-page'
 import {delegateCopy} from './copy'
 import {appLifecycle,lifecycleCopy} from './lifecycle'
@@ -36,7 +36,7 @@ const state=ref<CapabilityState|'checking'>('checking'),current=ref<CapabilitySt
 const inShell=inject(ShellPageKey,undefined)!==undefined
 const appName=computed(()=>{const ctx=props.ctx,page=ctx?.fullPage??(ctx?.host?isFullPage({host:ctx.host}):false);return page&&!inShell&&ctx?.displayName?ctx.displayName:undefined})
 function show(next:CapabilityStatus){current.value=next;state.value=next.state}
-let disposed=false,stopReopen:(()=>void)|undefined
+let disposed=false,stopListening=()=>{},stopReopen:(()=>void)|undefined
 // A later check keeps what is shown until it answers, so the content stays mounted.
 async function check(){
  try{const next=await setup!.status();if(!disposed)show(next)}
@@ -52,11 +52,11 @@ provide(ExecutorPreloadKey,computed(()=>preloads.value&&state.value==='checking'
 useLifecycleRetry(()=>lifecycle.value,check)
 onMounted(()=>{
  if(!setup)return
- setup.subscribe?.(next=>{if(!disposed&&!confirmFailure(next))show(next)})
+ stopListening=listenExecutorStatus(setup,next=>{if(!disposed&&!confirmFailure(next))show(next)})
  stopReopen=props.ctx?.reopen(()=>{void check()})
  void check()
 })
-onBeforeUnmount(()=>{disposed=true;stopReopen?.()})
+onBeforeUnmount(()=>{disposed=true;stopReopen?.();stopListening()})
 </script>
 
 <template>

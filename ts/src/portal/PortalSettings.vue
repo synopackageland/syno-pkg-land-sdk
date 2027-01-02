@@ -6,7 +6,7 @@ const pageRemovals=new WeakMap<PortalAccess,'removedFromPage'|'removalUnconfirme
 import {computed,onBeforeUnmount,onMounted,ref} from 'vue'
 import {Button,Callout,Dialog,Form,FormItem,Input,Link,SettingsSection,Skeleton,Space} from '@synopackageland/ui'
 import type {PortalAccess,PortalStatus} from '../context'
-import {useExecutorSetup} from '../delegate/use-executor-setup'
+import {listenExecutorStatus,useExecutorSetup} from '../delegate/use-executor-setup'
 // SDK text in DSM's language comes with ctx.portal; DSM decides who may change the alias.
 // With status.entry (below DSM 7.2) the alias form needs the registered entry.
 // Approving the executor, or checking it again, changes what the entry allows.
@@ -102,8 +102,9 @@ async function removeFromPage(){
  catch{/* The DSM desktop is the independent route for checking the result. */}
  finally{if(!disposed)busy.value=false}
 }
-onMounted(()=>{setup.subscribe?.(load);load()})
-onBeforeUnmount(()=>{disposed=true})
+let stopListening=()=>{}
+onMounted(()=>{stopListening=listenExecutorStatus(setup,load);load()})
+onBeforeUnmount(()=>{disposed=true;stopListening()})
 </script>
 <template>
  <SettingsSection v-if="recovery" :title="m.title" :collapsible="false">

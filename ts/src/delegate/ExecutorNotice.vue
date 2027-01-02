@@ -14,7 +14,7 @@ import {Button,Callout,Dialog} from '@synopackageland/ui'
 import type {Context} from '../context'
 import ExecutorSettings from './ExecutorSettings.vue'
 import type {CapabilityState,CapabilityStatus} from './executor-setup'
-import {ExecutorSetupKey,confirmFailure,lifecycleStatus} from './use-executor-setup'
+import {ExecutorSetupKey,confirmFailure,lifecycleStatus,listenExecutorStatus} from './use-executor-setup'
 import {appLifecycle,lifecycleCopy,lifecycleRetryDelay,type AppLifecycle} from './lifecycle'
 import {delegateCopy} from './copy'
 import {useHeldForm} from './use-held-form'
@@ -32,7 +32,7 @@ const shown=computed(()=>!lifecycle.value&&(state.value==='needs-admin-approval'
 const {form:dialog}=useHeldForm<'dialog'>(()=>admin.value&&open.value&&shown.value?'dialog':undefined,()=>state.value==='ready'||!open.value)
 // ExecutorSettings reads the delegate's file scope through call.
 const settingsCtx=computed<Pick<Context,'call'|'webApi'>|undefined>(()=>setup?.call?{webApi:props.ctx.webApi,call:(method,params)=>setup.call!(method,params)}:props.ctx.call?props.ctx as Pick<Context,'call'|'webApi'>:undefined)
-let disposed=false,stopReopen:(()=>void)|undefined,retry:ReturnType<typeof setTimeout>|undefined,attempt=0
+let disposed=false,stopListening=()=>{},stopReopen:(()=>void)|undefined,retry:ReturnType<typeof setTimeout>|undefined,attempt=0
 // undefined: the status could not be read.
 // A stopped package that turns starting starts the backoff over.
 function show(next:CapabilityStatus|undefined){
@@ -52,11 +52,11 @@ async function check(){
 }
 onMounted(()=>{
  if(!setup)return
- setup.subscribe?.(next=>{if(!disposed&&!confirmFailure(next))show(next)})
+ stopListening=listenExecutorStatus(setup,next=>{if(!disposed&&!confirmFailure(next))show(next)})
  stopReopen=props.ctx.reopen?.(()=>{void check()})
  void check()
 })
-onBeforeUnmount(()=>{disposed=true;clearTimeout(retry);stopReopen?.()})
+onBeforeUnmount(()=>{disposed=true;clearTimeout(retry);stopReopen?.();stopListening()})
 </script>
 
 <template>

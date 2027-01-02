@@ -21,12 +21,14 @@ const served = new WeakMap<object, boolean>()
 // approval (only while something needs doing), the background save folder,
 // the Application Portal, the Shared Folders and the server log details, as
 // far as this user has anything there. With one tab in all there is no strip.
-import {computed, inject, onBeforeUnmount, provide, ref, shallowReactive, watch} from 'vue'
+import {computed, inject, onBeforeUnmount, provide, ref, shallowReactive, watch, watchEffect} from 'vue'
 import {SectionTabs} from '@synopackageland/ui'
 import type {Context, SharedFolderAccess} from '../context'
 import type {LogDetailAccess} from '../server-log'
 import type {CapabilityStatus} from '../delegate/executor-setup'
-import {ExecutorSetupKey} from '../delegate/use-executor-setup'
+import {ExecutorSetupKey, listenExecutorStatus} from '../delegate/use-executor-setup'
+import {ExecutorNoticeHoldKey} from '../shell/notice-hold'
+import {ShellPageKey} from '../shell/shell-page'
 import {createBackgroundSaveFacade} from '../delegate/facade'
 import {createBackgroundPickerProvider} from '../background/picker-provider'
 import type {BackgroundSaveFacade} from '../delegate/long-running'
@@ -65,12 +67,15 @@ const admin = computed(() => props.admin ?? props.ctx.user?.isAdmin === true)
 // the log leaves.
 const folders = ref(props.sharedFolders?.lastStatus?.()?.folders.length ?? 0)
 const logServed = ref<boolean | undefined>(props.logDetails ? served.get(props.logDetails) : undefined)
+// Everything the page starts stops with it: reads answer into nothing after
+// unmount, the status listener and the picker provider are released.
+let disposed = false
 function probe(isAdmin: boolean, shared?: SharedFolderAccess, log?: LogDetailAccess) {
  if(!isAdmin) return
- if(shared) void shared.status().then(s => {if(shared === props.sharedFolders) folders.value = s.folders.length}, () => {})
+ if(shared) void shared.status().then(s => {if(!disposed && shared === props.sharedFolders) folders.value = s.folders.length}, () => {})
  if(log && logServed.value === undefined) void log.status().then(() => true, e => (e as {code?: string} | null)?.code !== 'unknown_method').then(on => {
   served.set(log, on)
-  if(log === props.logDetails) logServed.value = on
+  if(!disposed && log === props.logDetails) logServed.value = on
  })
 }
 watch(() => [admin.value, props.sharedFolders, props.logDetails] as const, ([isAdmin, shared, log]) => probe(isAdmin, shared, log), {immediate: true})
@@ -82,12 +87,11 @@ const setup = inject(ExecutorSetupKey, undefined) ?? props.ctx.executor
 if(props.ctx.executor && setup && !inject(ExecutorSetupKey, undefined)) provide(ExecutorSetupKey, setup)
 const executorState = ref<CapabilityStatus['state'] | 'unreadable'>()
 const showExecutor = computed(() => admin.value && !!props.ctx.executor && !!executorState.value && executorState.value !== 'ready')
-let disposed = false
 function readExecutor() {
  if(!props.ctx.executor || !setup || !admin.value) return
  void setup.status().then(s => {if(!disposed) executorState.value = s.state}, () => {if(!disposed) executorState.value = 'unreadable'})
 }
-setup?.subscribe?.(s => {if(!disposed && props.ctx.executor) executorState.value = s.state})
+const stopListening = listenExecutorStatus(setup, s => {if(!disposed && props.ctx.executor) executorState.value = s.state})
 watch(admin, readExecutor, {immediate: true})
 // Background saves (delegate.status with a long-running destination list):
 // every user chooses a folder; an App without them answers unknown_method.
@@ -112,7 +116,7 @@ const background = computed(() => {
  return {...saves, keys: destinations.value, sampleSave: props.sampleSave}
 })
 function confirmed() {approvals.value++; readExecutor(); readBackground()}
-onBeforeUnmount(() => {disposed = true; saves?.provider.dispose()})
+onBeforeUnmount(() => {disposed = true; stopListening(); saves?.provider.dispose(); holds?.delete(hold)})
 // refresh() reads the platform's panels again (the App calls it when DSM shows
 // the window again); the App's own tabs and their drafts stay as they are.
 const reads = ref(0)
@@ -151,6 +155,16 @@ function marker(id: string) {
  return set
 }
 const only = computed(() => items.value.length === 1 ? items.value[0]!.value : undefined)
+// While the visible tab shows the executor's approval, the shell draws no
+// notice that says the same with a second Approve (on this page only).
+const holds = inject(ExecutorNoticeHoldKey, undefined)
+const shellPage = inject(ShellPageKey, undefined)
+const hold = Symbol('app-settings')
+watchEffect(() => {
+ if(!holds) return
+ if(showExecutor.value && (only.value ?? active.value) === PLATFORM_TAB) holds.set(hold, shellPage?.value?.id)
+ else holds.delete(hold)
+})
 </script>
 <template>
  <SectionTabs v-if="items.length > 1" v-model="active" :items="items" :aria-label="copy.settings" fill keep-mounted data-app-settings>

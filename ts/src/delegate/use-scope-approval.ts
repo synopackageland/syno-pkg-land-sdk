@@ -5,7 +5,7 @@ import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {DEFAULT_REQUEST_TIMEOUT,type Context} from '../context'
 import type {ScopeSelection} from './long-running'
 import type {CapabilityStatus} from './executor-setup'
-import {confirmFailure,lifecycleStatus,statusUnreachable,useExecutorSetup,type ConfirmFailure} from './use-executor-setup'
+import {confirmFailure,lifecycleStatus,listenExecutorStatus,statusUnreachable,useExecutorSetup,type ConfirmFailure} from './use-executor-setup'
 import {appLifecycle} from './lifecycle'
 import {delegateCopy} from './copy'
 import {createDsmFileStation} from '../dsm/filestation'
@@ -132,7 +132,8 @@ export function useScopeApproval(props:{readonly admin:boolean;readonly locale?:
  // Copy that explains a blocked reason the window's access names; any other reason is shown as it is.
  const explain=(r?:{reason?:string;code?:string})=>r?.code==='executor_starting'?copy.value.statusStarting:r?.code==='scheduler_denied'||!r?.code&&/^dsm_105\b/.test(r?.reason??'')?copy.value.schedulerDenied:statusUnreachable(r?.reason)?copy.value.statusUnreachable:undefined
  const recovery=(r?:{outcome?:string})=>r?.outcome==='restore_failed'?copy.value.approvalRestoreFailed:r?.outcome==='withdraw_failed'?copy.value.approvalWithdrawFailed:undefined
- onMounted(()=>{setup.subscribe?.(next=>{if(!disposed&&!confirmFailure(next))status.value=next});void reload(props.initial)})
- onBeforeUnmount(()=>{disposed=true;password.value=''})
+ let stopListening=()=>{}
+ onMounted(()=>{stopListening=listenExecutorStatus(setup,next=>{if(!disposed&&!confirmFailure(next))status.value=next});void reload(props.initial)})
+ onBeforeUnmount(()=>{disposed=true;password.value='';stopListening()})
  return {status,password,busy,confirming,error,failure,passwordError,scope,chosen,options,dynamic,files,webapiProfiles:setup.webapiProfiles,canConfirm,needsScope,refresh,authorize,submit,explain,recovery}
 }
