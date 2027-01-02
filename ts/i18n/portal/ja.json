@@ -8,6 +8,7 @@
   "portal.disable": "無効にする",
   "portal.advanced": "コントロールパネルの詳細設定",
   "portal.controlPanel": "コントロールパネルの Application Portal を開く",
+  "portal.openControlPanel": "コントロール パネルで開く",
   "portal.entryOff": "このアプリはまだアプリケーションポータルに登録されていません。エントリを有効にすると、DSM サインイン後にエイリアスで直接開けます",
   "portal.cleanupRequired": "アプリケーションポータルのエントリが完全に削除されていません。もう一度エントリを削除してください",
   "portal.register": "エントリを有効にする",

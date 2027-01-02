@@ -238,6 +238,31 @@ test.each([
  }finally{app.unmount();root.remove();vi.restoreAllMocks()}
 })
 
+// An App with its own standalone session (createSession): the account row names
+// the signed-in user and signs out of that session, with no host sign-out; once
+// nobody is signed in, the row is the DSM account's again.
+test('the account row signs out of the App\'s own session',async()=>{
+ vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockReturnValue({width:1400} as DOMRect)
+ const root=document.createElement('div');document.body.append(root)
+ const subject=ref<{user:string;uid:string;expiresAt:string}|undefined>({user:'bob',uid:'1001',expiresAt:''})
+ const logout=vi.fn(async()=>{subject.value=undefined})
+ const hostSignOut=vi.fn(()=>({status:'requested'} as const))
+ // A page outside DSM: the host offers no DSM sign-out there.
+ const hostAdapter={platform:()=>({host:'standalone-web',dsmStandalone:false}),signOut:hostSignOut}
+ const app=createApp({render:()=>h(AppShell,{locale:'en',modelValue:'home',pages:[{id:'home',title:'Home'}],session:{subject,logout},
+  ctx:{fullPage:true,displayName:'My App',user:{name:'alice',isAdmin:false},host:hostAdapter as never}})})
+ try{
+  app.mount(root);await nextTick();await nextTick()
+  const footer=()=>root.querySelector('[data-ui-sidebar-footer]')!
+  expect(footer().textContent).toContain('bob')
+  footer().querySelector<HTMLButtonElement>('button[aria-label="Sign out"]')!.click();await nextTick();await nextTick()
+  expect(logout).toHaveBeenCalledOnce()
+  expect(hostSignOut).not.toHaveBeenCalled()
+  expect(footer().textContent).toContain('alice')
+  expect(footer().querySelector('button[aria-label="Sign out"]')).toBeNull()
+ }finally{app.unmount();root.remove();vi.restoreAllMocks()}
+})
+
 // The account is one row: the user, then sign out as an icon with its name, beside the collapse button.
 test('the sidebar account keeps the user and sign out on one row',async()=>{
  vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockReturnValue({width:1400} as DOMRect)

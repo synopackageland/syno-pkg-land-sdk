@@ -8,6 +8,7 @@
   "portal.disable": "Ausschalten",
   "portal.advanced": "Erweiterte Einstellungen in der Systemsteuerung",
   "portal.controlPanel": "Application Portal in der Systemsteuerung öffnen",
+  "portal.openControlPanel": "In der Systemsteuerung öffnen",
   "portal.entryOff": "Diese App hat noch keinen Eintrag im Anwendungsportal. Aktivieren Sie den Eintrag, damit ein Alias sie nach der DSM-Anmeldung öffnet",
   "portal.cleanupRequired": "Der Eintrag im Anwendungsportal wurde nicht vollständig entfernt. Entfernen Sie den Eintrag erneut",
   "portal.register": "Eintrag aktivieren",

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.53.109 (2027-01-02)
+
+- **`AppSettingsPage` and `useSettingsDraft`: a settings page for the AppShell.** The App names its tabs and fills them with sections; a section registers its draft, and its tab gets one Reset and Apply at the bottom right. After the App's tabs comes an Advanced tab by itself, with what the SDK offers this user: the executor's approval while it is needed, background saves, the Application Portal, Shared Folders and the server log details. With one tab there is no tab strip. Unsaved changes survive a tab switch.
+- The portal, Shared Folder and server log panels are quieter: Apply shows beside its field only while it would change something, Control Panel is a link under what it belongs to, and a ready folder states its access once. No function is gone. `PortalSettings`, `SharedFolderSettings` and `ServerLogSettings` stay exported.
+- AppShell: `session` (a `createSession` result) shows the App's own signed-in user in the account row and signs out through it, so an App builds no row of its own.
+- The approval page no longer repeats the App's name above its card inside AppShell, Choose folder follows its value, and Retry sits with the other actions of its message.
+- Components that listen to the executor's status stop listening when they unmount.
+- Reuse the existing executor release and digests.
+
 ## 0.53.108 (2027-01-02)
 
 - **AppShell: a settings tab taller than the window scrolls again on a wide window.** UI kit 0.25.85 and later wrap the tab panel in one more element, and the shell's scroll rule no longer reached it: the end of a long tab was cut off.

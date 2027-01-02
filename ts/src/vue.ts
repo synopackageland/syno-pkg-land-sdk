@@ -19,6 +19,8 @@ export type {AppShellDenied, AppShellGroup, AppShellPage, AppShellPageEntry, App
 export {useAppShellPage} from './shell/shell-page'
 export {default as PortalSettings} from './portal/PortalSettings.vue'
 export {default as ServerLogSettings} from './server-log/ServerLogSettings.vue'
+export {default as AppSettingsPage, type AppSettingsTab} from './settings/AppSettingsPage.vue'
+export {useSettingsDraft, type SettingsDraft} from './settings/draft'
 export {default as LoginPage} from './identity/LoginPage.vue'
 export {default as ExecutorNotice} from './delegate/ExecutorNotice.vue'
 export {default as AuthorizationGate} from './authorization/AuthorizationGate.vue'

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,useTemplateRef,watch} from 'vue'
-import {Button,Callout,FormActions,Link,SettingsSection,Skeleton,TagPicker} from '@synopackageland/ui'
+import {Button,Callout,Form,FormItem,Link,SettingsSection,Skeleton,Space,TagPicker} from '@synopackageland/ui'
 import {format,joinSentences,uiLocale} from '../i18n'
 import {logCategoryDescription,logCategoryLabel,withErrorNumber,type LogDetailAccess,type LogDetailStatus} from '../server-log'
 import {canOpenSupportCenter,openSupportCenter} from '../dsm/support-center'
@@ -52,6 +52,10 @@ const summary=computed(()=>{
  if(!s||!anyOn.value||minutes.value<=0)return ''
  return joinSentences([format(m.value.remaining!,{minutes:minutes.value},props.access.locale),format(m.value.used!,{used:size(s.bytes_used),limit:size(s.byte_limit)},props.access.locale)],props.access.locale)
 })
+// On a settings page the categories are a labelled row on the label column,
+// level with the other panels' fields; in a dialog (title "") they take the
+// whole width. Apply is a tool button after the categories, there only while
+// the choice differs from what is on: the page's own Apply is the only capsule.
 const supportCenter=computed(()=>!!props.access.packageId&&canOpenSupportCenter())
 // Apply and "switch off now" turn disabled (or go) under the focus while the
 // request runs and after it: the focus would fall to the page, where Escape no
@@ -102,19 +106,36 @@ onBeforeUnmount(()=>{
  <SettingsSection ref="section" :title="title??m.title" :aria-label="title===''?m.title:undefined" :description="m.description" :collapsible="false" :aria-busy="busy||!status" data-server-log-settings>
   <Skeleton v-if="!status&&!error" width="16rem" height="28px" data-placeholder-row />
   <template v-else-if="status">
-   <div class="server-log-controls">
+   <!-- On a settings page: a labelled row, the categories on the field column and
+        the buttons after it, so the field keeps its width when Apply appears. -->
+   <Form v-if="title!==''" class="server-log-form" @submit.prevent data-server-log-form>
+    <FormItem :label="m.categories" field-width="lg">
+    <TagPicker v-model="chosen" class="server-log-picker" :options="options" :colored="false" :disabled="busy" :placeholder="m.choose" :search-placeholder="m.search" :empty-text="m.noMatch" :label="m.title" width="100%" preserve-order data-categories>
+     <template #option="{row}">
+      <span class="server-log-option" :data-category="row.value"><span>{{ row.label }}</span><small v-if="descriptions[row.value]">{{ descriptions[row.value] }}</small></span>
+     </template>
+    </TagPicker>
+     <template v-if="changed||anyOn||supportCenter" #after><Space align-items="center" spacing="compact" wrap>
+     <Button v-if="changed" variant="secondary" :disabled="busy" data-apply @click="apply">{{ m.apply }}</Button>
+     <Button v-if="anyOn" variant="secondary" :disabled="busy" data-switch-off @click="off">{{ m.switchOff }}</Button>
+     <Link v-if="supportCenter" class="server-log-support" data-support-center @click="openSupportCenter(access.packageId!)">{{ m.supportCenter }}</Link>
+     </Space></template>
+    </FormItem>
+    <FormItem v-show="summary" :label="false" inset><p class="server-log-left" role="status" data-time-left>{{ summary }}</p></FormItem>
+   </Form>
+   <template v-else>
+    <div class="server-log-controls">
     <TagPicker v-model="chosen" class="server-log-picker" :options="options" :colored="false" :disabled="busy" :placeholder="m.choose" :search-placeholder="m.search" :empty-text="m.noMatch" :label="m.title" width="30rem" preserve-order data-categories>
      <template #option="{row}">
       <span class="server-log-option" :data-category="row.value"><span>{{ row.label }}</span><small v-if="descriptions[row.value]">{{ descriptions[row.value] }}</small></span>
      </template>
     </TagPicker>
-    <FormActions>
-     <Button variant="primary" :disabled="busy||!changed" data-apply @click="apply">{{ m.apply }}</Button>
+     <Button v-if="changed" variant="secondary" :disabled="busy" data-apply @click="apply">{{ m.apply }}</Button>
      <Button v-if="anyOn" variant="secondary" :disabled="busy" data-switch-off @click="off">{{ m.switchOff }}</Button>
-    </FormActions>
-    <Link v-if="supportCenter" class="server-log-support" data-support-center @click="openSupportCenter(access.packageId!)">{{ m.supportCenter }}</Link>
-   </div>
-   <p class="server-log-left" role="status" data-time-left>{{ summary }}</p>
+     <Link v-if="supportCenter" class="server-log-support" data-support-center @click="openSupportCenter(access.packageId!)">{{ m.supportCenter }}</Link>
+    </div>
+    <p class="server-log-left" role="status" data-time-left>{{ summary }}</p>
+   </template>
   </template>
   <Callout v-if="error" tone="danger" dismiss-scope="occurrence"><span role="alert">{{ error }}</span></Callout>
  </SettingsSection>
@@ -124,8 +145,16 @@ onBeforeUnmount(()=>{
 .server-log-controls :deep(.server-log-picker){flex:1 1 16rem;min-width:0;max-width:28rem}
 .server-log-option{display:flex;flex-direction:column;min-width:0}
 .server-log-option small{font-size:var(--ui-font-size-sm,12px);line-height:16px;color:var(--ui-text-secondary);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
-.server-log-left{margin:var(--ui-space-2,8px) 0 0;color:var(--ui-text-secondary)}
+.server-log-left{margin:0;color:var(--ui-text-secondary)}
+.server-log-controls + .server-log-left{margin-top:var(--ui-space-2,8px)}
 .server-log-left:empty{display:none}
 [data-server-log-settings]:focus{outline:none}
+/* The kit's FormItem shrinks the field to make room for #after (and keeps
+   #after beside it when the row stacks its label): the field would narrow when
+   Apply appears. Here the field keeps its width (its fieldWidth cap) and the
+   buttons wrap under it when the row has no room beside it. */
+.server-log-form :deep(div:has(> [data-field-after])){flex-wrap:wrap}
+.server-log-form :deep(div:has(> [data-field-after]) > [data-field-control]){flex:0 0 100%}
+
 @media (max-width:600px){.server-log-controls :deep(.server-log-picker){flex-basis:100%;max-width:none}}
 </style>

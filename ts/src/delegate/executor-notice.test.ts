@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {scopeShares} from '../../test/dsm-files-fixture'
 import {expect,test,vi} from 'vitest'
-import {createApp,h,nextTick} from 'vue'
+import {createApp,h,nextTick,ref} from 'vue'
 import AppShell from '../shell/AppShell.vue'
 import type {CapabilityStatus,ExecutorSetup} from './executor-setup'
 import {delegateCopy} from './copy'
@@ -170,4 +170,56 @@ test('the checks of a stopped package back off and end with the page',async()=>{
  await vi.advanceTimersByTimeAsync(60000)
  expect(reads).toBe(after)
  vi.useRealTimers()
+})
+
+// AppSettingsPage shows the approval in its Advanced tab: the shell's notice,
+// with a second Approve, stays away while that tab is the one shown, and is
+// there on every other tab and page.
+test('the notice gives way while the settings page shows the approval',async()=>{
+ const {setup}=fakeSetup({state:'needs-admin-approval'})
+ const {default:AppSettingsPage}=await import('../settings/AppSettingsPage.vue')
+ globalThis.CSS??={escape:(value:string)=>value} as never
+ globalThis.ResizeObserver??=class{observe(){}unobserve(){}disconnect(){}} as never
+ const ctx={fullPage:false,locale:'en',executor:setup,user:{name:'admin',isAdmin:true},reopen:()=>()=>{},call:async<T,>()=>{throw {code:'unknown_method'}}}
+ const page=ref('settings'),tab=ref('platform')
+ const root=document.createElement('div');document.body.append(root)
+ const app=createApp({render:()=>h(AppShell,{appRoot:true,ctx,locale:'en',modelValue:page.value,pages:[{id:'settings',title:'Settings'},{id:'home',title:'Home'}]},()=>page.value==='settings'
+  ?h(AppSettingsPage as never,{ctx,tabs:[{id:'general',title:'General'}],modelValue:tab.value,'onUpdate:modelValue':(v:string)=>{tab.value=v}},{'tab-general':()=>h('p','General')})
+  :h('p','Home'))})
+ app.mount(root);await settle()
+ const notice=()=>root.querySelector('.executor-notice')
+ try{
+  expect(root.querySelector('[data-settings-tab=platform] [data-executor-consent]')).not.toBeNull()
+  expect(notice()).toBeNull()
+  tab.value='general';await settle()
+  expect(notice()).not.toBeNull()
+  tab.value='platform';await settle()
+  expect(notice()).toBeNull()
+  page.value='home';await settle()
+  expect(notice()).not.toBeNull()
+ }finally{app.unmount();root.remove()}
+})
+
+// ExecutorSetup.subscribe cannot take a listener back: the SDK subscribes once
+// per setup and each page and panel leaves the relay when it unmounts.
+test('visits to the settings page leave no executor listener behind',async()=>{
+ const {setup,publish}=fakeSetup({state:'needs-admin-approval'})
+ const subscribe=vi.spyOn(setup,'subscribe')
+ const {default:AppSettingsPage}=await import('../settings/AppSettingsPage.vue')
+ const {listenExecutorStatus}=await import('./use-executor-setup')
+ const ctx={locale:'en',executor:setup,user:{name:'admin',isAdmin:true},call:async<T,>()=>{throw {code:'unknown_method'}}}
+ for(let visit=0;visit<3;visit++){
+  const root=document.createElement('div');document.body.append(root)
+  const app=createApp({render:()=>h(AppSettingsPage as never,{ctx,tabs:[]})});app.provide(ExecutorSetupKey,setup)
+  app.mount(root);await settle()
+  expect(root.querySelector('[data-executor-consent]')).not.toBeNull()
+  app.unmount();root.remove()
+ }
+ expect(subscribe).toHaveBeenCalledTimes(1)
+ // Only the listener added now hears the next status.
+ const heard=vi.fn(),stop=listenExecutorStatus(setup,heard)
+ publish({state:'ready'})
+ expect(heard).toHaveBeenCalledTimes(1)
+ stop();publish({state:'needs-admin-approval'})
+ expect(heard).toHaveBeenCalledTimes(1)
 })

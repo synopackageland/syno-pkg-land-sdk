@@ -128,12 +128,12 @@ onBeforeUnmount(()=>{disposed=true})
   </template>
   <Callout v-else-if="lifecycle" tone="info" role="status">{{ lifecycleCopy(lifecycle,locale) }}</Callout>
   <template v-if="!reading&&(!lifecycle||form)">
-  <Callout v-if="error" tone="danger" role="alert"><span class="save-alert"><span data-save-error>{{ errorMessage }}</span><Button variant="secondary" size="sm" :disabled="busy" @click="reload">{{ copy.retry }}</Button></span></Callout>
-  <Callout v-if="approval.error.value" tone="danger" role="alert"><span class="save-alert">{{ executorCopy.setupError }}<Button variant="secondary" size="sm" :disabled="approving" @click="approval.refresh">{{ copy.retry }}</Button></span></Callout>
-  <Callout v-if="failureText" tone="danger" role="alert"><span class="save-alert"><span>{{ failureText }}<span v-if="failure&&'reason' in failure&&approval.recovery(failure)" class="save-reason">{{ approval.recovery(failure) }}</span><span v-if="failure&&'reason' in failure&&failure.reason" class="save-reason">{{ failure.reason }}</span></span><Button variant="secondary" size="sm" :disabled="approving" @click="approval.refresh">{{ copy.retry }}</Button></span></Callout>
-  <Callout v-if="blocked" tone="warning"><span class="save-alert"><span>{{ approval.explain(approval.status.value)??executorCopy.blocked }}<span v-if="approval.status.value?.reason" class="save-reason">{{ approval.status.value.reason }}</span><span v-if="approval.recovery(approval.status.value)" class="save-reason">{{ approval.recovery(approval.status.value) }}</span></span><Button v-if="!failureText&&!approval.error.value" variant="secondary" size="sm" :disabled="approving" @click="approval.refresh">{{ copy.retry }}</Button></span></Callout>
+  <Callout v-if="error" tone="danger" role="alert"><span data-save-error>{{ errorMessage }}</span><template #actions><Button variant="secondary" size="sm" :disabled="busy" @click="reload">{{ copy.retry }}</Button></template></Callout>
+  <Callout v-if="approval.error.value" tone="danger" role="alert">{{ executorCopy.setupError }}<template #actions><Button variant="secondary" size="sm" :disabled="approving" @click="approval.refresh">{{ copy.retry }}</Button></template></Callout>
+  <Callout v-if="failureText" tone="danger" role="alert"><span>{{ failureText }}<span v-if="failure&&'reason' in failure&&approval.recovery(failure)" class="save-reason">{{ approval.recovery(failure) }}</span><span v-if="failure&&'reason' in failure&&failure.reason" class="save-reason">{{ failure.reason }}</span></span><template #actions><Button variant="secondary" size="sm" :disabled="approving" @click="approval.refresh">{{ copy.retry }}</Button></template></Callout>
+  <Callout v-if="blocked" tone="warning"><span>{{ approval.explain(approval.status.value)??executorCopy.blocked }}<span v-if="approval.status.value?.reason" class="save-reason">{{ approval.status.value.reason }}</span><span v-if="approval.recovery(approval.status.value)" class="save-reason">{{ approval.recovery(approval.status.value) }}</span></span><template v-if="!failureText&&!approval.error.value" #actions><Button variant="secondary" size="sm" :disabled="approving" @click="approval.refresh">{{ copy.retry }}</Button></template></Callout>
   <ExecutorConsent v-else-if="needsApproval&&!admin" :admin="false" :locale="locale" files />
-  <Callout v-if="status?.disabled" tone="warning"><span class="save-alert"><span>{{ copy.disabled }}</span><Button v-if="admin" variant="secondary" size="sm" :disabled="busy" @click="enable">{{ copy.enable }}</Button></span></Callout>
+  <Callout v-if="status?.disabled" tone="warning"><span>{{ copy.disabled }}</span><template v-if="admin" #actions><Button variant="secondary" size="sm" :disabled="busy" @click="enable">{{ copy.enable }}</Button></template></Callout>
   <Callout v-if="ready&&destinations.some(d=>d.status==='reselection-required')" tone="warning">{{ copy.reselect }}</Callout>
 
   <component :is="form==='consent'?ExecutorConsent:'div'" v-if="form" v-bind="form==='consent'?{admin:true,locale,files:true,status:approval.status.value}:{}">
@@ -165,9 +165,9 @@ onBeforeUnmount(()=>{disposed=true})
 .background-save-settings {min-width:0;overflow-wrap:anywhere;}
 .save-help {margin:0 0 var(--ui-space-2,8px);max-width:72ch;color:var(--ui-text-secondary);}
 .save-form {max-width:28rem;}
-.save-actions,.save-alert {display:flex;align-items:center;flex-wrap:wrap;gap:var(--ui-space-2,8px);}
-.save-alert {justify-content:space-between;}
-.save-actions :deep(.ui-path-display) {flex:1;min-width:0;}
-.save-none {flex:1;color:var(--ui-text-secondary);}
+/* The folder, then its buttons right after it (not pushed to the row's end). */
+.save-actions {display:flex;align-items:center;flex-wrap:wrap;gap:var(--ui-space-2,8px);}
+.save-actions :deep(.ui-path-display) {flex:0 1 auto;min-width:0;}
+.save-none {color:var(--ui-text-secondary);}
 .save-reason {display:block;margin-top:var(--ui-space-1,4px);font-size:var(--ui-font-size-sm,12px);}
 </style>

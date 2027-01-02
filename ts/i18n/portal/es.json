@@ -8,6 +8,7 @@
   "portal.disable": "Desactivar",
   "portal.advanced": "Ajustes avanzados en el Panel de control",
   "portal.controlPanel": "Abrir Application Portal en el Panel de control",
+  "portal.openControlPanel": "Abrir en el Panel de control",
   "portal.entryOff": "Esta aplicación aún no tiene una entrada en el Portal de aplicaciones. Active la entrada para que un alias la abra tras iniciar sesión en DSM",
   "portal.cleanupRequired": "La entrada del Portal de aplicaciones no se eliminó por completo. Elimine la entrada de nuevo",
   "portal.register": "Activar entrada",

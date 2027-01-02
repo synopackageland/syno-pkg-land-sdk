@@ -39,3 +39,19 @@ export function passwordRejected(status:CapabilityStatus){return confirmFailure(
 // The DSM window's access got no executor.status answer from the App's CGI
 // (as it reports it, "<code>: the executor status request failed.").
 export function statusUnreachable(reason?:string){return /: the executor status request failed\.$/.test(reason??'')}
+// ExecutorSetup.subscribe has no way to take a listener back. Each setup gets
+// one subscription of its own, the first time a component listens, and passes
+// every status to the components listening now; a component removes itself
+// with the function this returns (on unmount), so visits leave nothing behind.
+const relays=new WeakMap<ExecutorSetup,Set<(status:CapabilityStatus)=>void>>()
+export function listenExecutorStatus(setup:ExecutorSetup|undefined,listener:(status:CapabilityStatus)=>void):()=>void{
+ if(!setup?.subscribe)return ()=>{}
+ let listeners=relays.get(setup)
+ if(!listeners){
+  const set=listeners=new Set()
+  relays.set(setup,set)
+  setup.subscribe(status=>{for(const each of [...set])each(status)})
+ }
+ listeners.add(listener)
+ return ()=>{listeners.delete(listener)}
+}

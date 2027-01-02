@@ -1,5 +1,6 @@
 {
   "title": "伺服器日誌詳細資料",
+  "categories": "類別",
   "description": "排查問題時，在伺服器日誌中寫入更多詳細資料。30 分鐘後或達到大小上限時會自動關閉",
   "errorNumber": "錯誤編號 {ref}",
   "category.debug": "除錯",

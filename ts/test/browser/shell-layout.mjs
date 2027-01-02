@@ -3,7 +3,10 @@
 // nothing scrolls sideways; a plain page scrolls in one container under a page
 // bar that stays; a settings page (in tabs or not, inside the App's wrappers)
 // scrolls only its SettingsPage body, with the tab strip at the top and the
-// footer on the bottom edge. --shots <dir> saves top and bottom screenshots.
+// footer on the bottom edge. The SDK's AppSettingsPage follows the same rules;
+// its platform tab has no footer and its fields start on the App's label
+// column, a draft survives a tab switch, and with one tab there is no strip.
+// --shots <dir> saves top and bottom screenshots.
 // playwright-core is not a dependency: npm i --no-save playwright-core@1.58.2 first.
 import {createServer} from 'vite'
 import {fileURLToPath} from 'node:url'
@@ -71,18 +74,21 @@ for(const [width,height] of [[1280,800],[390,844]]){
 
  // Desktop settings scroll their body; on phones the page scrolls as one
  // below the native bar. Both keep the footer at the bottom edge.
- for(const id of ['settings','plain']){
+ for(const id of ['settings','plain','app-settings','app-settings-single']){
   await open(id)
+  const tabbed=id==='settings'||id==='app-settings'
   // Mobile SectionTabs starts with its section list; opening a section
   // mounts the settings body and footer in the push panel.
-  if(id==='settings'&&width<640){
+  if(tabbed&&width<640){
    await page.click('[data-ui-tab-value=general]');await page.waitForTimeout(400)
   }
   const list=await scrollers(page)
   const pageScroll=width<640
   if(pageScroll&&!await page.$('[data-ui-layout-scroll="page"]'))fail(`${width} ${id}: missing phone page-scroll contract`)
   if(list.length!==1||!list[0].includes(pageScroll?'layout-main':'ui-settings-page-body'))fail(`${width} ${id}: scrollers ${list}`)
-  const strip=id==='settings'?await box(page,'nav.ui-tab-strip'):null
+  const strip=tabbed&&width>=640?await box(page,'nav.ui-tab-strip'):null
+  if(tabbed&&width>=640&&!strip)fail(`${width} ${id}: no tab strip`)
+  if(id==='app-settings-single'&&(await page.$('[role=tablist]')||await box(page,'[data-ui-tab-value]')))fail(`${width} ${id}: a tab strip for one tab`)
   const footer=await box(page,'[data-ui-settings-page-footer]')
   const main=await box(page,'[data-ui-layout-main]')
   if(!footer)fail(`${width} ${id}: no footer`)
@@ -96,6 +102,38 @@ for(const [width,height] of [[1280,800],[390,844]]){
   if(strip&&JSON.stringify(strip)!==JSON.stringify(await box(page,'nav.ui-tab-strip')))fail(`${width} ${id}: tab strip moved`)
   await shot(`${id}-bottom`)
  }
+
+ // AppSettingsPage: one Reset and Apply for the App's tab, none on the
+ // platform's; the platform's fields on the App's label column; the draft kept.
+ await open('app-settings')
+ if(width<640){await page.click('[data-ui-tab-value=general]');await page.waitForTimeout(400)}
+ const footerButtons=await page.evaluate(()=>[...document.querySelectorAll('[data-ui-settings-page-footer] button')].filter(b=>b.getClientRects().length).map(b=>b.textContent.trim()))
+ if(footerButtons.join()!=='Reset,Apply')fail(`${width} app-settings: footer ${footerButtons}`)
+ const appField=await box(page,'[data-settings-tab=general] input')
+ await page.fill('input[data-drafted], [data-drafted] input','Edited')
+ // On a phone each tab is a page pushed from the section list; Back returns to it.
+ const openTab=async value=>{
+  if(width<640){await page.click('[data-ui-mobile-back]');await page.waitForTimeout(400)}
+  await page.click(`[data-ui-tab-value=${value}]`);await page.waitForTimeout(400)
+ }
+ await openTab('platform')
+ await page.waitForSelector('#portal-alias')
+ const platformFooter=await page.evaluate(()=>[...document.querySelectorAll('[data-settings-tab=platform] [data-ui-settings-page-footer]')].some(e=>e.getClientRects().length))
+ if(platformFooter)fail(`${width} app-settings: the platform tab has a footer`)
+ const primary=await page.evaluate(()=>[...document.querySelectorAll('[data-settings-tab=platform] [data-variant=primary]')].filter(e=>e.getClientRects().length).length)
+ if(primary)fail(`${width} app-settings: a primary button on the platform tab`)
+ const alias=await box(page,'#portal-alias')
+ if(width>=640&&appField&&alias&&Math.abs(alias.left-appField.left)>1)fail(`${width} app-settings: alias at ${alias.left}, App field at ${appField.left}`)
+ // Nothing moves while the user types: Apply appears after the alias, which keeps its width.
+ const aliasBefore=await box(page,'#portal-alias')
+ await page.fill('#portal-alias','other-alias');await page.waitForTimeout(200)
+ if(!await page.$('[data-portal-apply]'))fail(`${width} app-settings: no Apply after an edited alias`)
+ const aliasAfter=await box(page,'#portal-alias')
+ if(JSON.stringify(aliasBefore)!==JSON.stringify(aliasAfter))fail(`${width} app-settings: the alias moved ${JSON.stringify({aliasBefore,aliasAfter})}`)
+ await shot('app-settings-platform')
+ await openTab('general')
+ const kept=await page.evaluate(()=>document.querySelector('input[data-drafted], [data-drafted] input')?.value)
+ if(kept!=='Edited')fail(`${width} app-settings: the draft became ${kept} after a tab switch`)
 
  // A tab that is not a SettingsPage scrolls under the strip.
  await open('settings')

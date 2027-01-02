@@ -1,5 +1,6 @@
 {
   "title": "Dettagli del registro del server",
+  "categories": "Categorie",
   "description": "Scrive più dettagli nel registro del server mentre esamini un problema. Si disattiva da solo dopo 30 minuti o al raggiungimento del limite di dimensione",
   "errorNumber": "Numero di errore {ref}",
   "category.debug": "Debug",

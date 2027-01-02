@@ -73,13 +73,13 @@ test('an administrator enables the entry and its default alias in one action',as
  try{
   await settle()
   expect(v.root.textContent).toContain('entryOff')
-  expect(v.root.querySelector('form')).toBeNull()
+  expect(v.root.querySelector('#portal-alias')).toBeNull()
   expect(v.button('unregister')).toBeUndefined()
   v.button('register')!.click();await settle()
   expect(v.register).toHaveBeenCalledOnce()
   expect(v.apply).toHaveBeenCalledWith('demo')
   expect(v.root.textContent).toContain('https://nas/demo/')
-  expect(v.root.querySelector('form')).not.toBeNull()
+  expect(v.root.querySelector('#portal-alias')).not.toBeNull()
   expect(v.button('register')).toBeUndefined()
   expect(v.button('unregister')).toBeDefined()
  }finally{v.done()}
@@ -91,7 +91,7 @@ test('an alias that DSM refuses after enabling the entry leaves the form to choo
   await settle()
   v.button('register')!.click();await settle()
   expect(v.root.textContent).toContain('portal_alias_in_use')
-  expect(v.root.querySelector('form')).not.toBeNull()
+  expect(v.root.querySelector('#portal-alias')).not.toBeNull()
   expect(v.button('register')).toBeUndefined()
  }finally{v.done()}
 })
@@ -120,7 +120,7 @@ test('removal from the alias page requires confirmation and gives desktop recove
   expect(v.unregister).toHaveBeenCalledOnce()
   expect(v.root.textContent).toContain('removedFromPage')
   expect(v.button('register')).toBeUndefined()
-  expect(v.root.querySelector('form')).toBeNull()
+  expect(v.root.querySelector('#portal-alias')).toBeNull()
  }finally{v.done()}
 })
 test('a lost removal reply on the alias page gives uncertain desktop recovery without claiming success',async()=>{
@@ -180,7 +180,7 @@ test('a failed change asks to remove the entry again',async()=>{
  try{
   await settle()
   expect(v.root.textContent).toContain('cleanupRequired')
-  expect(v.root.querySelector('form')).toBeNull()
+  expect(v.root.querySelector('#portal-alias')).toBeNull()
   expect(v.button('register')).toBeUndefined()
   v.button('unregister')!.click();await settle()
   expect(v.unregister).toHaveBeenCalledOnce()
@@ -236,27 +236,56 @@ test('refreshing the executor settings reads the portal status again',async()=>{
 // the panel lays out in SettingsRows like the other SDK panels: a label
 // column, then the control; the actions share one row under the alias.
 const rowOf=(node:Element)=>node.closest('[data-field-control]')!.parentElement!.parentElement!
-const rowLabel=(node:Element)=>rowOf(node).firstElementChild!.textContent!.trim()
-test('the alias and the link are settings rows, Apply ends the form and the entry actions share the section footer',async()=>{
- const portal={messages:new Proxy({},{get:(_,k)=>String(k)}),status:async()=>({...active,entry:'registered'}),apply:async()=>active,disable:async()=>inactive,openControlPanel(){},mountPanel(){}} as unknown as PortalAccess
+const rowLabel=(node:Element)=>{
+ // The rows are FormItems in one Form (the alias's Apply in its #after); the placeholder rows are SettingsRows.
+ const item=node.closest('[data-form-item]')
+ if(item)return item.querySelector(':scope > [data-form-label]')?.textContent!.trim()??''
+ return rowOf(node).firstElementChild!.textContent!.trim()
+}
+test('the alias and the link are settings rows; no button looks like the page\'s Apply',async()=>{
+ const portal={messages:new Proxy({},{get:(_,k)=>String(k)}),status:async()=>({...active,entry:'registered'}),apply:async()=>active,disable:async()=>inactive,openControlPanel:vi.fn(),mountPanel(){}} as unknown as PortalAccess
  const root=document.createElement('div');document.body.append(root)
  const app=createApp({render:()=>h(AppRoot,{},()=>h(PortalSettings,{portal}))})
  try{
   app.mount(root);await settle()
-  expect(rowLabel(root.querySelector('#portal-alias')!)).toBe('alias')
+  const input=root.querySelector<HTMLInputElement>('#portal-alias')!
+  expect(rowLabel(input)).toBe('alias')
   expect(rowLabel(root.querySelector('a[href="https://nas/demo/"]')!)).toBe('link')
-  const button=(label:string)=>Array.from(root.querySelectorAll('button')).find(b=>b.textContent===label)!
-  const row=(label:string)=>button(label).parentElement
-  expect(row('advanced')).toBe(row('disable'))
-  expect(row('unregister')).toBe(row('disable'))
-  expect(row('disable')!.hasAttribute('data-ui-settings-footer')).toBe(true)
-  expect(root.querySelector('form')!.contains(button('disable'))).toBe(false)
-  // One main action in the section: Apply; the entry actions are tool buttons.
-  expect(Array.from(root.querySelectorAll('button')).filter(b=>b.matches('[data-variant="primary"]')).map(b=>b.textContent)).toEqual(['apply'])
-  expect(rowLabel(button('apply'))).toBe('')
-  // The actions wrap only at the row's own width, not at a field's.
-  expect((button('apply').closest('[data-field-control]') as HTMLElement).style.maxWidth).toBe('')
-  expect(root.querySelector('form')!.contains(button('apply'))).toBe(true)
+  const button=(label:string)=>Array.from(root.querySelectorAll('button')).find(b=>b.textContent===label)
+  // Turn off follows the link it turns off, as a text action.
+  expect(rowLabel(button('disable')!)).toBe('link')
+  expect(button('disable')!.matches('[data-variant="text"]')).toBe(true)
+  // Control Panel is a link, worded by where it goes, and Remove entry a quiet
+  // text action, both on the value column under the alias; no section footer.
+  const tools=root.querySelector('[data-portal-tools]')!
+  expect(tools.hasAttribute('data-inset')).toBe(true)
+  expect(tools.querySelector('[data-portal-control-panel]')!.textContent).toBe('openControlPanel')
+  expect(tools.contains(button('unregister')!)).toBe(true)
+  expect(root.querySelector('[data-ui-settings-footer]')).toBeNull()
+  // Apply is after the field (#after), so the field keeps its width when it shows.
+  const field=root.querySelector('#portal-alias')!.closest('[data-field-control]') as HTMLElement
+  expect(button('unregister')!.matches('[data-variant="text"]')).toBe(true)
+  // Apply shows beside the alias only once it would change something.
+  expect(button('apply')).toBeUndefined()
+  input.value='other';input.dispatchEvent(new Event('input'));await settle()
+  expect(rowLabel(button('apply')!)).toBe('alias')
+  expect(button('apply')!.closest('[data-field-after]')).not.toBeNull()
+  expect(field.contains(button('apply')!)).toBe(false)
+  expect(button('apply')!.matches('[data-variant="secondary"]')).toBe(true)
+  expect(root.querySelector('form')!.contains(button('apply')!)).toBe(true)
+  input.value='demo';input.dispatchEvent(new Event('input'));await settle()
+  expect(button('apply')).toBeUndefined()
+  expect(root.querySelector('[data-variant="primary"]')).toBeNull()
+ }finally{app.unmount();root.remove()}
+})
+// An inactive entry turns on with the alias it shows: Apply is there unedited.
+test('Apply shows for an inactive entry without an edit',async()=>{
+ const portal={messages:new Proxy({},{get:(_,k)=>String(k)}),status:async()=>inactive,apply:async()=>active,disable:async()=>inactive,openControlPanel(){},mountPanel(){}} as unknown as PortalAccess
+ const root=document.createElement('div');document.body.append(root)
+ const app=createApp({render:()=>h(AppRoot,{},()=>h(PortalSettings,{portal}))})
+ try{
+  app.mount(root);await settle()
+  expect(root.querySelector('[data-portal-apply]')).not.toBeNull()
  }finally{app.unmount();root.remove()}
 })
 // The link text ends in a colon for the CLI's plain panel; a row label has none.

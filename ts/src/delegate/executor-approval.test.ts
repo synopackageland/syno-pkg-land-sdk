@@ -139,13 +139,16 @@ test('an approval after which the executor still needs approval says it failed, 
  }finally{shell.done()}
 })
 
-// a Portal page approving the executor named no App; a DSM window has its title bar.
-test('on a full page the approval names the App with its icon',async()=>{
+// A full page without AppShell names the App in the approval card; inside
+// AppShell the sidebar names it, and a DSM window has its title bar. No
+// heading of its own stands above the card.
+test('on a full page without the shell the approval card names the App',async()=>{
  const brand={displayName:'Demo App',appIcon:'/webman/3rdparty/Demo/icon.png',reopen:()=>()=>{}}
  const page=await mount(fakeSetup({state:'needs-admin-approval'}).setup,{admin:true,ctx:{...brand,fullPage:true}})
  try{
-  expect(page.root.querySelector('.executor-approval')!.textContent).toContain('Demo App')
-  expect(page.root.querySelector<HTMLImageElement>('.executor-approval img')!.getAttribute('src')).toBe(brand.appIcon)
+  expect(page.root.querySelector('[data-consent-app]')!.textContent).toBe('Demo App')
+  expect(page.root.querySelector('.executor-approval > header')).toBeNull()
+  expect(page.root.querySelector('.executor-approval img')).toBeNull()
  }finally{page.done()}
  const window=await mount(fakeSetup({state:'needs-admin-approval'}).setup,{admin:true,ctx:{...brand,fullPage:false}})
  try{expect(window.root.textContent).not.toContain('Demo App')}finally{window.done()}

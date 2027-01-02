@@ -38,6 +38,10 @@ test('a folder in good standing is shown without any notice or button',async()=>
   expect(root.textContent).toContain('Media')
   expect(root.querySelector('[data-shared-folder-notice]')).toBeNull()
   expect(root.textContent).not.toContain('Grant access')
+  // Ready with the access it needs: the badge and the access once, not needed and current.
+  expect(root.querySelector('[data-shared-folder-access]')!.textContent).toBe('Read/Write')
+  expect(root.textContent).not.toContain('Needed')
+  expect(root.querySelector('.sf-notices')).toBeNull()
  }finally{unmount()}
 })
 
@@ -48,7 +52,7 @@ test('no configured folder renders nothing, and neither does an unreadable statu
  }
 })
 
-test('a pending folder tells an administrator to grant, with the steps and a Control Panel button',async()=>{
+test('a pending folder tells an administrator to grant, with the steps and a Control Panel link',async()=>{
  const open=vi.fn()
  const {root,unmount}=mount({status:async()=>status(folder()),openControlPanel:open})
  try{
@@ -58,9 +62,14 @@ test('a pending folder tells an administrator to grant, with the steps and a Con
   expect(notice).toContain('System internal user')
   expect(notice).toContain('OpenList')
   expect(notice).toContain('Media')
+  // Grant is a tool button in the row, Control Panel a link: no main action
+  // that looks like a settings page's Apply.
   const buttons=Array.from(root.querySelectorAll('button'))
-  expect(buttons.map(b=>b.textContent!.trim())).toEqual(['Grant access','Open Control Panel'])
-  buttons[1]!.click();expect(open).toHaveBeenCalledOnce()
+  expect(buttons.map(b=>b.textContent!.trim())).toEqual(['Grant access'])
+  expect(buttons[0]!.matches('[data-variant="primary"]')).toBe(false)
+  const link=root.querySelector<HTMLElement>('[data-shared-folder-control-panel]')!
+  expect(link.textContent!.trim()).toBe('Open Control Panel')
+  link.click();expect(open).toHaveBeenCalledOnce()
  }finally{unmount()}
 })
 

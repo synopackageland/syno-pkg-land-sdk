@@ -7,7 +7,7 @@ App's `backend/go.mod`.
 | Import | Contents |
 |---|---|
 | `@synopackageland/sdk` | Headless: `Context` and the other types, `createBackgroundSaveFacade`, `createNasProvider`, `createDirectoryProvider`, `scopedPicker`, `createPortalAccess`, copy catalogs (`uiLocale`, `saveCopy`, …). Never imports Vue. |
-| `@synopackageland/sdk/vue` | Everything above plus the components (`AppShell`, `PageActions`, `PageInfo`, `PageMeta`, `FilesPage`, `NasPicker`, `LoginPage`, `PortalSettings`, `BackgroundPanel`, `ExecutorSettings`, `ExecutorApproval`, `ExecutorNotice`, `UiUpdateNotice`, `DelegatePanel`, `BackgroundSavePanel`, `BackgroundSaveSettings`, `AuthorizationGate`, `AuthorizationSettings`, `EntryGuard`) and composables (`createSession`, `useExecutorSetup`, `ExecutorSetupKey`, `useAuthorization`). |
+| `@synopackageland/sdk/vue` | Everything above plus the components (`AppShell`, `PageActions`, `PageInfo`, `PageMeta`, `FilesPage`, `NasPicker`, `LoginPage`, `AppSettingsPage`, `PortalSettings`, `ServerLogSettings`, `BackgroundPanel`, `ExecutorSettings`, `ExecutorApproval`, `ExecutorNotice`, `UiUpdateNotice`, `DelegatePanel`, `BackgroundSavePanel`, `BackgroundSaveSettings`, `AuthorizationGate`, `AuthorizationSettings`, `EntryGuard`) and composables (`createSession`, `useSettingsDraft`, `useExecutorSetup`, `ExecutorSetupKey`, `useAuthorization`). |
 | `@synopackageland/sdk/vue/file-station` | `FilesPage`, `FileBrowser`, `NasPicker`, also exported by `@synopackageland/sdk/vue`. A module of its own so an App can [load it on demand](#loading-components-on-demand). |
 | `@synopackageland/sdk/vue/shared-folder` | `SharedFolderSettings`, `SharedFolderPermissionDialog`, likewise. |
 | `@synopackageland/sdk/vue/background` | `BackgroundPanel`, `DelegatePanel`, `BackgroundSavePanel`, `BackgroundSaveSettings` (each opens the NAS picker), likewise. |
@@ -19,6 +19,43 @@ App's `backend/go.mod`.
 | `@synopackageland/sdk/native` | For a native product with its own pinned root tasks: `ROOT_RUNTIME` (`createRootAccess`) and `AUTHORIZATION_RUNTIME` (`createAuthorizationAccess`), plain ES5 source the product renders into its own DSM window; `AuthorizationGate` shows the result. Generated Apps use the executor instead. Never imports Vue. |
 | `@synopackageland/sdk/i18n/<capability>/<locale>.json` | Copy in `en`, `zh-TW`, `zh-CN`, `ja`, `ko`, `de`, `fr`, `es`, `it`. |
 | `@synopackageland/sdk/spec/protocol/v1/` | The executor protocol (`errors.json`, `schema/`, `vectors/`), a file copy of the repository's `spec/protocol/v1`. Read it from `node_modules/@synopackageland/sdk/spec/protocol/v1`. |
+
+## Settings page
+
+`AppSettingsPage` is an App's whole Settings page in `AppShell`, laid out by
+the UI kit's [layout rules](https://github.com/synopackageland/syno-pkg-land-ui/blob/main/docs/layout-rules.md#settings-pages):
+`SectionTabs fill keep-mounted` with one `SettingsPage` per tab, so a draft
+survives a tab switch. The App names its tabs and fills each one's `#tab-<id>`
+slot with `SettingsSection`s; a section registers its draft with
+`useSettingsDraft({dirty, apply, reset, invalid?})`, and the tab gets one
+footer, Reset then Apply, that resets or applies every changed section in
+order (`apply` resolving `false` stops there). The last tab, Advanced, is the
+platform's, each part shown only when it has something for this user, what
+the user acts on first: the executor's approval (`ctx.executor`,
+administrators, only while it needs approval or is blocked; ready, nothing),
+the background save folder (`delegate.status` with destinations, every user;
+`sample-save` adds the template's sample button), the Application Portal
+(`ctx.portal`), the Shared Folders (`sharedFolders`, administrators) and the
+server log details (`logDetails`, administrators, when the backend serves
+them). With one tab in all there is no tab strip. `refresh()`
+reads the platform's panels again and leaves the App's drafts.
+
+```vue
+<AppSettingsPage :ctx="ctx" :admin="status?.admin" :tabs="[{id: 'general', title: copy.general}]"
+  :shared-folders="sharedFolderAccessFor(ctx)" :log-details="createLogDetailAccess({call, locale: ctx.locale, packageId: 'MyApp'})">
+  <template #tab-general><GeneralSettings /></template>
+</AppSettingsPage>
+```
+
+`PortalSettings`, `SharedFolderSettings` and `ServerLogSettings` stay exported
+for an App that places them itself. None of them draws a main (blue) button:
+each acts at once, so the page's Apply stays the only one.
+
+`AppShell`'s account row (a full page) signs out of DSM through the host. An
+App with its own standalone sign-in passes its session, `:session="login"`
+(`createSession`): while someone is signed in to it, the row shows that user
+and its sign-out calls `logout()`, and the App's `denied` page then offers
+sign-in again. The App needs no sign-out button of its own.
 
 ## Loading components on demand
 
@@ -165,7 +202,10 @@ and passes it to `PortalSettings`. `call` reaches the package backend's
 `portal.unregister`); `send` is DSM's WebAPI in the signed-in user's session.
 Its `messages` are `portalMessages(locale)`, the panel text from
 `i18n/portal/<locale>.json` (`portalCatalogs`). It has no plain `mountPanel`.
-In `PortalSettings`, enabling the entry also applies the default alias, so one
+In `PortalSettings` the alias's Apply is a grey button beside the field, shown
+once the alias differs from the active one (or while the entry is inactive);
+Turn off follows the link, and Control Panel is a link in the section's footer.
+Enabling the entry also applies the default alias, so one
 action makes the App reachable; an alias DSM refuses leaves the registered
 entry and the alias form to choose another.
 Removing an entry from its own alias page also removes that page's relative API

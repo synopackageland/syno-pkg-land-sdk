@@ -56,5 +56,6 @@ test('the Application Portal section keeps the rows an administrator will see',a
  expect(root.querySelector('[aria-busy=true]')).not.toBeNull()
  answer(active);await settle()
  expect(placeholders(root)).toBe(0)
- expect(root.querySelectorAll('[data-settings-label]').length).toBe(before)
+ // The rows are FormItems: the link, the alias and the way to Control Panel.
+ expect(root.querySelectorAll('[data-form-item]').length).toBe(before)
 })

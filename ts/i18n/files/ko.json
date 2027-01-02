@@ -4,6 +4,7 @@
   "choose": "폴더 선택",
   "confirm": "선택 확인",
   "refresh": "폴더 새로 고침",
+  "retry": "재시도",
   "loading": "불러오는 중…",
   "emptyFolder": "빈 폴더입니다",
   "roots": "폴더",

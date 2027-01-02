@@ -12,6 +12,7 @@ import {CircleUser, LogOut} from '@lucide/vue'
 import {AppLayout, AppRoot, AppSidebar, AppSidebarUser, AppTabBar, AppToolbar, Button, Callout, Dialog, IconButton, ConfigProvider, LoadingArea, PageContent, PageHeader, ensureDeviceViewport, type AppSidebarItem, type DropdownMenuEntry, type WideLayout} from '@synopackageland/ui'
 import {isFullPage, type ShellContext} from '../context'
 import {appRefusal} from '../authorization/refusal'
+import type {IdentitySession} from '../identity/session'
 import {shellCopy} from './i18n'
 import {collapsePortalHeader, fitPortalHeader, readPortalChrome, watchPortalName, type PortalChrome} from './portal-chrome'
 import {uiLocale} from '../i18n'
@@ -25,6 +26,7 @@ import {PageActionsTarget} from './page-actions'
 import {PageInfoTarget, ShellLocale} from './page-info'
 import {entryKeys, PageMetaMenu, PageMetaTarget} from './page-meta'
 import {ShellPageKey} from './shell-page'
+import {ExecutorNoticeHoldKey, createNoticeHolds} from './notice-hold'
 import {narrowSidebarSupported, sidebarExtrasSupported, warnUnsupported} from './ui-support'
 
 const props = withDefaults(defineProps<{
@@ -74,6 +76,13 @@ const props = withDefaults(defineProps<{
   pageSurface?: AppShellPageSurface
   // The account may not use the App: one page says so in place of the App's pages.
   denied?: boolean | AppShellDenied
+  /**
+   * The App's own standalone session (`createSession`). While it has a
+   * signed-in user, the shell's account row shows that user and its sign-out
+   * ends the session (`logout()`); the App's `denied` page then asks to sign in
+   * again. Without it, or while nobody is signed in, the row stays as before.
+   */
+  session?: Pick<IdentitySession, 'subject' | 'logout'>
   // Wraps the shell in an app-local AppRoot, with the UI's locale. In a DSM window its dialogs may
   // leave the window, and a press on one brings the window to the front.
   appRoot?: boolean
@@ -288,13 +297,28 @@ const portalChrome = ref<PortalChrome>({brand:false,user:false})
 // out: in a DSM window, and on a page of its own on DSM's origin (the entry
 // page, a portal alias, a short path), whose host reports dsmStandalone. A
 // page outside DSM and a native shell, which keeps its own sign-in, do not.
+const sessionUser = computed(() => pageCtx.value ? props.session?.subject.value : undefined)
+// The account the row names: the App's own signed-in user, else the DSM one.
+const accountUser = computed(() => {
+  const signedIn = sessionUser.value
+  if(!signedIn) return pageCtx.value?.user
+  const dsm = pageCtx.value?.user
+  return {name: signedIn.user, isAdmin: dsm?.name === signedIn.user && !!dsm.isAdmin}
+})
 const canSignOut = computed(() => {
+  if(sessionUser.value) return true
   const host = pageCtx.value?.host
   if (typeof host?.signOut !== 'function') return false
   const platform = host.platform()
   return platform.host === 'dsm' || (platform.host === 'standalone-web' && platform.dsmStandalone === true)
 })
-function signOut() {accountOpen.value = false; pageCtx.value?.host?.signOut?.()}
+// One sign-out for both: the App's own session when someone is signed in to
+// it, else DSM's. A refused logout leaves the user signed in and the row there.
+function signOut() {
+  accountOpen.value = false
+  if(sessionUser.value) void props.session!.logout().catch(() => {})
+  else pageCtx.value?.host?.signOut?.()
+}
 // A page's PageMeta menus lead the bar's "…" in the mobile layout, before the App's actions.
 interface MetaMenu {entries: () => readonly DropdownMenuEntry[]; select: (key: string) => void}
 const metaMenus = shallowRef<readonly MetaMenu[]>([])
@@ -313,14 +337,14 @@ const barWithoutAccount = computed(() => !untitledTab.value || appActions.value.
 // On a phone the account joins the one top bar: always where DSM shows no
 // account, and in DSM's portal while the App's bar takes the place of DSM's
 // header (which then shows no account). Never a second account control.
-const accountMergeable = computed(() => phoneShell.value.phone && !!pageCtx.value?.user?.name && canSignOut.value)
+const accountMergeable = computed(() => phoneShell.value.phone && !!accountUser.value?.name && canSignOut.value)
 const accountInBar = computed(() => accountMergeable.value && (!portalChrome.value.user || barWithoutAccount.value))
 const accountKey = 'synopkgland-shell-account'
 const accountOpen = ref(false)
 // With the App's actions the account follows them in "…"; alone, it is the bar's account icon.
 const barActions = computed<DropdownMenuEntry[]>(() => {
   if(!accountInBar.value) return appActions.value
-  const account: DropdownMenuEntry = {key: accountKey, label: pageCtx.value?.user?.name ?? copy.value.account, icon: CircleUser}
+  const account: DropdownMenuEntry = {key: accountKey, label: accountUser.value?.name ?? copy.value.account, icon: CircleUser}
   return appActions.value.length ? [...appActions.value, {type: 'separator', key: `${accountKey}-separator`}, account] : [account]
 })
 function onHeaderAction(key: string) {
@@ -398,7 +422,7 @@ watch([fullPage,layout,accountMergeable,phoneBar,flush], (_, __, onCleanup) => {
   view?.addEventListener('resize',read)
   onCleanup(()=>{frame?.();observer.disconnect();mode.disconnect();view?.removeEventListener('resize',read);undoFit();undoCollapse();stopName()})
 }, {flush:'post',immediate:true})
-const user = computed(() => !portalChrome.value.user && !accountInBar.value && pageCtx.value?.user?.name ? pageCtx.value.user : undefined)
+const user = computed(() => !portalChrome.value.user && !accountInBar.value && accountUser.value?.name ? accountUser.value : undefined)
 // A page component's PageActions render into the header (or the page bar), before the App's actions.
 provide(PageActionsTarget, useTemplateRef<HTMLElement>('page-actions'))
 // A page component's PageInfo renders on the title line (or the page bar), before the App's meta.
@@ -415,6 +439,11 @@ provide(PageMetaMenu, {
 })
 provide(ShellLocale, computed(() => props.locale))
 provide(ShellPageKey, current)
+// A page that shows the executor's approval itself (AppSettingsPage's visible
+// tab) holds the shell's notice back on that page only.
+const noticeHolds = createNoticeHolds()
+provide(ExecutorNoticeHoldKey, noticeHolds)
+const noticeHeld = computed(() => [...noticeHolds.values()].some(page => page === undefined || page === props.modelValue))
 // The notices block shows by what its slot renders: a notice component that
 // renders nothing passes the slot a vnode all the same.
 const noticesBlock = useTemplateRef<HTMLElement>('notices')
@@ -515,13 +544,13 @@ watchEffect(onCleanup => {if(fullPage.value) onCleanup(ensureDeviceViewport())})
       </PageHeader>
       <h1 v-else-if="headerMode === 'hidden'" class="app-page-title">{{ title }}</h1>
       <UiUpdateNotice v-if="ctx?.uiUpdate" :ctx="ctx" :locale="locale" />
-      <ExecutorNotice v-if="ctx?.executor" :ctx="ctx" :locale="locale" />
+      <ExecutorNotice v-if="ctx?.executor && !noticeHeld" :ctx="ctx" :locale="locale" />
       <div v-if="hasContent(slots.notices?.({page: modelValue, phone})) || (!phone && accessoryDesktop === 'notices' && hasContent(slots.accessory?.({page: modelValue, phone})))" ref="notices" class="app-notices" :hidden="noticesEmpty"><slot name="notices" :page="modelValue" :phone="phone" /><slot v-if="!phone && accessoryDesktop === 'notices'" name="accessory" :page="modelValue" :phone="phone" /></div>
       <div ref="contentEl" class="app-page-content"><LoadingArea v-if="loading" :text="copy.loading" /><template v-else><component :is="page.component" v-if="page?.component" :key="page.id" /><slot :page="modelValue" :phone="phone" /></template></div>
     </PageContent>
   </AppLayout>
-  <Dialog v-if="accountInBar && pageCtx?.user" v-model:open="accountOpen" :title="copy.account">
-    <AppSidebarUser :name="pageCtx.user.name" :detail="pageCtx.user.isAdmin ? copy.administrator : copy.dsmUser" />
+  <Dialog v-if="accountInBar && accountUser" v-model:open="accountOpen" :title="copy.account">
+    <AppSidebarUser :name="accountUser.name" :detail="accountUser.isAdmin ? copy.administrator : copy.dsmUser" />
     <template #footer><Button class="app-shell-account-sign-out" @click="signOut"><LogOut :size="16" aria-hidden="true" />{{ copy.signOut }}</Button></template>
   </Dialog>
   </ShellPhone>

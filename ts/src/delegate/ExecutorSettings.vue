@@ -13,7 +13,9 @@ import ExecutorConsent from './ExecutorConsent.vue'
 // purpose: the App's own sentence for what it needs system privileges for.
 // title replaces the section title; an empty string drops it where a window or dialog already names it.
 // layout page centres the approval as a card in place of the App's pages.
-const props=defineProps<{admin:boolean;locale?:string;ctx?:Pick<Context,'call'|'webApi'>;initial?:CapabilityStatus;purpose?:string;title?:string;layout?:'page'|'inline'}>()
+const props=defineProps<{admin:boolean;locale?:string;ctx?:Pick<Context,'call'|'webApi'>;initial?:CapabilityStatus;purpose?:string;title?:string;layout?:'page'|'inline'
+ // appName: the App's name in the approval card, for a full page without AppShell's sidebar.
+ appName?:string}>()
 const emit=defineEmits<{confirmed:[]}>()
 const copy=computed(()=>delegateCopy(props.locale))
 const {status,password,busy,confirming,error,failure,passwordError,scope,chosen,options,dynamic,files,webapiProfiles,canConfirm,needsScope,refresh,submit,explain,recovery}=useScopeApproval(props,()=>emit('confirmed'))
@@ -36,8 +38,8 @@ defineExpose({refresh})
 </script>
 <template>
  <SettingsSection v-if="admin" :title="title??copy.setupTitle" :description="consent?undefined:files?copy.setupHelpFiles:copy.setupHelp" :collapsible="false" :aria-busy="busy||!status&&!confirming&&!error">
-  <Callout v-if="error" tone="danger" role="alert"><span class="executor-alert"><span>{{ copy.setupError }}</span><Button variant="secondary" size="sm" :disabled="busy" @click="refresh">{{ copy.retry }}</Button></span></Callout>
-  <Callout v-else-if="failure&&!('confirm' in failure)" tone="danger" role="alert"><span class="executor-alert"><span>{{ failure.code==='session_ended'?copy.session:explain(failure)??copy.setupError }}<span v-if="recovery(failure)" class="executor-reason">{{ recovery(failure) }}</span><span v-if="failure.reason" class="executor-reason">{{ failure.reason }}</span></span><Button variant="secondary" size="sm" :disabled="busy" @click="refresh">{{ copy.retry }}</Button></span></Callout>
+  <Callout v-if="error" tone="danger" role="alert"><span>{{ copy.setupError }}</span><template #actions><Button variant="secondary" size="sm" :disabled="busy" @click="refresh">{{ copy.retry }}</Button></template></Callout>
+  <Callout v-else-if="failure&&!('confirm' in failure)" tone="danger" role="alert"><span>{{ failure.code==='session_ended'?copy.session:explain(failure)??copy.setupError }}<span v-if="recovery(failure)" class="executor-reason">{{ recovery(failure) }}</span><span v-if="failure.reason" class="executor-reason">{{ failure.reason }}</span></span><template #actions><Button variant="secondary" size="sm" :disabled="busy" @click="refresh">{{ copy.retry }}</Button></template></Callout>
   <Callout v-if="lifecycle" tone="info" role="status">{{ lifecycleCopy(lifecycle,locale) }}</Callout>
   <template v-else>
    <div v-if="!status&&!confirming&&!error" class="executor-summary"><SettingsRow :label="copy.status" data-placeholder-row><span role="status">{{ copy.loading }}</span></SettingsRow></div>
@@ -46,10 +48,10 @@ defineExpose({refresh})
     <SettingsRow v-if="status?.reason&&(status.state==='blocked'||status.state==='unsupported')" :label="copy.details"><template v-if="explain(status)">{{ explain(status) }}<span class="executor-reason">{{ status.reason }}</span></template><template v-else>{{ status.reason }}</template><span v-if="recovery(status)" class="executor-reason">{{ recovery(status) }}</span></SettingsRow>
     <SettingsRow v-if="scope?.selection" :label="copy.protectedScope"><PathDisplay :path="scope.selection.root" /></SettingsRow>
    </div>
-   <Callout v-if="state==='blocked'&&!consent" tone="warning"><span class="executor-alert"><span>{{ files?copy.blocked:copy.executorBlocked }}</span><Button v-if="!failure&&!error" variant="secondary" size="sm" :disabled="busy" @click="refresh">{{ copy.retry }}</Button></span></Callout>
+   <Callout v-if="state==='blocked'&&!consent" tone="warning"><span>{{ files?copy.blocked:copy.executorBlocked }}</span><template v-if="!failure&&!error" #actions><Button variant="secondary" size="sm" :disabled="busy" @click="refresh">{{ copy.retry }}</Button></template></Callout>
    <Callout v-if="scope?.mismatch" tone="warning">{{ copy.scopeMismatch }}</Callout>
   </template>
-  <component :is="form==='consent'?ExecutorConsent:'div'" v-if="form" v-bind="form==='consent'?{admin:true,locale,files,purpose,layout,webapiProfiles,status}:{}">
+  <component :is="form==='consent'?ExecutorConsent:'div'" v-if="form" v-bind="form==='consent'?{admin:true,locale,files,purpose,layout,webapiProfiles,status,appName}:{}">
    <Form direction="vertical" class="executor-form" @submit.prevent="submit">
     <FormItem v-if="dynamic" :label="copy.scopeLabel" :description="copy.preselectionHelp"><Select id="delegate-scope" v-model="chosen" :options="options" :disabled="busy||error" /></FormItem>
     <FormItem :label="copy.password" :description="confirming?copy.confirmingHelp:copy.passwordNote" :help="passwordError" :validate-status="passwordError?'error':undefined" validate-message-display-mode="text">
@@ -65,5 +67,4 @@ defineExpose({refresh})
 .executor-form {max-width:28rem;}
 .executor-summary + .executor-form, .ui-callout + div > .executor-form {margin-top:var(--ui-space-4,16px);}
 .executor-reason {display:block;margin-top:var(--ui-space-1,4px);font-size:var(--ui-font-size-sm,12px);}
-.executor-alert {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--ui-space-2,8px);}
 </style>
