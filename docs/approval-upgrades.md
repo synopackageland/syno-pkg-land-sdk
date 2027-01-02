@@ -9,46 +9,47 @@ synopkgland inspect current.spk --baseline previous.spk
 ```
 
 Include the approval summary in release notes. It compares root program bytes,
-policy permissions/parameters, task templates and INFO-anchored executor-only
-handover. No baseline means retention is unknown. Eligibility is conditional on
+policy permissions/parameters, task templates and the executor, and lists the
+entries that will wait for approval. No baseline means retention is unknown. Eligibility is conditional on
 the installed runtime and exact DSM task readback; the report grants nothing.
 Optionally place the same summary in the manifest `metadata.changelog` for Package Center.
 DSM is not assumed to open the App automatically after upgrading it.
 
-The shared `ExecutorConsent` displays an upgrade explanation before the existing
-password form. `ExecutorApproval` restores its original content after the same
-existing ready check. All nine SDK locales have update, permission and unknown
-messages. A root-program digest change alone does not mean declared permissions
-expanded. Added operations or programs are labelled expanded. Other policy
-changes require review; arbitrary scope/schema changes cannot safely be classified
-as narrowing. Program behavior can change even with the same declared policy.
+An upgrade no longer stops an approved App. The executor serves the effective
+policy (protocol v1, Approval): what the package still declares unchanged keeps
+working, new or changed entries wait for an administrator and answer
+`APPROVAL_PENDING` with the entry, removed entries stop at once. A different
+executor in the package is one pending entry; the approved executor keeps
+serving until an administrator approves. A changed global field (scope, App
+ID, entry mode, destinations, lifetime, root state, portal, timeouts, step
+names) still pauses the executor.
 
-The root monitor reads the previous policy from its protected runtime and hashes
-the candidate policy, root programs and INFO-anchored executor. It compares its
-canonical task templates with the candidate setup. It atomically publishes a
-bounded, root-owned, group-readable `/run/synopkgland/<package>/approval.json`
-while checking the package pins, including when the operation socket remains
-paused. The file carries candidate policy/executor digests. The SDK backend reads
+`status` answers `approval` with `state` (`current` or `partial`), `pending`,
+`withdrawn` and the package pins it compared. `delegate.Service.Status` and
+the DSM window accept a running executor whose `approval` names the package's
+own pins, and pass `pending` on (`CapabilityStatus.pending`). The shared
+`ExecutorUpgrade` lists only the pending entries, in plain words for the
+executor ("the App's system component was updated"), and the number of
+approved permissions that keep working; approving pins the whole declared
+policy and executor, as before.
+
+An App should check `pending` (or handle `APPROVAL_PENDING`) where a feature
+depends on a new entry. Release an SDK that carries this behavior in an App
+version whose policy does not change first: an executor without it still
+pauses on any change, and installs the new executor only through the previous
+approval's own rules. `synopkgland inspect --baseline` warns when the baseline
+predates this behavior.
+
+The root monitor also publishes `/run/synopkgland/<package>/approval.json`
+while the operation socket is paused or serving, carrying the candidate
+policy/executor digests. The SDK backend reads
 only a regular, non-symlink file in a root-owned directory, rejects writable files,
 and returns it to administrators through `executor.status`. The CLI window accepts
 the explanation only when it matches the current package's pins.
 
-If the socket is absent and the protected comparison shows a changed policy,
-the client immediately reports the executor as unavailable for approval. A
-recent lifecycle `start` does not delay this result: `delegate.status` reports
-`needs-admin-approval`, and `executor.status` returns the paused state with the
-comparison visible to administrators. An explicit stop still takes precedence.
-An unchanged policy retains the normal start grace, including INFO-anchored
-executor upgrades, and a listening executor always supplies its own status.
-The password field stays editable during status reloads and locks only while
-approval is being submitted; loading remains visible on the settings section.
-
 This file is diagnostic data, never a grant, task inventory or handover input.
-No approval, digest, scheduler, PasswordConfirm or root execution rule uses it.
 Missing, oversized or unverifiable diagnostics fall back to an explicit unknown
-explanation on an outdated approval. Old runtimes predating this feature cannot
-provide protected comparison data retroactively; their first migration reports
-unknown. A candidate that fails verification cannot be described as safe.
+explanation on an outdated approval.
 
 `permissions: unchanged` compares the entire policy except root digest values;
 `expanded` identifies added operations or root programs; `review-required` covers
@@ -58,7 +59,7 @@ so reboot removes them. They do not cause DSM to launch a window.
 
 Package-account lifecycle scripts are not an approval pin. A change to a
 generated `start-stop-status` alone does not change root authority when the
-policy, protected programs, executor anchor and exact scheduler definitions
+policy, protected programs, executor and exact scheduler definitions
 still match. Inspect must nevertheless recognize the entire lifecycle script;
 the CLI accepts only explicitly supported, byte-exact released variants. An
 arbitrary lifecycle edit still makes a baseline invalid. Packages without a

@@ -69,7 +69,9 @@ reasons are recorded in `scripts/timeout-allowlist.json`.
 
 - `v` MUST be `1`.
 - `op` MUST be one of the ops with a schema in `schema/`. An unknown op is
-  `UNKNOWN_OP`; an op outside the approved policy is `POLICY_DENIED`.
+  `UNKNOWN_OP`; an op outside the effective policy (see Approval) is
+  `APPROVAL_PENDING` when the package declares it and `POLICY_DENIED`
+  otherwise.
 - `auth` is OPTIONAL. When present it MUST contain only `dsm_cookie`,
   `dsm_synotoken` and `remote_addr`, the browser's address
   (REMOTE_ADDR). DSM's Application Privileges are evaluated for that address;
@@ -156,6 +158,81 @@ every minute after a failure; a `stale` status starts a readback. The
 executor judges freshness itself, so a client need not compare `checked_at`
 with its own clock. An older executor answers no `tasks`: a client then reads
 the tasks back itself.
+
+`status` also answers `approval` (see Approval). `executor_digest` and
+`policy_digest` are always those of the approved executor and policy that
+serve; `approval` names the package's own pins.
+
+## Approval
+
+An administrator approves one policy and one executor: the approval tasks
+(`../../scheduler/v1`) pin both digests. The root-only runtime holds the
+approved copies. The package's own `target/executor/policy.json` and
+`target/executor/executor` are its *declared* policy and executor. At every
+package start the executor computes, in one place, the **effective policy**:
+the approved policy reduced to the entries the package still declares with
+exactly the same meaning. It never serves anything outside the approved
+policy, whatever the package declares.
+
+Entries and their canonical forms:
+
+- a WebAPI tuple: profile name, API, method, version, the profile's `purpose`
+  and `raw_max_bytes`. Changing the purpose or the raw bound changes every
+  tuple of that profile;
+- an operation: its ID. `root.start`, `root.jobs.list`, `root.jobs.get` and
+  `root.jobs.stop` count as one entry;
+- a root program: its name with `digest`, `kind`, `schema`, whether it is the
+  shorthand form, and `run` and `job` with defaults resolved;
+- the executor: its digest.
+
+Global fields are `v`, `package`, `app`, `entry`, `scope`, `destinations`,
+`lifetime`, `root_state`, `portal`, `timeouts`, `start`, `stop` and `purge`.
+
+Rules:
+
+- An approved entry that the package declares unchanged is effective.
+- A declared entry that is new or changed is *pending*. The executor refuses
+  it with `APPROVAL_PENDING` and names it in the reply's `entry`. A changed
+  root program is never run in its approved form for the new package.
+- An approved entry the package no longer declares is *withdrawn* at once,
+  without approval. A withdrawn entry stays out of the effective policy, and
+  is pending when declared again, until the package declares exactly the
+  approved policy and executor or an administrator approves. `status`,
+  `delegate.list`, `delegate.revoke`, `delegate.disable` and `delegate.audit`
+  are never withdrawn: they only reduce authority.
+- A lifecycle step (`start`, `stop`, `purge`) runs only when its program is
+  effective.
+- A different declared executor is one pending entry. The approved executor
+  keeps serving the effective policy.
+- A change to a global field, a declared policy that is missing or invalid,
+  or a missing approved runtime leaves the executor paused: no socket, as
+  without an approval.
+
+`approval` in `status`:
+
+```json
+{"state":"partial","package_policy_digest":"…","package_executor_digest":"…",
+ "pending":[{"kind":"webapi","change":"added","profile":"accounts","api":"SYNO.Core.User","method":"set","version":1},
+            {"kind":"executor","from":"…","to":"…"}],
+ "withdrawn":[{"kind":"webapi","profile":"accounts","api":"SYNO.Core.User","method":"update","version":1}]}
+```
+
+- `state` is `current` (nothing pending) or `partial`.
+- `package_policy_digest` and `package_executor_digest` are the declared pins
+  the executor compared. A client that knows the package's pins compares them
+  with these, not with `policy_digest` and `executor_digest`.
+- An entry has `kind` `webapi` (`profile`, `api`, `method`, `version`),
+  `operation` (`op`), `root` (`name`, and for a changed program `fields`: the
+  members that differ) or `executor` (`from`, `to`). Pending entries other
+  than the executor carry `change`: `added` or `changed`.
+
+A refusal for a pending entry is
+`{"ok":false,"code":"APPROVAL_PENDING","message":"…","entry":{…}}`. While an
+executor entry is pending, a request the approved executor does not know
+(`UNKNOWN_OP`, or a member it does not accept, otherwise `INVALID_REQUEST`) is
+also `APPROVAL_PENDING` with the executor entry: the package expects the
+pending executor. Approving installs the declared policy and executor and
+replaces the approval tasks.
 
 ## Application Portal
 
@@ -476,8 +553,16 @@ New ops and members are added with a `since` of the SDK release. The protocol
 `webapi.call` MUST execute only an exact API/method/version in the grant's named
 `webapi` policy profile, with `runner` fixed to its owner. A profile has `purpose`
 and `apis` (API -> method -> integer version array). It is part of the approved
-policy digest. Grants MUST additionally pin their profile and revalidate the
-account, UID, Application Privileges and original-address rules on every call.
+policy digest. A grant records the tuples its user consented to (the
+effective tuples of the profile when the grant was created or renewed) and
+MUST revalidate the account, UID, Application Privileges and original-address
+rules on every call. A tuple outside the effective policy is
+`APPROVAL_PENDING` when declared and `POLICY_DENIED` otherwise; an effective
+tuple the grant does not record is `CONSENT_REQUIRED`. An until-revoked
+`delegate.create` by a user who holds an active grant for the profile renews
+that grant's tuples and returns it. A grant created before tuples were
+recorded gets the tuples of the approved profile it was pinned to at the
+first start of an executor that records them.
 `delegate.create` with only `webapi.call` uses `scope` as the profile name and
 MUST omit file path/destination fields. It accepts job-bound TTL up to 30 days
 or `lifetime:"until-revoked"`; all other grant rules remain unchanged. Mixing

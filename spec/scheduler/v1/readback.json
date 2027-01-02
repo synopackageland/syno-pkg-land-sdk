@@ -1,7 +1,9 @@
 {
  "package": "VectorApp",
  "policyDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+ "executorDigest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
  "outdatedPolicyDigest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+ "outdatedExecutorDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
  "cases": [
   {
    "name": "boot exact definition",
@@ -404,6 +406,137 @@
     }
    },
    "expect": "task_conflict"
+  }
+ ],
+ "templateCases": [
+  {
+   "name": "boot previous template under the approved policy",
+   "kind": "boot",
+   "get": {
+    "task_name": "@NAME@",
+    "owner": {
+     "0": "root"
+    },
+    "enable": true,
+    "event": "bootup",
+    "operation_type": "script",
+    "operation": "@LEGACY@"
+   },
+   "expect": "ready"
+  },
+  {
+   "name": "boot previous template of an earlier policy",
+   "kind": "boot",
+   "get": {
+    "task_name": "@NAME@",
+    "owner": {
+     "0": "root"
+    },
+    "enable": true,
+    "event": "bootup",
+    "operation_type": "script",
+    "operation": "@LEGACY_OUTDATED@"
+   },
+   "expect": "task_outdated"
+  },
+  {
+   "name": "boot pins another executor",
+   "kind": "boot",
+   "get": {
+    "task_name": "@NAME@",
+    "owner": {
+     "0": "root"
+    },
+    "enable": true,
+    "event": "bootup",
+    "operation_type": "script",
+    "operation": "@OUTDATED_EXECUTOR@"
+   },
+   "expect": "task_outdated"
+  },
+  {
+   "name": "control previous template under the approved policy",
+   "kind": "control",
+   "list": [
+    {
+     "id": 7,
+     "name": "@NAME@",
+     "real_owner": "root"
+    },
+    {
+     "id": 1000,
+     "name": "VectorApp executor boot",
+     "real_owner": "root"
+    }
+   ],
+   "get": {
+    "id": 7,
+    "name": "@NAME@",
+    "owner": "root",
+    "real_owner": "root",
+    "enable": false,
+    "type": "script",
+    "extra": {
+     "script": "@LEGACY@"
+    }
+   },
+   "expect": "ready"
+  },
+  {
+   "name": "control previous template of an earlier policy",
+   "kind": "control",
+   "list": [
+    {
+     "id": 7,
+     "name": "@NAME@",
+     "real_owner": "root"
+    },
+    {
+     "id": 1000,
+     "name": "VectorApp executor boot",
+     "real_owner": "root"
+    }
+   ],
+   "get": {
+    "id": 7,
+    "name": "@NAME@",
+    "owner": "root",
+    "real_owner": "root",
+    "enable": false,
+    "type": "script",
+    "extra": {
+     "script": "@LEGACY_OUTDATED@"
+    }
+   },
+   "expect": "task_outdated"
+  },
+  {
+   "name": "control pins another executor",
+   "kind": "control",
+   "list": [
+    {
+     "id": 7,
+     "name": "@NAME@",
+     "real_owner": "root"
+    },
+    {
+     "id": 1000,
+     "name": "VectorApp executor boot",
+     "real_owner": "root"
+    }
+   ],
+   "get": {
+    "id": 7,
+    "name": "@NAME@",
+    "owner": "root",
+    "real_owner": "root",
+    "enable": false,
+    "type": "script",
+    "extra": {
+     "script": "@OUTDATED_EXECUTOR@"
+    }
+   },
+   "expect": "task_outdated"
   }
  ]
 }

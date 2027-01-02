@@ -309,6 +309,12 @@
         },
         "mismatch": {
           "type": "boolean"
+        },
+        "pending": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PendingEntry"
+          }
         }
       },
       "x-go-order": [
@@ -320,7 +326,8 @@
         "scope_mode",
         "preselection",
         "selection",
-        "mismatch"
+        "mismatch",
+        "pending"
       ]
     },
     "Subject": {
@@ -396,6 +403,75 @@
         "scope",
         "scope_generation",
         "revoked"
+      ]
+    },
+    "PendingEntry": {
+      "type": "object",
+      "x-go-name": "PendingEntry",
+      "additionalProperties": false,
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "webapi",
+            "operation",
+            "root",
+            "executor"
+          ]
+        },
+        "change": {
+          "type": "string",
+          "enum": [
+            "added",
+            "changed"
+          ]
+        },
+        "profile": {
+          "type": "string"
+        },
+        "api": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer"
+        },
+        "op": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "x-go-order": [
+        "kind",
+        "change",
+        "profile",
+        "api",
+        "method",
+        "version",
+        "op",
+        "name",
+        "fields",
+        "from",
+        "to"
       ]
     }
   }

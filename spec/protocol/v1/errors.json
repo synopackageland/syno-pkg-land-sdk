@@ -66,6 +66,24 @@
       "preAdmission": true
     },
     {
+      "code": "APPROVAL_PENDING",
+      "kind": "refusal",
+      "retryable": false,
+      "httpStatus": 403,
+      "en": "The package declares this entry, but an administrator has not approved it yet.",
+      "zh-TW": "套件宣告了此項目，但管理員尚未核准。",
+      "preAdmission": true
+    },
+    {
+      "code": "CONSENT_REQUIRED",
+      "kind": "refusal",
+      "retryable": false,
+      "httpStatus": 403,
+      "en": "The grant does not include this call; the user must consent again.",
+      "zh-TW": "授權未包含此呼叫，使用者必須重新同意。",
+      "preAdmission": true
+    },
+    {
       "code": "PEER_DENIED",
       "kind": "refusal",
       "retryable": false,
