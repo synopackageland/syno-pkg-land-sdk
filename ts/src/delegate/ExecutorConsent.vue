@@ -17,7 +17,7 @@ import type {ExecutorSetup} from './executor-setup'
 const props=defineProps<{admin:boolean;status?:CapabilityStatus;locale?:string;files?:boolean;purpose?:string;layout?:'page'|'inline';webapiProfiles?:ExecutorSetup['webapiProfiles']
  // The App's name over the title, where nothing else on the page names it.
  appName?:string}>()
-const upgrading=computed(()=>props.status?.code==='task_outdated'||!!props.status?.approval)
+const upgrading=computed(()=>props.status?.code==='task_outdated'||!!props.status?.approval||!!props.status?.pending?.length)
 const copy=computed(()=>delegateCopy(props.locale))
 // The SDK's reason and the App's purpose read as one paragraph.
 const lead=computed(()=>joinSentences([copy.value.consentWhy,props.purpose||(props.files?copy.value.consentPurposeFiles:copy.value.consentPurpose)],props.locale??'en'))
@@ -33,7 +33,7 @@ const points=computed(()=>[copy.value.pointPassword,copy.value.pointLimited,copy
     <p class="executor-consent-lead" data-consent-lead>{{ lead }}</p>
     <p v-if="!admin" class="executor-consent-lead executor-consent-ask" data-consent-ask>{{ copy.consentAsk }}</p>
    </div>
-   <ul v-if="webapiProfiles&&Object.keys(webapiProfiles).length" data-webapi-profiles>
+   <ul v-if="webapiProfiles&&Object.keys(webapiProfiles).length&&!status?.pending?.length" data-webapi-profiles>
     <li v-for="(profile,name) in webapiProfiles" :key="name"><strong>{{ name }}</strong>: {{ profilePurpose(profile,locale) }}
      <details><summary>{{ copy.details }}</summary><div v-for="(methods,api) in profile.apis" :key="api"><code>{{ api }}</code><div v-for="(versions,method) in methods" :key="method">{{ method }} ({{ versions.join(', ') }})</div></div><code v-if="profile.raw_max_bytes" data-webapi-raw>{{ copy.rawLimit }}: {{ profile.raw_max_bytes }}</code></details>
     </li>

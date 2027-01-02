@@ -87,6 +87,13 @@
   "upgradeChanges": "Änderungen an Berechtigungen und Parametern",
   "upgradeUnknown": "Die bisherige geschützte Laufzeit hat keine Vergleichsdaten bereitgestellt. Änderungen und Berechtigungserweiterungen sind unbekannt. Eine erneute Administratorgenehmigung ist erforderlich",
   "upgradeConsentTitle": "Dieses Update genehmigen",
+  "pendingTitle": "Wartet auf Ihre Genehmigung",
+  "pendingKeep": "Alles andere, was für die App genehmigt wurde, funktioniert weiter.",
+  "pendingExecutor": "Die Systemkomponente der App wurde aktualisiert",
+  "pendingProgram": "Systemprogramm {name}",
+  "pendingOperation": "Vorgang {op}",
+  "pendingCall": "{method} für {api}, Version {version} ({profile})",
+  "pendingChanged": "geändert",
   "schedulerDenied": "DSM hat den Zugriff auf den Aufgabenplaner verweigert. Melden Sie sich von DSM ab und am DSM-Desktop erneut an. Wählen Sie dann „Erneut versuchen“. Wird der Zugriff weiterhin verweigert, wenden Sie sich an Ihren Administrator",
   "approvalRestoreFailed": "Die frühere Genehmigung konnte nicht wiederhergestellt werden. Prüfen Sie mit „Erneut versuchen“ den aktuellen Status, bevor Sie erneut genehmigen",
   "approvalWithdrawFailed": "Die bei dieser Genehmigung erstellten Aufgaben konnten nicht zurückgenommen werden. Prüfen Sie mit „Erneut versuchen“ den aktuellen Status, bevor Sie erneut genehmigen"

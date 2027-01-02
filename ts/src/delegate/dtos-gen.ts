@@ -10,6 +10,7 @@ export interface Capability {
  preselection?: string
  selection?: ScopeSelection
  mismatch?: boolean
+ pending?: (PendingEntry)[]
 }
 
 export interface DelegateGrant {
@@ -65,6 +66,20 @@ export interface OperationResult {
  receipt?: Receipt
  code?: string
  reason?: string
+}
+
+export interface PendingEntry {
+ kind: "webapi" | "operation" | "root" | "executor"
+ change?: "added" | "changed"
+ profile?: string
+ api?: string
+ method?: string
+ version?: number
+ op?: string
+ name?: string
+ fields?: (string)[]
+ from?: string
+ to?: string
 }
 
 export interface Receipt {

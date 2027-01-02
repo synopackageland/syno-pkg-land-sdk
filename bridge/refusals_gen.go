@@ -12,6 +12,8 @@ var protocolRefusals = map[string]bool{
 	"DELEGATION_DENIED":      true,
 	"SCOPE_DENIED":           true,
 	"POLICY_DENIED":          true,
+	"APPROVAL_PENDING":       true,
+	"CONSENT_REQUIRED":       true,
 	"PEER_DENIED":            true,
 	"PERMISSION_DENIED":      true,
 	"UNKNOWN_OP":             true,

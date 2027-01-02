@@ -10,6 +10,8 @@ export const protocolRefusals: ReadonlySet<string> = new Set([
   'DELEGATION_DENIED',
   'SCOPE_DENIED',
   'POLICY_DENIED',
+  'APPROVAL_PENDING',
+  'CONSENT_REQUIRED',
   'PEER_DENIED',
   'PERMISSION_DENIED',
   'UNKNOWN_OP',

@@ -25,6 +25,12 @@ pub const SCOPE_DENIED: &str = "SCOPE_DENIED";
 /// The operation is not in the approved policy.
 pub const POLICY_DENIED: &str = "POLICY_DENIED";
 
+/// The package declares this entry, but an administrator has not approved it yet.
+pub const APPROVAL_PENDING: &str = "APPROVAL_PENDING";
+
+/// The grant does not include this call; the user must consent again.
+pub const CONSENT_REQUIRED: &str = "CONSENT_REQUIRED";
+
 /// The socket peer is not the package user or root.
 pub const PEER_DENIED: &str = "PEER_DENIED";
 

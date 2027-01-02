@@ -87,7 +87,7 @@ func TestApprovalPendingStatusKeepsComparisonWithAFreshStart(t *testing.T) {
 			if out["success"] != true || status["ready"] != false || status["state"] != "paused" {
 				t.Fatal(out)
 			}
-			diff, found := status["approval"].(map[string]any)
+			diff, found := status["approval_diff"].(map[string]any)
 			if found != who.Admin {
 				t.Fatal("diagnostic audience", out)
 			}
@@ -226,7 +226,7 @@ func TestExecutorStatusReturnsRootDiagnosticsOnlyToAdministrator(t *testing.T) {
 		if out["success"] != true || data == nil {
 			t.Fatal(out)
 		}
-		_, found := data["approval"]
+		_, found := data["approval_diff"]
 		if found != who.Admin {
 			t.Fatal("diagnostic audience", out)
 		}

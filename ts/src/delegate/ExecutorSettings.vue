@@ -27,11 +27,13 @@ const lifecycle=computed(()=>confirming.value?undefined:appLifecycle(status.valu
 useLifecycleRetry(()=>lifecycle.value,refresh)
 // Something to approve: the panel explains it and asks for the password in
 // place of a status that would only repeat it.
-const consent=computed(()=>!lifecycle.value&&(status.value?.state==='needs-admin-approval'||needsScope.value))
+// pending: the executor serves the approved entries while new ones wait.
+const pending=computed(()=>status.value?.state==='ready'&&!!status.value.pending?.length)
+const consent=computed(()=>!lifecycle.value&&(status.value?.state==='needs-admin-approval'||needsScope.value||pending.value))
 // The form, once shown, stays mounted with what was typed: a later read that
 // says starting, stopped or unreadable only changes the text around it. A
 // ready status closes it; the answer to a submit decides again.
-const {form,decide}=useHeldForm<'consent'|'retry'>(()=>consent.value?'consent':!lifecycle.value&&status.value?.retry?'retry':undefined,()=>status.value?.state==='ready'&&!needsScope.value)
+const {form,decide}=useHeldForm<'consent'|'retry'>(()=>consent.value?'consent':!lifecycle.value&&status.value?.retry?'retry':undefined,()=>status.value?.state==='ready'&&!needsScope.value&&!pending.value)
 watch(confirming,(now,was)=>{if(was&&!now)decide()})
 // The page header's refresh reloads every panel on the page.
 defineExpose({refresh})

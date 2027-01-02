@@ -1,18 +1,30 @@
 <script setup lang="ts">
 import {computed} from 'vue'
 import {delegateCopy} from './copy'
-import type {CapabilityStatus} from './executor-setup'
+import {format} from '../i18n'
+import type {CapabilityStatus,PendingEntry} from './executor-setup'
 const props=defineProps<{status?:CapabilityStatus;locale?:string}>()
 const copy=computed(()=>delegateCopy(props.locale))
 const diff=computed(()=>props.status?.approval)
-const visible=computed(()=>props.status?.state==='needs-admin-approval'&&(props.status.code==='task_outdated'||!!diff.value))
+// A ready executor with pending entries: only what is new is shown.
+const pending=computed(()=>props.status?.state==='ready'?props.status.pending??[]:[])
+const visible=computed(()=>pending.value.length>0||props.status?.state==='needs-admin-approval'&&(props.status.code==='task_outdated'||!!diff.value))
+function describe(entry:PendingEntry){
+ const c=copy.value
+ const text=entry.kind==='executor'?c.pendingExecutor:entry.kind==='root'?format(c.pendingProgram,{name:entry.name??''},props.locale):entry.kind==='operation'?format(c.pendingOperation,{op:entry.op??''},props.locale):format(c.pendingCall,{method:entry.method??'',api:entry.api??'',version:entry.version??'',profile:entry.profile??''},props.locale)
+ return entry.change==='changed'?`${text} (${c.pendingChanged})`:text
+}
 const permissions=computed(()=>diff.value?.permissions==='unchanged'?copy.value.upgradeUnchanged:diff.value?.permissions==='expanded'?copy.value.upgradeExpanded:copy.value.upgradeReview)
 const short=(value:string|null)=>value?.slice(0,12)??'—'
 </script>
 <template>
  <section v-if="visible" class="executor-upgrade" data-approval-diff :aria-label="copy.upgradeTitle">
-  <p class="executor-upgrade-title">{{ copy.upgradeTitle }}</p>
-  <template v-if="diff">
+  <p class="executor-upgrade-title">{{ pending.length?copy.pendingTitle:copy.upgradeTitle }}</p>
+  <template v-if="pending.length">
+   <ul data-approval-pending><li v-for="(entry,i) in pending" :key="i" :data-pending-kind="entry.kind">{{ describe(entry) }}</li></ul>
+   <p>{{ copy.pendingKeep }}</p>
+  </template>
+  <template v-else-if="diff">
    <p v-if="diff.root_programs.length">{{ copy.upgradePrograms }}</p>
    <p v-if="diff.task_template_changed">{{ copy.upgradeTasks }}</p>
    <p v-if="diff.old_policy_digest!==diff.new_policy_digest&&!diff.root_programs.length">{{ copy.upgradePolicy }}</p>

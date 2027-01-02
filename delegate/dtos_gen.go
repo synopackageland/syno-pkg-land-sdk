@@ -17,6 +17,7 @@ type Capability struct {
 	Preselection string          `json:"preselection,omitempty"`
 	Selection    *ScopeSelection `json:"selection,omitempty"`
 	Mismatch     bool            `json:"mismatch,omitempty"`
+	Pending      []PendingEntry  `json:"pending,omitempty"`
 }
 
 type Grant struct {
@@ -68,6 +69,20 @@ type OperationResult struct {
 	Receipt *Receipt `json:"receipt,omitempty"`
 	Code    string   `json:"code,omitempty"`
 	Reason  string   `json:"reason,omitempty"`
+}
+
+type PendingEntry struct {
+	Kind    string   `json:"kind"`
+	Change  string   `json:"change,omitempty"`
+	Profile string   `json:"profile,omitempty"`
+	Api     string   `json:"api,omitempty"`
+	Method  string   `json:"method,omitempty"`
+	Version int64    `json:"version,omitempty"`
+	Op      string   `json:"op,omitempty"`
+	Name    string   `json:"name,omitempty"`
+	Fields  []string `json:"fields,omitempty"`
+	From    string   `json:"from,omitempty"`
+	To      string   `json:"to,omitempty"`
 }
 
 type Receipt struct {

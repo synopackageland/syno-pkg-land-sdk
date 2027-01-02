@@ -30,9 +30,8 @@ func protectedApproval(c ExecutorClient) json.RawMessage {
 }
 
 // A protected comparison with a changed policy explains why a missing socket
-// awaits approval. An unchanged policy can be starting an INFO-anchored
-// executor upgrade without any new approval, so its diagnostics must not
-// bypass the normal start grace. This is a readiness hint, never a grant.
+// may await approval. An unchanged policy is starting without any new
+// approval, so its diagnostics must not bypass the normal start grace. This is a readiness hint, never a grant.
 func approvalPending(c ExecutorClient) bool {
 	var diff struct {
 		Old string `json:"old_policy_digest"`
