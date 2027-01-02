@@ -45,7 +45,7 @@ test('pending entries are all an administrator reviews, and approving closes the
  const app=createApp({render:()=>h(AppRoot,{},()=>h(ExecutorSettings,{admin:true,locale:'en'}))})
  app.provide(ExecutorSetupKey,setup);app.mount(root);await settle()
  try{
-  const items=[...root.querySelectorAll('[data-approval-pending] li')].map(li=>li.textContent)
+  const items=Array.from(root.querySelectorAll('[data-approval-pending] li'),li=>li.textContent)
   expect(items).toEqual(['set on SYNO.Core.User, version 1 (accounts)',"The App's system component was updated"])
   expect(root.textContent).toContain('Everything else the App was approved for keeps working.')
   expect(root.querySelector('[data-webapi-profiles]')).toBeNull()
