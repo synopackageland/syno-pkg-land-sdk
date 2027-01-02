@@ -69,15 +69,13 @@ func TestApprovalReadbackValidatesCandidateAndRetainsProtectedBaseline(t *testin
 	os.WriteFile(filepath.Join(target, "executor"), []byte("candidate executor"), 0700)
 	ed := hashBytes([]byte("candidate executor"))
 	pd := hashBytes(next)
-	tasks, _ := taskscript.Generate("Example", pd)
+	tasks, _ := taskscript.Generate("Example", pd, ed)
 	setup := map[string]any{"package": "Example", "policyDigest": pd, "executorDigest": ed, "tasks": tasks}
 	b, _ := json.Marshal(setup)
 	os.WriteFile(filepath.Join(target, "setup.json"), b, 0600)
-	info := filepath.Join(dir, "INFO")
-	os.WriteFile(info, []byte(executorAnchorKey+`="`+ed+`"`), 0644)
 	linked := filepath.Join(dir, "package-target")
 	os.Symlink(filepath.Join(dir, "target"), linked)
-	diff, err := approvalReadback(context.Background(), "Example", runtime, filepath.Join(linked, "executor"), info)
+	diff, err := approvalReadback(context.Background(), "Example", runtime, filepath.Join(linked, "executor"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,18 +86,18 @@ func TestApprovalReadbackValidatesCandidateAndRetainsProtectedBaseline(t *testin
 	setup["tasks"] = tasks
 	b, _ = json.Marshal(setup)
 	os.WriteFile(filepath.Join(target, "setup.json"), b, 0600)
-	diff, err = approvalReadback(context.Background(), "Example", runtime, target, info)
+	diff, err = approvalReadback(context.Background(), "Example", runtime, target)
 	if err != nil || !diff.TaskTemplateChanged {
 		t.Fatal(diff, err)
 	}
 	os.WriteFile(filepath.Join(root, "cli.sh"), []byte("tampered"), 0600)
-	if _, err = approvalReadback(context.Background(), "Example", runtime, target, info); err == nil {
+	if _, err = approvalReadback(context.Background(), "Example", runtime, target); err == nil {
 		t.Fatal("unverified root bytes accepted")
 	}
 	os.WriteFile(filepath.Join(root, "cli.sh"), []byte("new program"), 0600)
 	os.WriteFile(filepath.Join(target, "executor"), []byte("tampered executor"), 0700)
-	if _, err = approvalReadback(context.Background(), "Example", runtime, target, info); err == nil {
-		t.Fatal("unanchored candidate accepted")
+	if _, err = approvalReadback(context.Background(), "Example", runtime, target); err == nil {
+		t.Fatal("a candidate executor other than the setup pin accepted")
 	}
 }
 

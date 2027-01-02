@@ -80,21 +80,23 @@ type Subject struct {
 	Admin    bool   `json:"admin"`
 }
 type Delegation struct {
-	WebAPIProfileDigest string            `json:"webapi_profile_digest,omitempty"`
-	ScopeGeneration     uint64            `json:"scope_generation,omitempty"`
-	Lifetime            string            `json:"lifetime,omitempty"`
-	DestinationKey      string            `json:"destination,omitempty"`
-	Directory           directoryIdentity `json:"directory,omitempty"`
-	ID                  string            `json:"delegation_id"`
-	Package             string            `json:"package"`
-	Subject             Subject           `json:"subject"`
-	Job                 string            `json:"job_id"`
-	Ops                 []string          `json:"ops"`
-	Scope               string            `json:"scope"`
-	Path                string            `json:"path"`
-	Root                string            `json:"root"`
-	Expires             time.Time         `json:"expires_at"`
-	Revoked             bool              `json:"revoked"`
+	WebAPIProfileDigest string `json:"webapi_profile_digest,omitempty"`
+	// WebAPITuples are the canonical tuples the user consented to.
+	WebAPITuples    []string          `json:"webapi_tuples,omitempty"`
+	ScopeGeneration uint64            `json:"scope_generation,omitempty"`
+	Lifetime        string            `json:"lifetime,omitempty"`
+	DestinationKey  string            `json:"destination,omitempty"`
+	Directory       directoryIdentity `json:"directory,omitempty"`
+	ID              string            `json:"delegation_id"`
+	Package         string            `json:"package"`
+	Subject         Subject           `json:"subject"`
+	Job             string            `json:"job_id"`
+	Ops             []string          `json:"ops"`
+	Scope           string            `json:"scope"`
+	Path            string            `json:"path"`
+	Root            string            `json:"root"`
+	Expires         time.Time         `json:"expires_at"`
+	Revoked         bool              `json:"revoked"`
 	// ClientAddr is the browser address that created the grant; work the
 	// grant does without a session is checked from it.
 	ClientAddr string `json:"client_addr,omitempty"`
@@ -145,6 +147,8 @@ type Response struct {
 	Result  any    `json:"result,omitempty"`
 	Code    string `json:"code,omitempty"`
 	Message string `json:"message,omitempty"`
+	// Entry names the pending entry of an APPROVAL_PENDING refusal.
+	Entry *PendingEntry `json:"entry,omitempty"`
 }
 type Params struct {
 	Lifetime       string   `json:"lifetime,omitempty"`
@@ -203,24 +207,27 @@ type Executor struct {
 	Store                        *Store
 	Now                          func() time.Time
 	ExecutorDigest, PolicyDigest string
-	legacyCalls                  map[string][]chan struct{}
-	copySlot                     chan struct{}
-	admissionMu                  sync.Mutex
-	activeRequests               int
-	ownerRequests                map[requestOwner]int
-	commitMu                     sync.Mutex // Durable admission/revoke/disable and bounded publish only.
-	async                        *operationRuntime
-	taskMu                       sync.Mutex
-	portalMu                     sync.Mutex // One portal register or unregister at a time.
-	shutdownUntil                time.Time
-	rootMu                       sync.Mutex
-	rootRunning                  int
-	rawReserved                  int64
-	rawCalls                     map[string]map[*rawWebOutput]context.CancelFunc // commitMu
-	jobs                         *rootJobs
-	jobEndReason                 string
-	starting                     atomic.Bool // A due start step has not ended.
-	tasks                        map[string]*fileTask
+	// approval reports the package's declared pins against the approval;
+	// Policy is the effective policy it leaves.
+	approval       Approval
+	legacyCalls    map[string][]chan struct{}
+	copySlot       chan struct{}
+	admissionMu    sync.Mutex
+	activeRequests int
+	ownerRequests  map[requestOwner]int
+	commitMu       sync.Mutex // Durable admission/revoke/disable and bounded publish only.
+	async          *operationRuntime
+	taskMu         sync.Mutex
+	portalMu       sync.Mutex // One portal register or unregister at a time.
+	shutdownUntil  time.Time
+	rootMu         sync.Mutex
+	rootRunning    int
+	rawReserved    int64
+	rawCalls       map[string]map[*rawWebOutput]context.CancelFunc // commitMu
+	jobs           *rootJobs
+	jobEndReason   string
+	starting       atomic.Bool // A due start step has not ended.
+	tasks          map[string]*fileTask
 }
 
 func deny(code string) Response {
@@ -505,10 +512,10 @@ func (e *Executor) Handle(ctx context.Context, r Request) Response {
 		return deny("INVALID_REQUEST")
 	}
 	if !contains(allOps, r.Op) {
-		return deny("UNKNOWN_OP")
+		return e.unknown("UNKNOWN_OP")
 	}
 	if !contains(e.Policy.Operations, r.Op) && r.Op != "files.checkPermission" {
-		return deny("POLICY_DENIED")
+		return e.excluded(r.Op)
 	}
 	if r.Op == "webapi.call" {
 		return e.callWebAPI(ctx, r)
@@ -518,7 +525,7 @@ func (e *Executor) Handle(ctx context.Context, r Request) Response {
 		r.Params = json.RawMessage(`{}`)
 	}
 	if strictJSON(r.Params, &p) != nil {
-		return deny("INVALID_REQUEST")
+		return e.unknown("INVALID_REQUEST")
 	}
 	// Reject parameters belonging to another operation, rather than silently ignoring them.
 	var keys map[string]json.RawMessage
@@ -528,7 +535,7 @@ func (e *Executor) Handle(ctx context.Context, r Request) Response {
 	allowed := map[string]string{"status": "", "delegate.create": "job_id ops scope path ttl_seconds destination lifetime", "delegate.list": "", "delegate.revoke": "delegation_id job_id", "files.list": "delegation_id job_id path", "files.info": "delegation_id job_id path", "files.createFolder": "delegation_id job_id path name parents", "files.checkPermission": "delegation_id job_id path", "files.rename": "delegation_id job_id path name", "files.read": "delegation_id job_id path max_bytes", "files.copy": "delegation_id job_id path dest_dir conflict", "files.move": "delegation_id job_id path dest_dir conflict", "files.delete": "delegation_id job_id path recursive permanent", "files.taskStatus": "delegation_id job_id task_id", "files.taskCancel": "delegation_id job_id task_id", "files.write": "delegation_id job_id staging dest_dir name conflict", "root.run": "name params", "root.start": "name params", "root.jobs.list": "", "root.jobs.get": "job_id", "root.jobs.stop": "job_id", "portal.register": "", "portal.unregister": ""}
 	for k := range keys {
 		if !contains(strings.Fields(allowed[r.Op]), k) {
-			return deny("INVALID_REQUEST")
+			return e.unknown("INVALID_REQUEST")
 		}
 	}
 	if r.Op == "delegate.create" || strings.HasPrefix(r.Op, "files.") {
@@ -548,7 +555,7 @@ func (e *Executor) Handle(ctx context.Context, r Request) Response {
 			return e.checkDestination(ctx, r, p, d, hasJob)
 		}
 		if !contains(e.Policy.Operations, r.Op) {
-			return deny("POLICY_DENIED")
+			return e.excluded(r.Op)
 		}
 	}
 	switch r.Op {
@@ -572,6 +579,9 @@ func (e *Executor) Handle(ctx context.Context, r Request) Response {
 		out := map[string]any{"executor_digest": e.ExecutorDigest, "policy_digest": e.PolicyDigest, "version": version, "ready": err == nil, "disabled": disabled}
 		if judged {
 			out["allowed"] = allowed
+		}
+		if e.approval.State != "" {
+			out["approval"] = e.approval
 		}
 		if e.starting.Load() {
 			out["ready"], out["state"] = false, "starting"

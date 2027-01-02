@@ -258,7 +258,7 @@ operations and policy-excluded operations are rejected. Replies follow §2.4.
 
 | Operation | Parameters | Result |
 | --- | --- | --- |
-| status | none | executor_digest, policy_digest, version, ready, disabled, tasks (the executor's own task readback: state, checked_at) |
+| status | none | executor_digest, policy_digest (the approved ones that serve), version, ready, disabled, tasks (the executor's own task readback: state, checked_at), approval (state, package pins, pending and withdrawn entries; protocol v1, Approval) |
 | delegate.create | job_id, ops[], scope, path, ttl_seconds | delegation_id, subject {username, uid}, expires_at (RFC3339) |
 | delegate.list | none | delegations[] with public metadata, including revoked/expired records |
 | delegate.revoke | delegation_id; job_id required without cookie | revoked |

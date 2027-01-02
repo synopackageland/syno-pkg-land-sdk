@@ -87,9 +87,38 @@ func validWebAPIProfiles(p Policy) bool {
 func isWebGrant(d Delegation) bool {
 	return len(d.Ops) == 1 && d.Ops[0] == "webapi.call" && d.WebAPIProfileDigest != ""
 }
+
+// webGrantMatches reports whether a WebAPI grant can still act; each call
+// also needs its tuple effective and consented.
 func (e *Executor) webGrantMatches(d Delegation) bool {
-	p, ok := e.Policy.WebAPI[d.Scope]
-	return isWebGrant(d) && ok && d.WebAPIProfileDigest == profileDigest(p) && contains(e.Policy.Operations, "webapi.call")
+	return isWebGrant(d) && contains(e.Policy.Operations, "webapi.call")
+}
+
+// pendingTuple answers the pending entry of a declared WebAPI tuple, or nil.
+func (e *Executor) pendingTuple(profile, api, method string, version int) *PendingEntry {
+	return e.pending(func(p PendingEntry) bool {
+		return p.Kind == "webapi" && p.Profile == profile && (api == "" || (p.API == api && p.Method == method && p.Version == version))
+	})
+}
+
+// fillGrantTuples records, for WebAPI grants made before grants recorded
+// tuples, the tuples of the approved profile they were pinned to.
+func fillGrantTuples(store *Store, approved Policy) error {
+	grants, err := store.List()
+	if err != nil {
+		return err
+	}
+	for _, d := range grants {
+		p, ok := approved.WebAPI[d.Scope]
+		if !isWebGrant(d) || len(d.WebAPITuples) > 0 || !ok || d.WebAPIProfileDigest != profileDigest(p) {
+			continue
+		}
+		d.WebAPITuples = profileTupleKeys(d.Scope, p)
+		if err := store.Put(d); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (e *Executor) createWebAPI(ctx context.Context, auth Auth, p Params, keys map[string]json.RawMessage) Response {
@@ -111,6 +140,11 @@ func (e *Executor) createWebAPI(ctx context.Context, auth Auth, p Params, keys m
 		}
 	}
 	profile, ok := e.Policy.WebAPI[p.Scope]
+	if !ok {
+		if pending := e.pendingTuple(p.Scope, "", "", 0); pending != nil {
+			return pendingDeny(pending)
+		}
+	}
 	if !ok || !contains(e.Policy.Operations, "webapi.call") {
 		return deny("POLICY_DENIED")
 	}
@@ -126,7 +160,7 @@ func (e *Executor) createWebAPI(ctx context.Context, auth Auth, p Params, keys m
 	if _, err := rand.Read(id); err != nil {
 		return deny("INTERNAL")
 	}
-	d := Delegation{ID: hex.EncodeToString(id), Package: e.Policy.Package, Subject: s, Ops: p.Ops, Scope: p.Scope, Job: p.Job, Lifetime: p.Lifetime, WebAPIProfileDigest: profileDigest(profile)}
+	d := Delegation{ID: hex.EncodeToString(id), Package: e.Policy.Package, Subject: s, Ops: p.Ops, Scope: p.Scope, Job: p.Job, Lifetime: p.Lifetime, WebAPIProfileDigest: profileDigest(profile), WebAPITuples: profileTupleKeys(p.Scope, profile)}
 	d.ClientAddr, _ = clientAddress(ctx)
 	if !long {
 		d.Expires = e.Now().UTC().Add(time.Duration(p.TTL) * time.Second)
@@ -140,7 +174,8 @@ func (e *Executor) createWebAPI(ctx context.Context, auth Auth, p Params, keys m
 	if disabled {
 		return deny("disabled")
 	}
-	// A retry of an until-revoked consent keeps the active profile grant.
+	// Consenting again keeps the user's active until-revoked grant of the
+	// profile and renews its tuples.
 	if long {
 		grants, err := e.Store.List()
 		if err != nil {
@@ -148,7 +183,7 @@ func (e *Executor) createWebAPI(ctx context.Context, auth Auth, p Params, keys m
 		}
 		for _, prior := range grants {
 			if prior.Package == d.Package && sameIdentity(prior.Subject, s) && prior.Scope == d.Scope && prior.Lifetime == d.Lifetime && !prior.Revoked && e.webGrantMatches(prior) {
-				prior.ClientAddr = d.ClientAddr
+				prior.ClientAddr, prior.WebAPIProfileDigest, prior.WebAPITuples = d.ClientAddr, d.WebAPIProfileDigest, d.WebAPITuples
 				if e.Store.Put(prior) != nil {
 					return deny("STORAGE_ERROR")
 				}
@@ -286,7 +321,13 @@ func (e *Executor) callWebAPI(ctx context.Context, r Request) Response {
 		return deny("DELEGATION_DENIED")
 	}
 	if !e.Policy.WebAPI[d.Scope].allows(p.API, p.Method, p.Version) {
+		if pending := e.pendingTuple(d.Scope, p.API, p.Method, p.Version); pending != nil {
+			return pendingDeny(pending)
+		}
 		return deny("POLICY_DENIED")
+	}
+	if !contains(d.WebAPITuples, tupleKey(d.Scope, p.API, p.Method, p.Version, e.Policy.WebAPI[d.Scope])) {
+		return deny("CONSENT_REQUIRED")
 	}
 	if p.ResponseType == "raw" && e.Policy.WebAPI[d.Scope].RawMaxBytes <= 0 {
 		return deny("POLICY_DENIED")

@@ -44,7 +44,7 @@ The root monitor also publishes `/run/synopkgland/<package>/approval.json`
 while the operation socket is paused or serving, carrying the candidate
 policy/executor digests. The SDK backend reads
 only a regular, non-symlink file in a root-owned directory, rejects writable files,
-and returns it to administrators through `executor.status`. The CLI window accepts
+and returns it to administrators as `approval_diff` in `executor.status`. The CLI window accepts
 the explanation only when it matches the current package's pins.
 
 This file is diagnostic data, never a grant, task inventory or handover input.

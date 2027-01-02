@@ -248,7 +248,7 @@ func (e *Executor) rootStart(ctx context.Context, auth Auth, p Params) Response 
 		code = "POLICY_DENIED"
 	}
 	if code != "" {
-		return deny(code)
+		return e.rootDeny(code, p.Name)
 	}
 	stdin, ok := rootParams(entry, p.RootParams)
 	if !ok {

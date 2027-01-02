@@ -11,7 +11,7 @@ import (
 // runs (stat of that link) belong to an executor root installed in runtime.
 // The inode decides, not the name: kernel 3.10 (DSM 7.1) names a
 // rename-replaced inode after the rename source, so a monitor whose executor
-// was replaced reads as .executor (control.sh) or .executor-* (installAnchored)
+// was replaced reads as .executor (control.sh) or .executor-restore
 // "(deleted)". Only root writes runtime (root:root 0700), and a replaced inode
 // must be unlinked on the runtime's device.
 func approvedExecutable(link string, running os.FileInfo, runtime string, trusted func(os.FileInfo) bool) bool {
@@ -22,6 +22,9 @@ func approvedExecutable(link string, running os.FileInfo, runtime string, truste
 	}
 	if !running.Mode().IsRegular() || !trusted(running) {
 		return false
+	}
+	if record, err := os.Lstat(filepath.Join(runtime, approvedExecutorName)); err == nil && os.SameFile(running, record) {
+		return true
 	}
 	if !deleted {
 		current, err := os.Lstat(filepath.Join(runtime, "executor"))

@@ -100,6 +100,15 @@ func run(args []string) error {
 	if mode == "control" && action != "start" {
 		return controlStop(*pkg, action == "purge", filepath.Dir(exe))
 	}
+	if filepath.Dir(exe) == filepath.Join(stateBase, *pkg, "runtime") {
+		path, err := approvedExecutor(context.Background(), exe, rootOwnedReadOnly)
+		if err != nil {
+			return err
+		}
+		if path != "" {
+			return syscall.Exec(path, append([]string{path}, os.Args[1:]...), os.Environ())
+		}
+	}
 	e, uid, gid, err := load(*pkg, exe)
 	if err != nil {
 		return err
@@ -430,15 +439,19 @@ func serve(e *Executor, uid, gid int, revived bool) error {
 		return err
 	}
 	d := e.DSM.(*liveDSM)
-	runtime := filepath.Join(stateBase, e.Policy.Package, "runtime")
-	removeStagedExecutors(runtime)
+	pkg := e.Policy.Package
+	runtime := filepath.Join(stateBase, pkg, "runtime")
+	approved := pins{Policy: e.Policy, PolicyDigest: e.PolicyDigest, ExecutorDigest: e.ExecutorDigest}
+	if err := fillGrantTuples(e.Store, e.Policy); err != nil {
+		log.Print("grant tuples unavailable: package=" + pkg)
+	}
 	// The inventory serves cleanup and the root steps' approval, never a
 	// session: it is read back from DSM while the socket already listens.
 	// Status reports each readback, which repeats while the executor runs.
 	inventory := make(chan struct{})
 	passed := true
 	e.TaskCheck = &taskCheck{Now: time.Now, Base: ctx, Check: func(ctx context.Context) error {
-		err := snapshotTasks(ctx, d, e.Policy.Package, e.ExecutorDigest, e.PolicyDigest, filepath.Join(pkgDir, "target/executor/setup.json"), runtime)
+		err := snapshotTasks(ctx, d, pkg, e.ExecutorDigest, e.PolicyDigest, runtime)
 		if err != nil && passed {
 			log.Print("task inventory snapshot unavailable; cleanup will use retained verified inventory")
 		}
@@ -465,34 +478,39 @@ func serve(e *Executor, uid, gid int, revived bool) error {
 		}
 	}()
 	target, packageInfo := filepath.Join(pkgDir, "target/executor"), filepath.Join(pkgDir, "INFO")
+	approval := uninstallApproval(d, approved, target, runtime)
+	// The effective policy of the last package start; open serves it.
+	var effective Policy
+	var status Approval
 	open := func() (func(), error) {
-		// An upgrade keeps this process when the pins stay, so each start
-		// reads the version anew; sessions wait for the step.
+		// An upgrade keeps this process, so each start reads the version and
+		// the effective policy anew; sessions wait for the step.
 		e.PackageVersion = packageVersion(packageInfo)
-		step := rootStart{Approved: uninstallApproval(d, e.Policy.Package, target, runtime, e.ExecutorDigest, e.PolicyDigest), Runner: e.Runner, State: e.RootState, Store: e.Store}
+		e.Policy, e.approval = effective, status
+		step := rootStart{Approved: approval, Runner: e.Runner, State: e.RootState, Store: e.Store}
 		listen := func() (func(), error) { return openService(ctx, e, uid, gid, sock) }
 		return e.openStarted(ctx, listen, inventory, step, func(s string) { log.Print(s) })
 	}
 	samePins := func(ctx context.Context) bool {
 		// Remove stale diagnostics on a failed read. This file is never approval evidence.
 		readback := filepath.Join(sockDir, "approval.json")
-		if diff, err := approvalReadback(ctx, e.Policy.Package, runtime, target, packageInfo); err == nil {
+		if diff, err := approvalReadback(ctx, pkg, runtime, target); err == nil {
 			if err := writeApprovalReadback(readback, gid, diff); err != nil {
 				os.Remove(readback)
 			}
 		} else {
 			os.Remove(readback)
 		}
-		state := packagePins(ctx, target, packageInfo, rootOwnedReadOnly, e.ExecutorDigest, e.PolicyDigest)
-		install := func() error { return installAnchored(ctx, target, packageInfo, rootOwnedReadOnly, runtime) }
-		start := func() error {
-			// A monitor stopping for root control start must not start another.
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			return startInstalled(runtime, e.Policy.Package)
+		policy, out, ok := evaluateApproval(ctx, approved, target, runtime)
+		if !ok {
+			log.Print("executor paused: package pins require administrator approval")
+			return false
 		}
-		return approvedPins(state, install, start, func(s string) { log.Print(s) })
+		if out.State != "current" {
+			log.Printf("executor serving the approved entries; %d pending administrator approval: package=%s", len(out.Pending), pkg)
+		}
+		effective, status = policy, out
+		return true
 	}
 	if e.Policy.RootState {
 		// Without it the policy's root programs are refused (ROOT_FAILED).
@@ -508,7 +526,7 @@ func serve(e *Executor, uid, gid int, revived bool) error {
 		}
 	}
 	e.StopStep = func(reason string) {
-		step := rootStop{Approved: uninstallApproval(d, e.Policy.Package, target, runtime, e.ExecutorDigest, e.PolicyDigest), Runner: e.Runner, State: e.RootState}
+		step := rootStop{Approved: approval, Runner: e.Runner, State: e.RootState}
 		e.rootMu.Lock()
 		until := e.shutdownUntil
 		e.rootMu.Unlock()
@@ -523,12 +541,12 @@ func serve(e *Executor, uid, gid int, revived bool) error {
 		// Cleanup reads the inventory this start may still be writing.
 		<-inventory
 		step := rootPurge{
-			Approved:    uninstallApproval(d, e.Policy.Package, target, runtime, e.ExecutorDigest, e.PolicyDigest),
+			Approved:    approval,
 			Runner:      e.Runner,
 			DeleteState: uninstallDeletesState(filepath.Join(pkgDir, "var/executor/uninstall")),
 			State:       e.RootState,
 		}
-		return purgeProtected(ctx, d, e.Policy.Package, filepath.Join(stateBase, e.Policy.Package), runtime, sockDir, step)
+		return purgeProtected(ctx, d, pkg, filepath.Join(stateBase, pkg), runtime, sockDir, step)
 	}
 	return manageService(ctx, actions, open, samePins, purge)
 }

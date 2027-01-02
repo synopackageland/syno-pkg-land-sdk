@@ -23,7 +23,7 @@ func runningExecutor(t *testing.T) (string, *os.File) {
 }
 
 // replaceExecutor renames a new copy over runtime/executor, as control.sh and
-// installAnchored do; the running inode is unlinked.
+// the executor restore do; the running inode is unlinked.
 func replaceExecutor(t *testing.T, runtime, staged string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(runtime, staged), []byte("new"), 0700); err != nil {
@@ -51,7 +51,7 @@ func TestApprovedExecutableAcceptsTheLiveRuntimeExecutor(t *testing.T) {
 }
 
 // Kernel 3.10 (DSM 7.1 armv7) names a rename-replaced inode after the rename
-// source: control.sh stages .executor, installAnchored stages .executor-*.
+// source: control.sh stages .executor, the executor restore stages .executor-restore.
 func TestApprovedExecutableAcceptsAReplacedExecutorUnderItsSwappedName(t *testing.T) {
 	for _, staged := range []string{".executor", ".executor-123456"} {
 		runtime, f := runningExecutor(t)
@@ -111,3 +111,5 @@ func TestApprovedExecutableRefusesAnUntrustedInode(t *testing.T) {
 		t.Fatal("untrusted replaced executor accepted")
 	}
 }
+
+func trustAll(os.FileInfo) bool { return true }

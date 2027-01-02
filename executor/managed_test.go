@@ -34,7 +34,7 @@ func TestPauseResumeOnlyApprovedPinsAndPurgeWhilePaused(t *testing.T) {
 					}
 					opened.Add(1)
 					return func() { listener.Close(); closed.Add(1) }, nil
-				}, func(ctx context.Context) bool { return samePackagePins(ctx, dir, ed, pd) }, func() error { purged.Add(1); return nil })
+				}, func(ctx context.Context) bool { return packagePinsMatch(ctx, dir, ed, pd) }, func() error { purged.Add(1); return nil })
 			}()
 			await := func(v *atomic.Int32, want int32) {
 				t.Helper()
@@ -136,8 +136,8 @@ func TestRootControlSignalsPauseThenPurgeWithoutMailbox(t *testing.T) {
 	}
 }
 
-// An anchored install runs inside the pin check; SIGTERM from root control
-// start must not end the monitor before that install removes its staged copy.
+// The approval evaluation runs inside the pin check; SIGTERM from root control
+// start must not end the monitor before that check has finished.
 func TestShutdownWaitsForInFlightPinCheck(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	started := make(chan struct{})
@@ -160,4 +160,15 @@ func TestShutdownWaitsForInFlightPinCheck(t *testing.T) {
 	if !finished.Load() {
 		t.Fatal("monitor ended while the pin check was still running")
 	}
+}
+
+// packagePinsMatch reports whether the package's executor and policy bytes
+// have the given digests.
+func packagePinsMatch(ctx context.Context, dir, executorDigest, policyDigest string) bool {
+	ed, err := digestFile(ctx, filepath.Join(dir, "executor"), maxExecutorBytes)
+	if err != nil || ed != executorDigest {
+		return false
+	}
+	pd, err := digestFile(ctx, filepath.Join(dir, "policy.json"), maxPolicyBytes)
+	return err == nil && pd == policyDigest
 }

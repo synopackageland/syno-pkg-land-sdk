@@ -39,7 +39,7 @@ func (s *dsm71Scheduler) Exec(ctx context.Context, path string, args []string) (
 
 func purgeWith(t *testing.T, cmd Command) {
 	t.Helper()
-	inventory := taskInventory{Package: "TestApp", PolicyDigest: strings.Repeat("b", 64), Tasks: []approvedTask{{Kind: "boot", Name: "TestApp executor boot", ScriptDigest: canonicalTaskDigest(t, "boot")}, {Kind: "control", Name: "TestApp executor control", ScriptDigest: canonicalTaskDigest(t, "control")}}}
+	inventory := taskInventory{Package: "TestApp", PolicyDigest: strings.Repeat("b", 64), ExecutorDigest: strings.Repeat("a", 64), Tasks: []approvedTask{{Kind: "boot", Name: "TestApp executor boot", ScriptDigest: canonicalTaskDigest(t, "boot")}, {Kind: "control", Name: "TestApp executor control", ScriptDigest: canonicalTaskDigest(t, "control")}}}
 	state := filepath.Join(t.TempDir(), "state")
 	socket := filepath.Join(t.TempDir(), "socket")
 	os.MkdirAll(filepath.Join(state, "runtime"), 0700)

@@ -44,7 +44,7 @@ func (s *schedulerFixture) Exec(_ context.Context, _ string, args []string) ([]b
 	if pkg == "" {
 		pkg = "TestApp"
 	}
-	generated, _ := taskscript.Generate(pkg, strings.Repeat("b", 64))
+	generated, _ := taskscript.Generate(pkg, strings.Repeat("b", 64), strings.Repeat("a", 64))
 	script := generated[1].Script
 	if api == "SYNO.Core.EventScheduler" {
 		script = generated[0].Script
@@ -82,7 +82,7 @@ func TestPurgeDeletesOnlyExactOwnRootTasksAndProtectedState(t *testing.T) {
 	for _, mode := range []string{"exact", "script changed", "owner changed", "duplicate control", "foreign name"} {
 		t.Run(mode, func(t *testing.T) {
 			cmd := &schedulerFixture{changed: mode == "script changed", foreignOwner: mode == "owner changed", duplicate: mode == "duplicate control"}
-			inventory := taskInventory{Package: "TestApp", PolicyDigest: strings.Repeat("b", 64), Tasks: []approvedTask{{Kind: "boot", Name: "TestApp executor boot", ScriptDigest: canonicalTaskDigest(t, "boot")}, {Kind: "control", Name: "TestApp executor control", ScriptDigest: canonicalTaskDigest(t, "control")}}}
+			inventory := taskInventory{Package: "TestApp", PolicyDigest: strings.Repeat("b", 64), ExecutorDigest: strings.Repeat("a", 64), Tasks: []approvedTask{{Kind: "boot", Name: "TestApp executor boot", ScriptDigest: canonicalTaskDigest(t, "boot")}, {Kind: "control", Name: "TestApp executor control", ScriptDigest: canonicalTaskDigest(t, "control")}}}
 			if mode == "foreign name" {
 				inventory.Tasks[0].Name = "OtherApp executor boot"
 			}
@@ -117,7 +117,7 @@ func TestSnapshotRequiresBothExactSchedulerDefinitionsBeforeWritingInventory(t *
 			ed := strings.Repeat("a", 64)
 			pd := strings.Repeat("b", 64)
 			tasks := []map[string]string{}
-			generated, err := taskscript.Generate("TestApp", pd)
+			generated, err := taskscript.Generate("TestApp", pd, strings.Repeat("a", 64))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -129,7 +129,7 @@ func TestSnapshotRequiresBothExactSchedulerDefinitionsBeforeWritingInventory(t *
 			path := filepath.Join(dir, "setup.json")
 			os.WriteFile(path, b, 0600)
 			command := &snapshotFixture{mismatch: mismatch, tasks: tasks}
-			err = snapshotTasks(context.Background(), &liveDSM{Command: command}, "TestApp", ed, pd, path, dir)
+			err = snapshotTasks(context.Background(), &liveDSM{Command: command}, "TestApp", ed, pd, dir)
 			if (err != nil) != mismatch {
 				t.Fatal("snapshot validation", err)
 			}
@@ -169,7 +169,7 @@ func (s *snapshotFixture) Exec(ctx context.Context, path string, args []string) 
 
 func canonicalTaskDigest(t *testing.T, kind string) string {
 	t.Helper()
-	tasks, err := taskscript.Generate("TestApp", strings.Repeat("b", 64))
+	tasks, err := taskscript.Generate("TestApp", strings.Repeat("b", 64), strings.Repeat("a", 64))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +186,7 @@ func canonicalTaskDigest(t *testing.T, kind string) string {
 // removal separately, naming the package, so a device log shows which waits.
 func TestPurgeLogsPhaseTimingWithPackageName(t *testing.T) {
 	cmd := &schedulerFixture{}
-	inventory := taskInventory{Package: "TestApp", PolicyDigest: strings.Repeat("b", 64), Tasks: []approvedTask{{Kind: "boot", Name: "TestApp executor boot", ScriptDigest: canonicalTaskDigest(t, "boot")}, {Kind: "control", Name: "TestApp executor control", ScriptDigest: canonicalTaskDigest(t, "control")}}}
+	inventory := taskInventory{Package: "TestApp", PolicyDigest: strings.Repeat("b", 64), ExecutorDigest: strings.Repeat("a", 64), Tasks: []approvedTask{{Kind: "boot", Name: "TestApp executor boot", ScriptDigest: canonicalTaskDigest(t, "boot")}, {Kind: "control", Name: "TestApp executor control", ScriptDigest: canonicalTaskDigest(t, "control")}}}
 	state := filepath.Join(t.TempDir(), "state")
 	socket := filepath.Join(t.TempDir(), "socket")
 	os.MkdirAll(filepath.Join(state, "runtime"), 0700)
@@ -218,7 +218,7 @@ func TestPurgeConfirmsDatalessDeleteSuccess(t *testing.T) {
 		`{"success":true,"error":{"code":4800}}`:  true,
 	} {
 		cmd := &schedulerFixture{deleteReply: reply}
-		inventory := taskInventory{Package: "TestApp", PolicyDigest: strings.Repeat("b", 64), Tasks: []approvedTask{{Kind: "boot", Name: "TestApp executor boot", ScriptDigest: canonicalTaskDigest(t, "boot")}, {Kind: "control", Name: "TestApp executor control", ScriptDigest: canonicalTaskDigest(t, "control")}}}
+		inventory := taskInventory{Package: "TestApp", PolicyDigest: strings.Repeat("b", 64), ExecutorDigest: strings.Repeat("a", 64), Tasks: []approvedTask{{Kind: "boot", Name: "TestApp executor boot", ScriptDigest: canonicalTaskDigest(t, "boot")}, {Kind: "control", Name: "TestApp executor control", ScriptDigest: canonicalTaskDigest(t, "control")}}}
 		logs := []string{}
 		purgeTasks(context.Background(), &liveDSM{Command: cmd}, "TestApp", inventory, func(s string) { logs = append(logs, s) })
 		found := 0
@@ -259,7 +259,7 @@ func (o *overlapCommand) Exec(ctx context.Context, path string, args []string) (
 // measured NAS each scheduler call took 0.2-2 s.
 func TestTheTwoApprovalTasksAreReadBackAtOnce(t *testing.T) {
 	pd := strings.Repeat("b", 64)
-	generated, err := taskscript.Generate("TestApp", pd)
+	generated, err := taskscript.Generate("TestApp", pd, strings.Repeat("a", 64))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,12 +267,12 @@ func TestTheTwoApprovalTasksAreReadBackAtOnce(t *testing.T) {
 	for _, task := range generated {
 		tasks = append(tasks, map[string]string{"kind": task.Kind, "name": task.Name, "header": task.Header, "script": task.Script})
 	}
-	inv, err := canonicalInventory("TestApp", pd)
+	inv, err := canonicalInventory("TestApp", pd, strings.Repeat("a", 64))
 	if err != nil {
 		t.Fatal(err)
 	}
 	command := &overlapCommand{next: &snapshotFixture{tasks: tasks}, control: make(chan struct{})}
-	if err := liveTasks(context.Background(), &liveDSM{Command: command}, "TestApp", pd, inv); err != nil {
+	if err := liveTasks(context.Background(), &liveDSM{Command: command}, "TestApp", pd, strings.Repeat("a", 64), inv); err != nil {
 		t.Fatal(err)
 	}
 	if !command.overlap.Load() {
@@ -303,7 +303,7 @@ func (c *countingCommand) Exec(ctx context.Context, path string, args []string) 
 func TestApprovalCheckGetsTheControlTaskTheSnapshotListed(t *testing.T) {
 	dir := realTestPath(t, t.TempDir())
 	ed, pd := strings.Repeat("a", 64), strings.Repeat("b", 64)
-	generated, err := taskscript.Generate("TestApp", pd)
+	generated, err := taskscript.Generate("TestApp", pd, strings.Repeat("a", 64))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -316,21 +316,21 @@ func TestApprovalCheckGetsTheControlTaskTheSnapshotListed(t *testing.T) {
 	os.WriteFile(path, b, 0600)
 	command := &countingCommand{next: &snapshotFixture{tasks: tasks}}
 	d := &liveDSM{Command: command}
-	if err = snapshotTasks(context.Background(), d, "TestApp", ed, pd, path, dir); err != nil {
+	if err = snapshotTasks(context.Background(), d, "TestApp", ed, pd, dir); err != nil {
 		t.Fatal(err)
 	}
-	inv, err := canonicalInventory("TestApp", pd)
+	inv, err := canonicalInventory("TestApp", pd, strings.Repeat("a", 64))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = liveTasks(context.Background(), d, "TestApp", pd, inv); err != nil {
+	if err = liveTasks(context.Background(), d, "TestApp", pd, strings.Repeat("a", 64), inv); err != nil {
 		t.Fatal(err)
 	}
 	if n := command.lists.Load(); n != 1 {
 		t.Fatalf("TaskScheduler lists after snapshot and approval check: %d, want 1", n)
 	}
 	command.gone.Store(true)
-	if err = liveTasks(context.Background(), d, "TestApp", pd, inv); err == nil {
+	if err = liveTasks(context.Background(), d, "TestApp", pd, strings.Repeat("a", 64), inv); err == nil {
 		t.Fatal("a control task whose id is gone passed the approval check")
 	}
 	if n := command.lists.Load(); n != 2 {
@@ -342,11 +342,11 @@ func TestApprovalCheckGetsTheControlTaskTheSnapshotListed(t *testing.T) {
 func TestPurgeListsTheControlTaskAfterASnapshot(t *testing.T) {
 	command := &countingCommand{next: &schedulerFixture{}}
 	d := &liveDSM{Command: command}
-	inv, err := canonicalInventory("TestApp", strings.Repeat("b", 64))
+	inv, err := canonicalInventory("TestApp", strings.Repeat("b", 64), strings.Repeat("a", 64))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = liveTasks(context.Background(), d, "TestApp", inv.PolicyDigest, inv); err != nil {
+	if err = liveTasks(context.Background(), d, "TestApp", inv.PolicyDigest, strings.Repeat("a", 64), inv); err != nil {
 		t.Fatal(err)
 	}
 	before := command.lists.Load()
@@ -363,7 +363,7 @@ func TestIdleTaskReadbackDoesNotRewriteInventory(t *testing.T) {
 	}
 	dir := realTestPath(t, t.TempDir())
 	ed, pd := strings.Repeat("a", 64), strings.Repeat("b", 64)
-	generated, err := taskscript.Generate("TestApp", pd)
+	generated, err := taskscript.Generate("TestApp", pd, strings.Repeat("a", 64))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +379,7 @@ func TestIdleTaskReadbackDoesNotRewriteInventory(t *testing.T) {
 	fixture := &snapshotFixture{tasks: tasks}
 	command := &countingCommand{next: fixture}
 	d := &liveDSM{Command: command}
-	check := func() error { return snapshotTasks(context.Background(), d, "TestApp", ed, pd, setup, dir) }
+	check := func() error { return snapshotTasks(context.Background(), d, "TestApp", ed, pd, dir) }
 	if err := check(); err != nil {
 		t.Fatal(err)
 	}

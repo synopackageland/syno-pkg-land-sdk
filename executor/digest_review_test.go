@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -31,7 +30,8 @@ func TestReviewLargePackageHashDoesNotBlockShutdown(t *testing.T) {
 	go func() {
 		done <- manageService(ctx, make(chan string), func() (func(), error) { return func() {}, nil }, func(ctx context.Context) bool {
 			close(entered)
-			return samePackagePins(ctx, dir, strings.Repeat("a", 64), strings.Repeat("b", 64))
+			_, err := digestFile(ctx, filepath.Join(dir, "executor"), maxExecutorBytes)
+			return err == nil
 		}, func() error { return nil })
 	}()
 	<-entered
