@@ -9,11 +9,9 @@ import (
 	"testing"
 )
 
-// The setup.json the CLI writes (executorPlan, with "sdk"): 0.9.0 generated
-// from its dist/runtime/executor-build.js, 0.9.1 copied from the CLI's
-// test/fixtures/executor-setup. Strict parsing refused "sdk", so no tasks.json
-// was written and uninstall left both root tasks. Current fixtures follow the
-// canonical SDK scripts; the historical 0.9.0 script now requires reapproval.
+// The tasks the CLI created (recorded in its setup.json fixtures): released
+// CLIs created the previous template, which a reader accepts under the
+// approved policy pin; the historical 0.9.0 script requires reapproval.
 func TestSnapshotAcceptsCurrentCLISetupAndRejectsOldTaskDefinitions(t *testing.T) {
 	fixtures := []string{"testdata/cli-0.9.0-setup.json"}
 	for _, name := range []string{"install-selected", "delegate", "jobs", "root-ops"} {
@@ -38,9 +36,9 @@ func TestSnapshotAcceptsCurrentCLISetupAndRejectsOldTaskDefinitions(t *testing.T
 			dir := realTestPath(t, t.TempDir())
 			path := filepath.Join(dir, "setup.json")
 			os.WriteFile(path, b, 0600)
-			err = snapshotTasks(context.Background(), &liveDSM{Command: &snapshotFixture{pkg: plan.Package, tasks: plan.Tasks}}, plan.Package, plan.ExecutorDigest, plan.PolicyDigest, path, dir)
+			err = snapshotTasks(context.Background(), &liveDSM{Command: &snapshotFixture{pkg: plan.Package, tasks: plan.Tasks}}, plan.Package, plan.ExecutorDigest, plan.PolicyDigest, dir)
 			if fixture == "testdata/cli-0.9.0-setup.json" {
-				if err == nil || !strings.Contains(err.Error(), "setup task mismatch") {
+				if err == nil || !strings.Contains(err.Error(), "task script mismatch") {
 					t.Fatal("old task definition accepted", err)
 				}
 				if _, err = os.Stat(filepath.Join(dir, "tasks.json")); !os.IsNotExist(err) {
@@ -61,11 +59,11 @@ func TestSnapshotAcceptsCurrentCLISetupAndRejectsOldTaskDefinitions(t *testing.T
 // An install without tasks.json (CLI 0.9.0) is cleaned from the pinned policy:
 // the canonical tasks are exact, so only this package's own tasks match.
 func TestCanonicalInventoryIsTheSnapshotInventory(t *testing.T) {
-	inv, err := canonicalInventory("TestApp", strings.Repeat("b", 64))
+	inv, err := canonicalInventory("TestApp", strings.Repeat("b", 64), strings.Repeat("a", 64))
 	if err != nil || !validInventory("TestApp", inv) || inv.Tasks[0].ScriptDigest != canonicalTaskDigest(t, "boot") || inv.Tasks[1].ScriptDigest != canonicalTaskDigest(t, "control") {
 		t.Fatal(inv, err)
 	}
-	if _, err = canonicalInventory("TestApp", "bad"); err == nil {
+	if _, err = canonicalInventory("TestApp", "bad", strings.Repeat("a", 64)); err == nil {
 		t.Fatal("bad digest")
 	}
 }
@@ -157,7 +155,7 @@ func TestPurgeDeletesTheSelectionTaskOfThisPackageOnly(t *testing.T) {
 		10: "#!/bin/sh\nrm -rf /\n",
 		12: selectionScript("OtherApp", "home"),
 	}}
-	inv, err := canonicalInventory("TestApp", strings.Repeat("b", 64))
+	inv, err := canonicalInventory("TestApp", strings.Repeat("b", 64), strings.Repeat("a", 64))
 	if err != nil {
 		t.Fatal(err)
 	}

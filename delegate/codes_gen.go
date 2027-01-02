@@ -18,6 +18,10 @@ const (
 	CodeScopeDenied = "SCOPE_DENIED"
 	// CodePolicyDenied (refusal): The operation is not in the approved policy.
 	CodePolicyDenied = "POLICY_DENIED"
+	// CodeApprovalPending (refusal): The package declares this entry, but an administrator has not approved it yet.
+	CodeApprovalPending = "APPROVAL_PENDING"
+	// CodeConsentRequired (refusal): The grant does not include this call; the user must consent again.
+	CodeConsentRequired = "CONSENT_REQUIRED"
 	// CodePeerDenied (refusal): The socket peer is not the package user or root.
 	CodePeerDenied = "PEER_DENIED"
 	// CodePermissionDenied (refusal): The delegated user cannot access the path in DSM.
@@ -147,6 +151,8 @@ var preAdmissionCodes = map[string]bool{
 	"DELEGATION_DENIED":    true,
 	"SCOPE_DENIED":         true,
 	"POLICY_DENIED":        true,
+	"APPROVAL_PENDING":     true,
+	"CONSENT_REQUIRED":     true,
 	"PEER_DENIED":          true,
 	"PERMISSION_DENIED":    true,
 	"UNKNOWN_OP":           true,

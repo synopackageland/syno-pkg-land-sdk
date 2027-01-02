@@ -16,7 +16,7 @@ remain under the subject UID, and source cleanup runs under the package UID.
 
 ## Protected inventory and policy
 
-Setup copies the INFO-anchored executor and policy-pinned policy, then runs
+Setup copies the executor and policy both approval tasks pin, then runs
 `executor install-root --package <package>` from the protected runtime to stage
 the policy's root inventory into:
 
@@ -26,6 +26,8 @@ the policy's root inventory into:
     executor                                   root:root 0700
     policy.json                                root:root 0600
     tasks.json                                 root:root 0600 (verified setup task inventory)
+    executor.approved                          root:root 0700 (the approved executor, a hard link)
+    withdrawn.json                             root:root 0600 (entries the package withdrew)
     root/<name>.sh                             root:root 0600 (script)
     root/<name>                                root:root 0700 (binary)
   delegations/                                 root:root 0700
@@ -256,7 +258,7 @@ operations and policy-excluded operations are rejected. Replies follow §2.4.
 
 | Operation | Parameters | Result |
 | --- | --- | --- |
-| status | none | executor_digest, policy_digest, version, ready, disabled, tasks (the executor's own task readback: state, checked_at) |
+| status | none | executor_digest, policy_digest (the approved ones that serve), version, ready, disabled, tasks (the executor's own task readback: state, checked_at), approval (state, package pins, pending and withdrawn entries; protocol v1, Approval) |
 | delegate.create | job_id, ops[], scope, path, ttl_seconds | delegation_id, subject {username, uid}, expires_at (RFC3339) |
 | delegate.list | none | delegations[] with public metadata, including revoked/expired records |
 | delegate.revoke | delegation_id; job_id required without cookie | revoked |
@@ -383,21 +385,31 @@ an installed App; installed-package AppPriv integration belongs to setup testing
 Package-account hooks atomically write `stop` before upgrades/stops, `start` on
 install/upgrade completion and package start, and `purge` before uninstall.
 `stop` cancels/drains requests and removes the listener without ending the root
-monitor. `start` resumes if both package executor and policy hashes equal the approved
-runtime pins. If only the executor changed, the policy hash is unchanged and the
-executor hash equals the single `synopkgland_executor_sha256` key in the
-root-owned `/var/packages/<package>/INFO`, the root monitor copies it into
-`runtime/`, verifies the copy and runs root `control start`, which replaces the
-monitor without reapproval. Any other change stays paused for administrator
-approval. Only root's pinned boot/control path or this anchored install can
-replace a monitor or runtime. To exercise this path on a NAS without a real
-executor change, the repository's `scripts/test/executor-bump.py` makes a
-build+1 SPK whose executor differs by one byte and rewrites the INFO anchor,
-`executor/setup.json` and the window script's embedded pins together.
+monitor. `start` computes the effective policy (protocol v1, Approval) from the
+approved runtime and the package's declared `target/executor/policy.json` and
+executor, and resumes with it. Entries that are new or changed wait for an
+administrator, and so does a different executor: the approved executor keeps
+serving. A changed global field or an invalid declared policy stays paused.
+Only root's pinned boot/control path replaces a monitor or runtime; the monitor
+never installs package bytes.
+
+`executor.approved` is the approved executor. The first start of an executor
+without it links the running executor there. At every start of `serve`,
+`supervise`, `control start`, `install-root` and `select-scope`, an executor
+whose bytes differ from `executor.approved` restores it as `runtime/executor`
+and runs it instead. The control task removes the record when it installs a
+newly approved executor. `withdrawn.json` lists the canonical entries the
+package withdrew, for the approved policy digest it names; it is ignored once
+another policy is approved and cleared when the package declares exactly the
+approved policy and executor again. To exercise a pending executor on a NAS,
+`scripts/test/executor-bump.py` makes a build+1 SPK whose executor differs by
+one byte and rewrites `executor/setup.json` and the window script's embedded
+pins together.
 
 At start, scheduler readback must exactly match the canonical lifecycle scripts
-regenerated from the package identity and approved policy pin. Package
-setup metadata supplies hints only. The boot task is got by name (DSM keys
+regenerated from the package identity and the approved policy and executor
+pins, or the previous template under the approved policy pin
+(`spec/scheduler/v1`). Package setup metadata is not read. The boot task is got by name (DSM keys
 EventScheduler tasks by name); the control task is listed for its id. A root
 step's approval check gets that listed id again instead of listing; purge
 always lists. The rules and their shared test vectors are
@@ -481,16 +493,18 @@ identity absence is a fallback: the monitor pauses the socket and requests,
 retains runtime/delegations/tasks, and purges only after 10 continuous minutes of
 confirmed absence, even while paused (the safety read can add up to 30 s). Every read checks again; a valid identity
 resets the timer, and an unreadable path cannot count as confirmed absence.
-Reappearance re-reads the mailbox, including an unchanged `start`: matching pins
-resume, changed pins stay paused for administrator approval, `stop` stays paused,
+Reappearance re-reads the mailbox, including an unchanged `start`: the effective
+policy is computed again as at any start, `stop` stays paused,
 and `purge` clears state immediately. A root-approved new monitor ignores the
 stop file already present at startup; that exception ends after an absence.
 
-The boot task checks pending purge/package disappearance before accessing source.
-It verifies the retained policy pin before offline purge from the root-only
-runtime. Normal boot verifies the copies against the policy pin and the INFO
-executor anchor, installs them and calls root control start to replace a
-previous monitor. Scripts stay within 1 KiB with no percent characters, including the
+The boot task checks pending purge/package disappearance first. The boot task
+and the control task's `start` install the package's executor and policy when
+both match the pins (then `install-root` and `control start`), and otherwise
+start the root-only runtime after verifying it against both pins; a package
+that brings other bytes never reaches root. `stop` and `purge` use the
+verified runtime, and the control task's `purge` falls back to verified
+package copies when the runtime is gone. Scripts stay within 1 KiB with no percent characters, including the
 longest package name. Partial/tampered retained state requires administrator
 review. All nine uninstall wizard locales name the two tasks and disclose the
 retained DSM storage/infrastructure. `inspect`/`status` cleanup guidance is
@@ -607,13 +621,17 @@ A policy may declare `webapi` alongside its other capabilities:
 
 Add `webapi.call`, `delegate.create/list/revoke`, and the desired
 `delegate.disable/enable/audit` operations. Profiles are included in the policy
-pin and existing administrator approval; changing any profile requires approval
-again. Each user consents with `delegate.create` using `ops:["webapi.call"]`,
+pin and the administrator's approval, one tuple (profile, API, method, version,
+with the profile's purpose and raw bound) at a time: an upgrade that adds or
+changes a tuple leaves the others working, and the new one answers
+`APPROVAL_PENDING` until an administrator approves. Each user consents with `delegate.create` using `ops:["webapi.call"]`,
 `scope:"calendar"`, and either `job_id` + `ttl_seconds` (at most 30 days) or
 `lifetime:"until-revoked"`. Omit `path` and `destination`; file grants and WebAPI
-grants cannot be mixed. The grant pins its profile definition. Its owner may
+grants cannot be mixed. The grant records the tuples the user consented to; an
+effective tuple it lacks answers `CONSENT_REQUIRED`. Its owner may
 revoke it; the administrator's integration switch also fences all WebAPI calls.
-A retry of an unchanged until-revoked consent returns that user's active grant.
+An until-revoked consent by a user who already holds the profile's grant renews
+that grant's tuples and returns it.
 
 `webapi.call` takes `delegation_id`, `job_id` for a timed grant, `api`, `method`,
 integer `version`, and object `params`. The executor checks current eligibility,

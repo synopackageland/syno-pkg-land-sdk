@@ -223,7 +223,7 @@ func TestWebAPIRawRequiresProfileOptInAndPinsLimit(t *testing.T) {
 	b, _ = json.Marshal(fields)
 	json.Unmarshal(b, &changed)
 	e.Policy.WebAPI["calendar"] = changed
-	if r := rawCall(e, id); r.Code != "DELEGATION_DENIED" || f.calls != 0 {
+	if r := rawCall(e, id); r.Code != "CONSENT_REQUIRED" || f.calls != 0 {
 		t.Fatalf("changed limit: %+v", r)
 	}
 }

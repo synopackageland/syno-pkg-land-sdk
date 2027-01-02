@@ -51,7 +51,7 @@ func (s *Store) SetStartRecord(r startRecord) error {
 // or upgrade: the op the approved policy names as start, consented to by
 // that approval.
 type rootStart struct {
-	Approved func(context.Context) error
+	Approved func(context.Context, string) error
 	Runner   RootRunner
 	State    string
 	Store    *Store

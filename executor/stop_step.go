@@ -14,7 +14,7 @@ const stopStepTimeout = budget.Operation
 // rootStop is the App's own root step when the package stops or upgrades:
 // the op the approved policy names as stop, consented to by that approval.
 type rootStop struct {
-	Approved func(context.Context) error
+	Approved func(context.Context, string) error
 	Runner   RootRunner
 	State    string
 }

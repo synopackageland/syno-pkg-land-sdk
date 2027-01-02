@@ -50,7 +50,7 @@ func TestSessionsCannotRunTheStartStep(t *testing.T) {
 
 // startOnce runs the start step for version with a runner that prints out
 // and exits with code, and answers the runner and the log.
-func startOnce(t *testing.T, store *Store, p Policy, version string, approval func(context.Context) error, code int) (*purgeRunnerStub, []string) {
+func startOnce(t *testing.T, store *Store, p Policy, version string, approval func(context.Context, string) error, code int) (*purgeRunnerStub, []string) {
 	t.Helper()
 	r := &purgeRunnerStub{out: "moved\n", code: code}
 	var logs []string
@@ -97,7 +97,7 @@ func TestAFailedStartStepIsRecordedAndNotRepeated(t *testing.T) {
 func TestAnUnapprovedStartStepWaitsForTheNextStart(t *testing.T) {
 	store := &Store{Dir: t.TempDir()}
 	startOnce(t, store, startPolicy(), "1.0-1", approved, 0)
-	r, logs := startOnce(t, store, startPolicy(), "1.0-2", func(context.Context) error { return os.ErrPermission }, 0)
+	r, logs := startOnce(t, store, startPolicy(), "1.0-2", func(context.Context, string) error { return os.ErrPermission }, 0)
 	if r.calls != 0 || !reflect.DeepEqual(logs, []string{"start root step skipped: not approved: package=Demo"}) {
 		t.Fatal(r.calls, logs)
 	}

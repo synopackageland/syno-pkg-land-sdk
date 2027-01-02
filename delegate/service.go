@@ -45,6 +45,27 @@ type ExecutorStatus struct {
 	// Allowed answers a status sent with the caller's session: whether DSM's
 	// Application Privileges let the caller use the App from its address.
 	Allowed *bool `json:"allowed"`
+	// Approval compares the package's declared pins with the approval; the
+	// digests above are then the approved ones that serve.
+	Approval *ExecutorApproval `json:"approval"`
+}
+
+// ExecutorApproval is status's approval (protocol v1, Approval).
+type ExecutorApproval struct {
+	State          string         `json:"state"`
+	PolicyDigest   string         `json:"package_policy_digest"`
+	ExecutorDigest string         `json:"package_executor_digest"`
+	Pending        []PendingEntry `json:"pending"`
+}
+
+// servesPackage reports whether a ready executor serves this package: it
+// either runs exactly the package's pins or compared them in its approval.
+func (s *Service) servesPackage(out ExecutorStatus) bool {
+	ed, pd := out.ExecutorDigest, out.PolicyDigest
+	if out.Approval != nil {
+		ed, pd = out.Approval.ExecutorDigest, out.Approval.PolicyDigest
+	}
+	return (s.ExecutorDigest == "" || ed == s.ExecutorDigest) && (s.PolicyDigest == "" || pd == s.PolicyDigest)
 }
 type Service struct {
 	ExecutorDigest, PolicyDigest string
@@ -118,7 +139,7 @@ func (s *Service) Status(ctx context.Context, auth map[string]string) (result Ca
 	if !out.Ready && out.State == "starting" {
 		return Capability{State: "blocked", Reason: CodeExecutorStarting}
 	}
-	if (s.ExecutorDigest != "" && out.ExecutorDigest != s.ExecutorDigest) || (s.PolicyDigest != "" && out.PolicyDigest != s.PolicyDigest) || !out.Ready || out.Disabled == nil || out.ExecutorDigest == "" || out.PolicyDigest == "" || out.Version == "" {
+	if !s.servesPackage(out) || !out.Ready || out.Disabled == nil || out.ExecutorDigest == "" || out.PolicyDigest == "" || out.Version == "" {
 		return Capability{State: "blocked", Reason: "executor-not-ready"}
 	}
 	if auth != nil && (out.Allowed == nil || !*out.Allowed) {
@@ -134,10 +155,14 @@ func (s *Service) Status(ctx context.Context, auth map[string]string) (result Ca
 			return Capability{State: "blocked", Reason: "executor-scope-invalid"}
 		}
 	}
-	if *out.Disabled {
-		return Capability{State: "disabled", Disabled: out.Disabled, Selection: selection}
+	var pending []PendingEntry
+	if out.Approval != nil && len(out.Approval.Pending) > 0 {
+		pending = out.Approval.Pending
 	}
-	return Capability{State: "ready", Disabled: out.Disabled, Selection: selection}
+	if *out.Disabled {
+		return Capability{State: "disabled", Disabled: out.Disabled, Selection: selection, Pending: pending}
+	}
+	return Capability{State: "ready", Disabled: out.Disabled, Selection: selection, Pending: pending}
 }
 
 type CreateParams struct {

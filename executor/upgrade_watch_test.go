@@ -2,11 +2,9 @@ package main
 
 import (
 	"context"
-	"errors"
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -72,16 +70,15 @@ func TestUpgradeGapPreservesRuntimeAndResumesOnlyApprovedPins(t *testing.T) {
 						opened.Add(1)
 						return func() { listener.Close(); closed.Add(1) }, nil
 					}, func(ctx context.Context) bool {
-						// The production decision: only differing pins ask for approval.
-						pins := packagePins(ctx, target, info, func(os.FileInfo) bool { return true }, ed, pd)
-						return approvedPins(pins, func() error { return errors.New("no anchored upgrade here") }, func() error { return nil }, func(message string) {
-							if strings.Contains(message, "administrator approval") {
-								select {
-								case approval <- struct{}{}:
-								default:
-								}
-							}
-						})
+						// An invalid declared policy leaves no effective policy.
+						if packagePinsMatch(ctx, target, ed, pd) {
+							return true
+						}
+						select {
+						case approval <- struct{}{}:
+						default:
+						}
+						return false
 					}, func() error {
 						purged.Add(1)
 						return finishControl(state, filepath.Join(state, "runtime"), sockDir, true)

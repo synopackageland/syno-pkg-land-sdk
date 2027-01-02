@@ -4,26 +4,12 @@ import (
 	"context"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 )
 
-func samePackagePins(ctx context.Context, dir, executorDigest, policyDigest string) bool {
-	dir, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		return false
-	}
-	ed, err := digestFile(ctx, dir+"/executor", maxExecutorBytes)
-	if err != nil || ed != executorDigest {
-		return false
-	}
-	pd, err := digestFile(ctx, dir+"/policy.json", maxPolicyBytes)
-	return err == nil && pd == policyDigest
-}
-
 // The process and monitor outlive its listener. A package start can only expose
-// the already-approved runtime when the shipped bytes still match both pins;
-// samePins reports why it refused.
+// the approved runtime when the package's declared pins leave an effective
+// policy; samePins reports why it refused.
 func manageService(ctx context.Context, actions <-chan string, open func() (func(), error), samePins func(context.Context) bool, purge func() error) error {
 	var closeService func()
 	var checking <-chan bool
@@ -31,7 +17,6 @@ func manageService(ctx context.Context, actions <-chan string, open func() (func
 	pause := func() {
 		if cancelCheck != nil {
 			cancelCheck()
-			// An anchored install in the check removes its staged copy on return.
 			<-checking
 			cancelCheck = nil
 			checking = nil

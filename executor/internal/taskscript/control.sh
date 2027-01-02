@@ -8,25 +8,30 @@ q=/var/packages/$p
 s=$q/target/executor
 r=/usr/local/etc/synopkgland/$p
 d=$r/runtime
+o="--package $p"
 refuse(){ rm -f "$d/.executor" "$d/.policy.json";logger -t synopkgland "$p: $1";exit 1;}
-v(){ echo "$3@POLICY_DIGEST@  $1/$2policy.json"|sha256sum -c - >/dev/null || refuse digest;}
+# v checks an executor and policy pair against the approved pins.
+v(){ echo "@EXECUTOR_DIGEST@  $1executor
+@POLICY_DIGEST@  $1policy.json"|sha256sum -c - >/dev/null 2>&1;}
 mkdir -p -m 700 "$d"
 [ "$(find "$d" -maxdepth 0 -uid 0 -type d -perm 700)" = "$d" ]
 a=$(cat "$q/var/executor/control")
 case "$a" in start|stop|purge) ;; *) exit 1;; esac
-if [ "$a" = stop ]; then
-v "$d" '' ''
-exec "$d/executor" control stop --package "$p"
+cd "$d"
+rm -f .executor .policy.json
+# The package's copies are installed only when they are the approved ones.
+if [ "$a" != stop ] && cp "$s/executor" .executor && cp "$s/policy.json" .policy.json && v .; then
+chmod 700 .executor
+if [ "$a" = purge ]; then
+[ -e executor ] && v "" && { rm -f .executor .policy.json; exec ./executor control purge $o; }
+exec ./.executor control purge $o
 fi
-# Root runs only executor bytes anchored in the root-owned INFO, under the approved policy.
-e=$(sed -n 's/^synopkgland_executor_sha256="\([0-9a-f]*\)"$/\1/p' "$q/INFO") || refuse anchor
-[ ${#e} = 64 ] || refuse anchor
-cp "$s/executor" "$d/.executor" || refuse digest
-cp "$s/policy.json" "$d/.policy.json" || refuse digest
-v "$d" . "$e  $d/.executor
-"
-chmod 700 "$d/.executor"
-[ "$a" = start ] || exec "$d/.executor" control purge --package "$p"
-for f in executor policy.json; do mv "$d/.$f" "$d/$f"; done
-"$d/executor" install-root --package "$p"
-"$d/executor" control start --package "$p"
+rm -f executor.approved withdrawn.json
+for f in executor policy.json; do mv ".$f" "$f"; done
+./executor install-root $o
+exec ./executor control start $o
+fi
+rm -f .executor .policy.json
+# Otherwise the verified approved runtime serves, stops or purges.
+v "" || refuse digest
+exec ./executor control "$a" $o

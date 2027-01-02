@@ -82,7 +82,7 @@ func (r *purgeRunnerStub) Start(c rootCall) (rootProcess, error) {
 	return f.Start(c)
 }
 
-func approved(context.Context) error { return nil }
+func approved(context.Context, string) error { return nil }
 
 func runPurgeStep(step rootPurge, policy Policy) []string {
 	var logs []string
@@ -104,9 +104,9 @@ func TestRootPurgeStepRunsTheApprovedOpForSixtySeconds(t *testing.T) {
 }
 
 func TestRootPurgeStepWithoutLiveApprovalIsSkippedAndLogged(t *testing.T) {
-	for name, check := range map[string]func(context.Context) error{
+	for name, check := range map[string]func(context.Context, string) error{
 		"offline":    nil,
-		"not proved": func(context.Context) error { return errors.New("task script mismatch") },
+		"not proved": func(context.Context, string) error { return errors.New("task script mismatch") },
 	} {
 		r := &purgeRunnerStub{}
 		logs := runPurgeStep(rootPurge{Approved: check, Runner: r, DeleteState: true}, purgePolicy("Demo"))
@@ -177,14 +177,14 @@ func TestPurgeRunsTheRootStepBeforeItRemovesTasksAndState(t *testing.T) {
 }
 
 func approvedInventory(t *testing.T) taskInventory {
-	return taskInventory{Package: "TestApp", PolicyDigest: strings.Repeat("b", 64), Tasks: []approvedTask{{Kind: "boot", Name: "TestApp executor boot", ScriptDigest: canonicalTaskDigest(t, "boot")}, {Kind: "control", Name: "TestApp executor control", ScriptDigest: canonicalTaskDigest(t, "control")}}}
+	return taskInventory{Package: "TestApp", PolicyDigest: strings.Repeat("b", 64), ExecutorDigest: strings.Repeat("a", 64), Tasks: []approvedTask{{Kind: "boot", Name: "TestApp executor boot", ScriptDigest: canonicalTaskDigest(t, "boot")}, {Kind: "control", Name: "TestApp executor control", ScriptDigest: canonicalTaskDigest(t, "control")}}}
 }
 
 // Consent at uninstall is the approval tasks of exactly this policy: both
 // must still be in the scheduler with their pinned scripts.
 func TestLiveApprovalNeedsBothExactTasksOfThisPolicy(t *testing.T) {
 	pd := strings.Repeat("b", 64)
-	if err := liveTasks(context.Background(), &liveDSM{Command: &schedulerFixture{}}, "TestApp", pd, approvedInventory(t)); err != nil {
+	if err := liveTasks(context.Background(), &liveDSM{Command: &schedulerFixture{}}, "TestApp", pd, strings.Repeat("a", 64), approvedInventory(t)); err != nil {
 		t.Fatal(err)
 	}
 	for name, c := range map[string]struct {
@@ -207,7 +207,7 @@ func TestLiveApprovalNeedsBothExactTasksOfThisPolicy(t *testing.T) {
 		if c.digest != "" {
 			digest = c.digest
 		}
-		if liveTasks(context.Background(), &liveDSM{Command: c.cmd}, "TestApp", digest, inv) == nil {
+		if liveTasks(context.Background(), &liveDSM{Command: c.cmd}, "TestApp", digest, strings.Repeat("a", 64), inv) == nil {
 			t.Fatal(name, "approved")
 		}
 		if len(c.cmd.deleted) != 0 {

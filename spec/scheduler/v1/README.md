@@ -60,15 +60,30 @@ control: `owner` and `real_owner` `"root"`, `enable: false`,
 `type: "script"`, `extra.script` the current script, and the `id` it was
 listed with. The executor needs only `ready` or not; the window shows the code.
 
-## Approval across executor upgrades
+## What the tasks pin
 
-An executor upgrade keeps the existing approval when the policy is unchanged
-and the new executor matches `synopkgland_executor_sha256` in the root-owned
-package INFO. A policy or capability change requires an administrator's
-approval again. A digest change alone does not require approval; an executor
-that fails the INFO anchor check cannot use this upgrade path. See
-[Package lifecycle](../../../executor/README.md#package-lifecycle) for the
-anchored installation rules.
+Both task scripts embed the package name, the approved policy digest and the
+approved executor digest (`executor/internal/taskscript`). The boot task and
+the control task's `start` install the package's executor and policy only
+when they match both digests, and otherwise start the root-only runtime after
+verifying it against both digests; `stop` and `purge` use the verified
+runtime. An executor or policy change therefore
+takes effect only through an administrator's approval, which replaces both
+tasks (see Approval in `../../protocol/v1`).
+
+### The previous template
+
+Tasks created before the executor was pinned embed only the policy digest
+(`executor/internal/taskscript/legacy`). Readers accept them as `ready` for
+one template generation; the next approval replaces them. With such tasks:
+
+- the executor records its own digest in the root-only runtime at its first
+  start and, at every later start, runs the recorded executor when the
+  runtime holds other bytes;
+- the DSM window treats them as `task_outdated` when the package's executor
+  digest differs from the running approved executor's, so an administrator
+  approves (and the current template is written) before the window starts
+  or controls the executor.
 
 ## The executor's readback in status
 
@@ -77,8 +92,8 @@ minutes (every minute after a failure), and `status` reports the verdict as
 `tasks` (`../../protocol/v1`, Status). An administrator's DSM window MAY show
 the App without reading the scheduler itself when `status` answers the pinned
 digests, `ready: true` and `tasks.state` `ready`: the executor checked the
-same tasks under the same rules, with the scripts the pinned policy digest
-generates. Otherwise (an older executor without `tasks`, `checking`,
+same tasks under the same rules, with the scripts the pinned policy and
+executor digests generate. Otherwise (an older executor without `tasks`, `checking`,
 `stale`, `failed`, other digests) it reads the tasks back as above. Approval,
 the control task's start, stop and purge, and a scope selection MUST still
 read both tasks back in the same step, whatever `tasks` says.
@@ -94,8 +109,13 @@ that the executor does not start at the next boot.
 
 ## readback.json
 
-`{package, policyDigest, outdatedPolicyDigest, cases}`. Each case is
+`{package, policyDigest, executorDigest, outdatedPolicyDigest,
+outdatedExecutorDigest, cases, templateCases}`. Each case is
 `{name, kind, list?, get, expect}`: `list` is the Task Scheduler list rows
 (control only), `get` the `data` of the `get` answer (`null` for none). In
 strings, `@NAME@` is the task name, `@SCRIPT@` its current script and
-`@OUTDATED@` its script under `outdatedPolicyDigest`.
+`@OUTDATED@` its script under `outdatedPolicyDigest`. `templateCases` apply
+to the executor's tasks only (the executor and the DSM window): `@LEGACY@` is
+the previous template's script under `policyDigest`, `@LEGACY_OUTDATED@`
+under `outdatedPolicyDigest`, and `@OUTDATED_EXECUTOR@` the current script
+under `policyDigest` and `outdatedExecutorDigest`.

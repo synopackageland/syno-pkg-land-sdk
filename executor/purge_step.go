@@ -9,8 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/synopackageland/syno-pkg-land-sdk/executor/internal/taskscript"
 )
 
 const (
@@ -23,7 +21,7 @@ const (
 // is the consent. Approved is nil when nothing can prove it, as for an
 // offline purge.
 type rootPurge struct {
-	Approved    func(context.Context) error
+	Approved    func(context.Context, string) error
 	Runner      RootRunner
 	DeleteState bool
 	// State is the root state directory, removed after the step for
@@ -51,12 +49,12 @@ func (r rootPurge) run(ctx context.Context, p Policy, log func(string)) {
 // while the approval is live, and logs how it ended as "<mode> root step".
 // It answers how the step ended and its output; exit is empty when the step
 // did not run.
-func runApprovedStep(ctx context.Context, approved func(context.Context) error, runner RootRunner, p Policy, name, mode string, args []string, state string, timeout time.Duration, log func(string)) (exit, out string) {
+func runApprovedStep(ctx context.Context, approved func(context.Context, string) error, runner RootRunner, p Policy, name, mode string, args []string, state string, timeout time.Duration, log func(string)) (exit, out string) {
 	if name == "" {
 		return "", ""
 	}
 	label := mode + " root step"
-	if approved == nil || runner == nil || approved(ctx) != nil {
+	if approved == nil || runner == nil || approved(ctx, name) != nil {
 		log(label + " skipped: not approved: package=" + p.Package)
 		return "", ""
 	}
@@ -96,21 +94,13 @@ func runStep(ctx context.Context, runner RootRunner, p Policy, name, mode string
 // of its tasks are in the scheduler with exactly the canonical scripts. It
 // runs right after the startup snapshot, whose list found the control task:
 // a get of that id checks it again, and duplicates were refused by that list.
-func liveTasks(ctx context.Context, d *liveDSM, pkg, pd string, inv taskInventory) error {
+func liveTasks(ctx context.Context, d *liveDSM, pkg, pd, ed string, inv taskInventory) error {
 	if !validInventory(pkg, inv) || inv.PolicyDigest != pd {
 		return errors.New("approval inventory")
 	}
-	generated, err := taskscript.Generate(pkg, pd)
+	scripts, err := acceptedScripts(pkg, pd, ed, inv.Tasks)
 	if err != nil {
 		return err
-	}
-	scripts := make([]string, len(inv.Tasks))
-	for i, task := range inv.Tasks {
-		for _, canonical := range generated {
-			if canonical.Kind == task.Kind {
-				scripts[i] = canonical.Script
-			}
-		}
 	}
 	return readBackTasks(ctx, d, inv.Tasks, scripts, true)
 }
@@ -122,17 +112,19 @@ func uninstallDeletesState(path string) bool {
 	return err == nil && strings.TrimSuffix(string(b), "\n") == "delete-state"
 }
 
-// uninstallApproval is live while the package still ships the approved pins
-// and both approval tasks of that policy stand unchanged.
-func uninstallApproval(d *liveDSM, pkg, target, runtime, executorDigest, policyDigest string) func(context.Context) error {
-	return func(ctx context.Context) error {
-		if !samePackagePins(ctx, target, executorDigest, policyDigest) {
-			return errors.New("package pins")
+// uninstallApproval is live while the package still declares the named step
+// program with its approved meaning and both approval tasks of the approved
+// pins stand unchanged.
+func uninstallApproval(d *liveDSM, approved pins, target, runtime string) func(context.Context, string) error {
+	return func(ctx context.Context, name string) error {
+		p, _, ok := evaluateApproval(ctx, approved, target, runtime)
+		if !ok || (name != p.Start && name != p.Stop && name != p.Purge) {
+			return errors.New("step not approved")
 		}
 		inv, err := readTaskInventory(runtime)
 		if err != nil {
 			return err
 		}
-		return liveTasks(ctx, d, pkg, policyDigest, inv)
+		return liveTasks(ctx, d, approved.Policy.Package, approved.PolicyDigest, approved.ExecutorDigest, inv)
 	}
 }

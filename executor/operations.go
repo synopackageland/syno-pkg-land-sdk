@@ -150,7 +150,7 @@ func (e *Executor) handleExtension(ctx context.Context, r Request) Response {
 		return deny("INVALID_REQUEST")
 	}
 	if !contains(e.Policy.Operations, r.Op) {
-		return deny("POLICY_DENIED")
+		return e.excluded(r.Op)
 	}
 	var p Params
 	if len(r.Params) == 0 {

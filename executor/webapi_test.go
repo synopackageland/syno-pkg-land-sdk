@@ -118,7 +118,7 @@ func TestWebAPIFailsClosed(t *testing.T) {
 		{"uid reused", "INELIGIBLE", nil, func(e *Executor, f *webDSM) { f.user.UID++ }},
 		{"app denied", "APP_DENIED", nil, func(e *Executor, f *webDSM) { f.privilegeErr = errors.New("denied") }},
 		{"expired", "DELEGATION_DENIED", nil, func(e *Executor, f *webDSM) { e.Now = func() time.Time { return time.Unix(1060, 0) } }},
-		{"changed profile", "DELEGATION_DENIED", nil, func(e *Executor, f *webDSM) {
+		{"changed profile", "CONSENT_REQUIRED", nil, func(e *Executor, f *webDSM) {
 			p := e.Policy.WebAPI["calendar"]
 			p.Purpose = "Changed purpose"
 			e.Policy.WebAPI["calendar"] = p

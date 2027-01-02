@@ -23,9 +23,47 @@ type approvedTask struct {
 	ScriptDigest string `json:"script_digest"`
 }
 type taskInventory struct {
-	Package      string         `json:"package"`
-	PolicyDigest string         `json:"policy_digest"`
-	Tasks        []approvedTask `json:"tasks"`
+	Package        string         `json:"package"`
+	PolicyDigest   string         `json:"policy_digest"`
+	ExecutorDigest string         `json:"executor_digest,omitempty"`
+	Tasks          []approvedTask `json:"tasks"`
+}
+
+// approvalScripts are the scripts a reader accepts per task kind for the
+// approved pins: the current template, then the previous one, which pins the
+// policy only and is accepted for one template generation.
+func approvalScripts(pkg, pd, ed string) (map[string][]string, error) {
+	legacy, err := taskscript.Legacy(pkg, pd)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]string{}
+	if ed != "" {
+		current, err := taskscript.Generate(pkg, pd, ed)
+		if err != nil {
+			return nil, err
+		}
+		for _, task := range current {
+			out[task.Kind] = append(out[task.Kind], task.Script)
+		}
+	}
+	for _, task := range legacy {
+		out[task.Kind] = append(out[task.Kind], task.Script)
+	}
+	return out, nil
+}
+
+// acceptedScripts lists, in inventory order, the scripts accepted for each task.
+func acceptedScripts(pkg, pd, ed string, tasks []approvedTask) ([][]string, error) {
+	scripts, err := approvalScripts(pkg, pd, ed)
+	if err != nil {
+		return nil, err
+	}
+	out := make([][]string, len(tasks))
+	for i, task := range tasks {
+		out[i] = scripts[task.Kind]
+	}
+	return out, nil
 }
 
 func hashBytes(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
@@ -90,7 +128,7 @@ func listedControlID(ctx context.Context, d *liveDSM, name string) (int, error) 
 // second one (117 DUPLICATE_PRIMARY_KEY). Task Scheduler names repeat, so
 // the control task is listed for its id; cached gets the id an earlier list
 // showed instead, and lists again when that id is gone or names another task.
-func taskReference(ctx context.Context, d *liveDSM, task approvedTask, expected string, cached bool) (string, string, map[string]any, error) {
+func taskReference(ctx context.Context, d *liveDSM, task approvedTask, accepted []string, cached bool) (string, string, map[string]any, error) {
 	api, version := "SYNO.Core.EventScheduler", "1"
 	ref := map[string]any{"task_name": task.Name}
 	boot := task.Kind == "boot"
@@ -120,7 +158,7 @@ func taskReference(ctx context.Context, d *liveDSM, task approvedTask, expected 
 			func() (json.RawMessage, error) { return d.call(ctx, api, "get", "3", "", ref) })
 	}
 	if cached && !boot && !sameControlTask(b, err, task.Name, ref["id"].(int)) {
-		return taskReference(ctx, d, task, expected, false)
+		return taskReference(ctx, d, task, accepted, false)
 	}
 	if err != nil {
 		return "", "", nil, err
@@ -154,7 +192,7 @@ func taskReference(ctx context.Context, d *liveDSM, task approvedTask, expected 
 		}
 		script = got.Extra.Script
 	}
-	if script != expected || hashBytes([]byte(script)) != task.ScriptDigest {
+	if !contains(accepted, script) {
 		return "", "", nil, errors.New("task script mismatch")
 	}
 	if !boot {
@@ -181,7 +219,7 @@ func sameControlTask(b json.RawMessage, err error, name string, id int) bool {
 // readBackTasks checks each task against its script in the scheduler, all at
 // once: each scheduler call can take seconds. It answers the first refusal.
 // cached gets the control task by the id the last list showed.
-func readBackTasks(ctx context.Context, d *liveDSM, tasks []approvedTask, scripts []string, cached bool) error {
+func readBackTasks(ctx context.Context, d *liveDSM, tasks []approvedTask, scripts [][]string, cached bool) error {
 	errs := make([]error, len(tasks))
 	var wg sync.WaitGroup
 	for i, task := range tasks {
@@ -200,48 +238,17 @@ func readBackTasks(ctx context.Context, d *liveDSM, tasks []approvedTask, script
 	return nil
 }
 
-// Setup records are copied into root state only after exact scheduler readback.
-// Package-controlled names can never expand deletion beyond this package's pair.
-func snapshotTasks(ctx context.Context, d *liveDSM, pkg, ed, pd, setupPath, runtime string) error {
-	b, _, err := readLifecycleFile(setupPath, 16384)
+// snapshotTasks reads both approval tasks back under the approved pins and
+// records them in root state. Package files are not read: names and scripts
+// come from the package identity and the pins alone.
+func snapshotTasks(ctx context.Context, d *liveDSM, pkg, ed, pd, runtime string) error {
+	inv, err := canonicalInventory(pkg, pd, ed)
 	if err != nil {
 		return err
 	}
-	var setup struct {
-		Package        string          `json:"package"`
-		ExecutorDigest string          `json:"executorDigest"`
-		PolicyDigest   string          `json:"policyDigest"`
-		Policy         json.RawMessage `json:"policy"`
-		Implementation string          `json:"implementation"`
-		// SDK is the version the CLI built the executor from (CLI 0.9.0 and later).
-		SDK   string `json:"sdk"`
-		Tasks []struct {
-			Kind   string `json:"kind"`
-			Name   string `json:"name"`
-			Header string `json:"header"`
-			Script string `json:"script"`
-		} `json:"tasks"`
-	}
-	if strictJSON(b, &setup) != nil || setup.Package != pkg || setup.ExecutorDigest != ed || setup.PolicyDigest != pd || setup.Implementation != "executor" {
-		return errors.New("setup pins")
-	}
-	generated, err := taskscript.Generate(pkg, pd)
-	if err != nil || len(setup.Tasks) != len(generated) {
-		return errors.New("setup task inventory")
-	}
-	for i, task := range generated {
-		hint := setup.Tasks[i]
-		if hint.Kind != task.Kind || hint.Name != task.Name || hint.Header != task.Header || hint.Script != task.Script {
-			return errors.New("setup task mismatch")
-		}
-	}
-	inv, err := canonicalInventory(pkg, pd)
+	scripts, err := acceptedScripts(pkg, pd, ed, inv.Tasks)
 	if err != nil {
 		return err
-	}
-	scripts := make([]string, len(generated))
-	for i, task := range generated {
-		scripts[i] = task.Script
 	}
 	if err = readBackTasks(ctx, d, inv.Tasks, scripts, false); err != nil {
 		return err
@@ -251,7 +258,7 @@ func snapshotTasks(ctx context.Context, d *liveDSM, pkg, ed, pd, setupPath, runt
 	if previous, readErr := readTaskInventory(runtime); readErr == nil && reflect.DeepEqual(previous, inv) {
 		return nil
 	}
-	b, err = json.Marshal(inv)
+	b, err := json.Marshal(inv)
 	if err != nil {
 		return err
 	}
@@ -281,12 +288,12 @@ func snapshotTasks(ctx context.Context, d *liveDSM, pkg, ed, pd, setupPath, runt
 	return dir.Sync()
 }
 
-// canonicalInventory is the boot and control tasks the CLI creates for this
-// package and policy. Cleanup deletes a task only when its script is exactly
-// the canonical one, so the inventory needs no other evidence.
-func canonicalInventory(pkg, pd string) (taskInventory, error) {
-	inv := taskInventory{Package: pkg, PolicyDigest: pd}
-	generated, err := taskscript.Generate(pkg, pd)
+// canonicalInventory is the boot and control tasks an approval of these pins
+// creates. Cleanup deletes a task only when its script is a canonical one for
+// the pins, so the inventory needs no other evidence.
+func canonicalInventory(pkg, pd, ed string) (taskInventory, error) {
+	inv := taskInventory{Package: pkg, PolicyDigest: pd, ExecutorDigest: ed}
+	generated, err := taskscript.Generate(pkg, pd, ed)
 	if err != nil {
 		return inv, err
 	}
@@ -300,7 +307,7 @@ func canonicalInventory(pkg, pd string) (taskInventory, error) {
 }
 
 // pinnedInventory rebuilds the inventory of an install that has no tasks.json
-// (CLI 0.9.0 wrote a setup.json the snapshot refused) from the approved policy.
+// from the approved runtime.
 func pinnedInventory(ctx context.Context, pkg, runtime string) (taskInventory, error) {
 	if err := trustedTree(runtime); err != nil {
 		return taskInventory{}, err
@@ -309,7 +316,11 @@ func pinnedInventory(ctx context.Context, pkg, runtime string) (taskInventory, e
 	if err != nil {
 		return taskInventory{}, err
 	}
-	return canonicalInventory(pkg, pd)
+	ed, err := digestFile(ctx, filepath.Join(runtime, "executor"), maxExecutorBytes)
+	if err != nil {
+		return taskInventory{}, err
+	}
+	return canonicalInventory(pkg, pd, ed)
 }
 
 // selectionTask is the script of the install-selected scope task the DSM
@@ -408,20 +419,14 @@ func purgeTasks(ctx context.Context, d *liveDSM, pkg string, inv taskInventory, 
 		log("task cleanup skipped: invalid protected inventory")
 		return
 	}
-	generated, err := taskscript.Generate(pkg, inv.PolicyDigest)
+	scripts, err := acceptedScripts(pkg, inv.PolicyDigest, inv.ExecutorDigest, inv.Tasks)
 	if err != nil {
 		log("task cleanup skipped: invalid protected pins")
 		return
 	}
-	for _, task := range inv.Tasks {
-		expected := ""
-		for _, canonical := range generated {
-			if canonical.Kind == task.Kind {
-				expected = canonical.Script
-			}
-		}
+	for i, task := range inv.Tasks {
 		started := time.Now()
-		api, version, ref, err := taskReference(ctx, d, task, expected, false)
+		api, version, ref, err := taskReference(ctx, d, task, scripts[i], false)
 		if err != nil {
 			log("task cleanup skipped: " + task.Kind + " definition mismatch or unavailable")
 			continue

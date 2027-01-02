@@ -34,7 +34,7 @@ func ExecutorRoutes(c ExecutorClient, dataDir string) []api.Route {
 				b, marshalErr := json.Marshal(result)
 				var status map[string]any
 				if marshalErr == nil && json.Unmarshal(b, &status) == nil && status != nil {
-					status["approval"] = diagnostic
+					status["approval_diff"] = diagnostic
 					return status, nil
 				}
 			}

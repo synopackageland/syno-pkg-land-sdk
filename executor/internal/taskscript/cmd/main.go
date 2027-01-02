@@ -8,10 +8,16 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 3 {
+	var tasks []taskscript.Task
+	var err error
+	switch len(os.Args) {
+	case 3:
+		tasks, err = taskscript.Legacy(os.Args[1], os.Args[2])
+	case 4:
+		tasks, err = taskscript.Generate(os.Args[1], os.Args[2], os.Args[3])
+	default:
 		os.Exit(2)
 	}
-	tasks, err := taskscript.Generate(os.Args[1], os.Args[2])
 	if err != nil {
 		os.Exit(1)
 	}

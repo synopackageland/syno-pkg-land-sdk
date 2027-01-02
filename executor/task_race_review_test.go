@@ -24,7 +24,7 @@ func (s *reviewEditDuringDelete) Exec(ctx context.Context, path string, args []s
 }
 func TestReviewPurgeAcceptedAdminRaceLogsRemainingTasksWithoutRetry(t *testing.T) {
 	cmd := &reviewEditDuringDelete{}
-	inv := taskInventory{Package: "TestApp", PolicyDigest: strings.Repeat("b", 64), Tasks: []approvedTask{{Kind: "boot", Name: "TestApp executor boot", ScriptDigest: canonicalTaskDigest(t, "boot")}, {Kind: "control", Name: "TestApp executor control", ScriptDigest: canonicalTaskDigest(t, "control")}}}
+	inv := taskInventory{Package: "TestApp", PolicyDigest: strings.Repeat("b", 64), ExecutorDigest: strings.Repeat("a", 64), Tasks: []approvedTask{{Kind: "boot", Name: "TestApp executor boot", ScriptDigest: canonicalTaskDigest(t, "boot")}, {Kind: "control", Name: "TestApp executor control", ScriptDigest: canonicalTaskDigest(t, "control")}}}
 	logs := []string{}
 	purgeTasks(context.Background(), &liveDSM{Command: cmd}, "TestApp", inv, func(s string) { logs = append(logs, s) })
 	if len(cmd.deleted) != 1 {

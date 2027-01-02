@@ -140,6 +140,9 @@ func (e *Executor) rootEntry(name string) (RootEntry, string) {
 		return RootEntry{}, "INVALID_REQUEST"
 	}
 	entry, ok := e.Policy.Root[name]
+	if !ok && e.pending(func(p PendingEntry) bool { return p.Kind == "root" && p.Name == name }) != nil {
+		return RootEntry{}, "APPROVAL_PENDING"
+	}
 	if !ok || name == e.Policy.Purge || name == e.Policy.Stop || name == e.Policy.Start {
 		return RootEntry{}, "POLICY_DENIED"
 	}
@@ -176,7 +179,7 @@ func (e *Executor) rootRun(ctx context.Context, auth Auth, p Params) Response {
 		code = "POLICY_DENIED"
 	}
 	if code != "" {
-		return deny(code)
+		return e.rootDeny(code, p.Name)
 	}
 	stdin, ok := rootParams(entry, p.RootParams)
 	if !ok {

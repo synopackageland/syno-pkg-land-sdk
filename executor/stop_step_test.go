@@ -58,7 +58,7 @@ func TestTheStopStepGetsStopOrPrepareUpgrade(t *testing.T) {
 	}
 	r := &purgeRunnerStub{}
 	var logs []string
-	rootStop{Approved: func(context.Context) error { return os.ErrPermission }, Runner: r}.run(context.Background(), stopPolicy(), "stop", func(s string) { logs = append(logs, s) })
+	rootStop{Approved: func(context.Context, string) error { return os.ErrPermission }, Runner: r}.run(context.Background(), stopPolicy(), "stop", func(s string) { logs = append(logs, s) })
 	if r.calls != 0 || !reflect.DeepEqual(logs, []string{"stop root step skipped: not approved: package=Demo"}) {
 		t.Fatal(logs)
 	}

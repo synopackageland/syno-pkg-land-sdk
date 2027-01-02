@@ -9,23 +9,23 @@ s=$q/target/executor
 r=/usr/local/etc/synopkgland/$p
 d=$r/runtime
 o="--package $p"
-v(){ echo "$2@POLICY_DIGEST@  ${1}policy.json"|sha256sum -c - >/dev/null||{ logger digest;exit 1;};}
+v(){ echo "@EXECUTOR_DIGEST@  $1executor
+@POLICY_DIGEST@  $1policy.json"|sha256sum -c - >/dev/null;}
 a=purge
 if [ -d $q ];then
-a=stop
+a=start
 [ "$(cat $q/var/executor/control)" != purge ] || { a=purge;[ -e $d ] || [ -L $d ] || { logger purged;exit 0;};}
 else [ -d $r ] || exit 0;fi
 mkdir -p -m 700 $d
 [ "$(find $d -maxdepth 0 -uid 0 -type d -perm 700)" = $d ]
 cd $d
-[ $a = stop ] || { v ./ "";exec ./executor control purge $o;}
-e=$(sed -n 's/^synopkgland_executor_sha256="\([0-9a-f]*\)"$/\1/p' $q/INFO)
-[ ${#e} = 64 ]
-cp $s/executor .executor
-cp $s/policy.json .policy.json
-v . "$e  .executor
-"
+if [ $a = start ]&&cp $s/executor .executor&&cp $s/policy.json .policy.json&&v .;then
 chmod 700 .executor
+rm -f executor.approved withdrawn.json
 for f in executor policy.json;do mv .$f $f;done
 ./executor install-root $o
-./executor control start $o
+else
+rm -f .executor .policy.json
+v ""||{ logger digest;exit 1;}
+fi
+exec ./executor control $a $o

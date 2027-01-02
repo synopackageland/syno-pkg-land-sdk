@@ -320,3 +320,24 @@ func TestStatusRejectsPreviousExecutorPolicy(t *testing.T) {
 		t.Fatalf("stale executor ready: %+v", got)
 	}
 }
+
+// An executor serving the effective policy reports the approved digests and
+// names the package's own pins in approval; its pending entries pass on.
+func TestStatusAcceptsAnExecutorWhoseApprovalNamesThePackagePins(t *testing.T) {
+	for _, c := range []struct {
+		pins, want string
+	}{{"current", "ready"}, {"other", "blocked"}} {
+		client := executor(t, func(Request) string {
+			return `{"ok":true,"result":{"ready":true,"version":"1","disabled":false,"executor_digest":"approved","policy_digest":"approved","approval":{"state":"partial","package_policy_digest":"` + c.pins + `","package_executor_digest":"` + c.pins + `","pending":[{"kind":"webapi","change":"added","profile":"accounts","api":"SYNO.Core.User","method":"set","version":1}],"withdrawn":[]}}}` + "\n"
+		})
+		s := service(t, client)
+		s.ExecutorDigest, s.PolicyDigest = "current", "current"
+		got := s.Status(context.Background(), nil)
+		if got.State != c.want {
+			t.Fatalf("%s: %+v", c.pins, got)
+		}
+		if c.want == "ready" && (len(got.Pending) != 1 || got.Pending[0].Method != "set") {
+			t.Fatalf("pending not passed on: %+v", got)
+		}
+	}
+}

@@ -13,16 +13,21 @@ import (
 // readbackVectors is spec/scheduler/v1/readback.json: the verdict of one
 // scheduler readback, shared with the CLI's DSM window approval.
 type readbackVectors struct {
-	Package              string `json:"package"`
-	PolicyDigest         string `json:"policyDigest"`
-	OutdatedPolicyDigest string `json:"outdatedPolicyDigest"`
-	Cases                []struct {
-		Name   string          `json:"name"`
-		Kind   string          `json:"kind"`
-		List   json.RawMessage `json:"list"`
-		Get    json.RawMessage `json:"get"`
-		Expect string          `json:"expect"`
-	} `json:"cases"`
+	Package                string         `json:"package"`
+	PolicyDigest           string         `json:"policyDigest"`
+	ExecutorDigest         string         `json:"executorDigest"`
+	OutdatedPolicyDigest   string         `json:"outdatedPolicyDigest"`
+	OutdatedExecutorDigest string         `json:"outdatedExecutorDigest"`
+	Cases                  []readbackCase `json:"cases"`
+	TemplateCases          []readbackCase `json:"templateCases"`
+}
+
+type readbackCase struct {
+	Name   string          `json:"name"`
+	Kind   string          `json:"kind"`
+	List   json.RawMessage `json:"list"`
+	Get    json.RawMessage `json:"get"`
+	Expect string          `json:"expect"`
 }
 
 // vectorScheduler answers TaskScheduler list with list and every get with get.
@@ -54,21 +59,31 @@ func TestSchedulerReadbackVectors(t *testing.T) {
 	if err = json.Unmarshal(b, &vectors); err != nil {
 		t.Fatal(err)
 	}
-	current, err := taskscript.Generate(vectors.Package, vectors.PolicyDigest)
+	render := func(tasks []taskscript.Task, err error) []taskscript.Task {
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tasks
+	}
+	current := render(taskscript.Generate(vectors.Package, vectors.PolicyDigest, vectors.ExecutorDigest))
+	outdated := render(taskscript.Generate(vectors.Package, vectors.OutdatedPolicyDigest, vectors.ExecutorDigest))
+	otherExecutor := render(taskscript.Generate(vectors.Package, vectors.PolicyDigest, vectors.OutdatedExecutorDigest))
+	legacy := render(taskscript.Legacy(vectors.Package, vectors.PolicyDigest))
+	legacyOutdated := render(taskscript.Legacy(vectors.Package, vectors.OutdatedPolicyDigest))
+	accepted, err := approvalScripts(vectors.Package, vectors.PolicyDigest, vectors.ExecutorDigest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	outdated, err := taskscript.Generate(vectors.Package, vectors.OutdatedPolicyDigest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range vectors.Cases {
+	for _, c := range append(vectors.Cases, vectors.TemplateCases...) {
 		t.Run(c.Name, func(t *testing.T) {
 			i := map[string]int{"boot": 0, "control": 1}[c.Kind]
 			task := current[i]
 			quote := func(s string) string { q, _ := json.Marshal(s); return string(q[1 : len(q)-1]) }
 			fill := func(raw json.RawMessage) string {
 				s := strings.ReplaceAll(string(raw), "@NAME@", quote(task.Name))
+				s = strings.ReplaceAll(s, "@OUTDATED_EXECUTOR@", quote(otherExecutor[i].Script))
+				s = strings.ReplaceAll(s, "@LEGACY_OUTDATED@", quote(legacyOutdated[i].Script))
+				s = strings.ReplaceAll(s, "@LEGACY@", quote(legacy[i].Script))
 				s = strings.ReplaceAll(s, "@OUTDATED@", quote(outdated[i].Script))
 				return strings.ReplaceAll(s, "@SCRIPT@", quote(task.Script))
 			}
@@ -81,7 +96,7 @@ func TestSchedulerReadbackVectors(t *testing.T) {
 				list = "[]"
 			}
 			approved := approvedTask{Kind: task.Kind, Name: task.Name, ScriptDigest: hashBytes([]byte(task.Script))}
-			_, _, _, err := taskReference(context.Background(), &liveDSM{Command: vectorScheduler{list: list, get: get}}, approved, task.Script, false)
+			_, _, _, err := taskReference(context.Background(), &liveDSM{Command: vectorScheduler{list: list, get: get}}, approved, accepted[task.Kind], false)
 			if (err == nil) != (c.Expect == "ready") {
 				t.Fatalf("expect %s, got error %v", c.Expect, err)
 			}

@@ -16,6 +16,10 @@ export const protocolCodes = {
  "SCOPE_DENIED": {kind: "refusal", retryable: false, httpStatus: 403},
  /** The operation is not in the approved policy. */
  "POLICY_DENIED": {kind: "refusal", retryable: false, httpStatus: 403},
+ /** The package declares this entry, but an administrator has not approved it yet. */
+ "APPROVAL_PENDING": {kind: "refusal", retryable: false, httpStatus: 403},
+ /** The grant does not include this call; the user must consent again. */
+ "CONSENT_REQUIRED": {kind: "refusal", retryable: false, httpStatus: 403},
  /** The socket peer is not the package user or root. */
  "PEER_DENIED": {kind: "refusal", retryable: false, httpStatus: 403},
  /** The delegated user cannot access the path in DSM. */
@@ -136,7 +140,7 @@ export const protocolCodes = {
  "WEBAPI_REPLY_TOO_LARGE": {kind: "refusal", retryable: false, httpStatus: 413},
 } as const
 export type ProtocolCode = keyof typeof protocolCodes
-export type RefusalCode = "AUTH_DENIED" | "INELIGIBLE" | "APP_DENIED" | "ADMIN_REQUIRED" | "DELEGATION_DENIED" | "SCOPE_DENIED" | "POLICY_DENIED" | "PEER_DENIED" | "PERMISSION_DENIED" | "UNKNOWN_OP" | "INVALID_REQUEST" | "REQUEST_TOO_LARGE" | "EXECUTOR_PAUSED" | "EXECUTOR_STARTING" | "STORAGE_ERROR" | "INTERNAL" | "WRITE_FAILED" | "READ_FAILED" | "DSM_FAILED" | "ROOT_FAILED" | "ROOT_TIMEOUT" | "ROOT_BUSY" | "ROOT_STAGING_FULL" | "ROOT_JOB_NOT_FOUND" | "PORTAL_FAILED" | "NO_SPACE" | "SCOPE_APPROVAL_STALE" | "IDENTITY_CHANGED" | "needs-scope-confirmation" | "disabled" | "invalid-destination" | "invalid-size" | "operation-conflict" | "operation-not-found" | "destination-exists" | "invalid-path" | "path-too-deep" | "destination-not-directory" | "name-too-long" | "not-found" | "not-a-file" | "recursive-required" | "recycle-bin-disabled" | "task-not-found" | "too-many-tasks" | "queue-full" | "limit-exceeded" | "WEBAPI_UNCERTAIN" | "WEBAPI_REPLY_TOO_LARGE"
+export type RefusalCode = "AUTH_DENIED" | "INELIGIBLE" | "APP_DENIED" | "ADMIN_REQUIRED" | "DELEGATION_DENIED" | "SCOPE_DENIED" | "POLICY_DENIED" | "APPROVAL_PENDING" | "CONSENT_REQUIRED" | "PEER_DENIED" | "PERMISSION_DENIED" | "UNKNOWN_OP" | "INVALID_REQUEST" | "REQUEST_TOO_LARGE" | "EXECUTOR_PAUSED" | "EXECUTOR_STARTING" | "STORAGE_ERROR" | "INTERNAL" | "WRITE_FAILED" | "READ_FAILED" | "DSM_FAILED" | "ROOT_FAILED" | "ROOT_TIMEOUT" | "ROOT_BUSY" | "ROOT_STAGING_FULL" | "ROOT_JOB_NOT_FOUND" | "PORTAL_FAILED" | "NO_SPACE" | "SCOPE_APPROVAL_STALE" | "IDENTITY_CHANGED" | "needs-scope-confirmation" | "disabled" | "invalid-destination" | "invalid-size" | "operation-conflict" | "operation-not-found" | "destination-exists" | "invalid-path" | "path-too-deep" | "destination-not-directory" | "name-too-long" | "not-found" | "not-a-file" | "recursive-required" | "recycle-bin-disabled" | "task-not-found" | "too-many-tasks" | "queue-full" | "limit-exceeded" | "WEBAPI_UNCERTAIN" | "WEBAPI_REPLY_TOO_LARGE"
 export type OutcomeCode = "OPERATION_CANCELED" | "CANCEL_REQUESTED" | "CLEANUP_PENDING"
 export type ReasonCode = "grant-revoked" | "destination-replaced" | "integration-disabled" | "validation-denied" | "scope-changed" | "storage-error" | "operation-canceled-by-user" | "operation-deadline-exceeded"
 export type ClientCode = "EXECUTOR_UNAVAILABLE" | "APP_STOPPED" | "APP_STARTING" | "EXECUTOR_TIMEOUT" | "EXECUTOR_TOO_LARGE" | "EXECUTOR_PROTOCOL"

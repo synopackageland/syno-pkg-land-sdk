@@ -149,8 +149,8 @@ func compareApproval(old, next []byte, oldDigest, newDigest string, template boo
 
 // Called by the root monitor even while the operation socket is paused.
 // The approved side comes only from the protected runtime. The candidate is
-// explicitly unapproved, hashed here, and bound to the root-owned INFO anchor.
-func approvalReadback(ctx context.Context, pkg, runtime, target, info string) (approvalDifference, error) {
+// explicitly unapproved and hashed here.
+func approvalReadback(ctx context.Context, pkg, runtime, target string) (approvalDifference, error) {
 	target, err := filepath.EvalSymlinks(target)
 	if err != nil {
 		return approvalDifference{}, err
@@ -186,10 +186,6 @@ func approvalReadback(ctx context.Context, pkg, runtime, target, info string) (a
 	if err != nil {
 		return approvalDifference{}, err
 	}
-	anchor, err := executorAnchor(info, rootOwnedReadOnly)
-	if err != nil || ed != anchor {
-		return approvalDifference{}, errors.New("candidate anchor")
-	}
 	plan, _, err := readLifecycleFile(filepath.Join(target, "setup.json"), int(maxPolicyBytes))
 	if err != nil {
 		return approvalDifference{}, err
@@ -203,7 +199,7 @@ func approvalReadback(ctx context.Context, pkg, runtime, target, info string) (a
 	if json.Unmarshal(plan, &setup) != nil || setup.Package != pkg || setup.PolicyDigest != pd || setup.ExecutorDigest != ed || len(setup.Tasks) != 2 {
 		return approvalDifference{}, errors.New("candidate setup")
 	}
-	approved, err := taskscript.Generate(pkg, pd)
+	approved, err := taskscript.Generate(pkg, pd, ed)
 	if err != nil {
 		return approvalDifference{}, err
 	}
