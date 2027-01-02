@@ -63,12 +63,11 @@ listed with. The executor needs only `ready` or not; the window shows the code.
 ## What the tasks pin
 
 Both task scripts embed the package name, the approved policy digest and the
-approved executor digest (`executor/internal/taskscript`). The boot task
-verifies the root-only runtime copies against both digests and starts that
-runtime; it reads nothing from the package except its lifecycle mailbox. The
-control task's `start` installs the package's executor and policy only when
-they match both digests, and otherwise starts the verified runtime; `stop`
-and `purge` use the verified runtime. An executor or policy change therefore
+approved executor digest (`executor/internal/taskscript`). The boot task and
+the control task's `start` install the package's executor and policy only
+when they match both digests, and otherwise start the root-only runtime after
+verifying it against both digests; `stop` and `purge` use the verified
+runtime. An executor or policy change therefore
 takes effect only through an administrator's approval, which replaces both
 tasks (see Approval in `../../protocol/v1`).
 

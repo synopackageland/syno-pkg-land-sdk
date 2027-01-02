@@ -498,14 +498,13 @@ policy is computed again as at any start, `stop` stays paused,
 and `purge` clears state immediately. A root-approved new monitor ignores the
 stop file already present at startup; that exception ends after an absence.
 
-The boot task checks pending purge/package disappearance first. It verifies the
-root-only runtime's executor and policy against both pins and then runs that
-runtime's `control purge` or `control start`; it copies nothing from the
-package. The control task's `start` installs the package's executor and policy
-when both match the pins (then `install-root` and `control start`), and
-otherwise starts the verified runtime; `stop` and `purge` use the verified
-runtime, and `purge` falls back to verified package copies when the runtime
-is gone. Scripts stay within 1 KiB with no percent characters, including the
+The boot task checks pending purge/package disappearance first. The boot task
+and the control task's `start` install the package's executor and policy when
+both match the pins (then `install-root` and `control start`), and otherwise
+start the root-only runtime after verifying it against both pins; a package
+that brings other bytes never reaches root. `stop` and `purge` use the
+verified runtime, and the control task's `purge` falls back to verified
+package copies when the runtime is gone. Scripts stay within 1 KiB with no percent characters, including the
 longest package name. Partial/tampered retained state requires administrator
 review. All nine uninstall wizard locales name the two tasks and disclose the
 retained DSM storage/infrastructure. `inspect`/`status` cleanup guidance is

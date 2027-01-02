@@ -199,7 +199,7 @@ func TestTasksRunOnlyThePinnedExecutor(t *testing.T) {
 		f.write(t, filepath.Join(f.pkg, "INFO"), "synopkgland_executor_sha256=\""+digest(packaged)+"\"\n")
 		return f
 	}
-	t.Run("boot starts the approved runtime and copies nothing", func(t *testing.T) {
+	t.Run("boot keeps the approved runtime when the package brings another executor", func(t *testing.T) {
 		f := setup(t, foreign)
 		calls, err := f.run(t, "boot", "start", pd, ed)
 		if err != nil || calls != "approved control start --package TestApp\n" {
@@ -209,8 +209,19 @@ func TestTasksRunOnlyThePinnedExecutor(t *testing.T) {
 			t.Fatal("boot replaced the approved executor")
 		}
 	})
-	t.Run("boot refuses a runtime other than the pins", func(t *testing.T) {
-		f := setup(t, approved)
+	t.Run("boot installs the package's copies when they are the approved ones", func(t *testing.T) {
+		f := setup(t, foreign)
+		f.write(t, filepath.Join(f.runtime, "executor.approved"), approved)
+		calls, err := f.run(t, "boot", "start", pd, digest(foreign))
+		if err != nil || calls != "foreign install-root --package TestApp\nforeign control start --package TestApp\n" {
+			t.Fatalf("calls %q, error %v", calls, err)
+		}
+		if _, err := os.Lstat(filepath.Join(f.runtime, "executor.approved")); !os.IsNotExist(err) {
+			t.Fatal("the previous approval's record survived")
+		}
+	})
+	t.Run("boot refuses when neither the package nor the runtime has the pins", func(t *testing.T) {
+		f := setup(t, foreign)
 		f.write(t, filepath.Join(f.runtime, "executor"), foreign)
 		calls, err := f.run(t, "boot", "start", pd, ed)
 		if err == nil || calls != "" {
