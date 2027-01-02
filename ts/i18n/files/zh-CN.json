@@ -4,6 +4,7 @@
   "choose": "选择文件夹",
   "confirm": "确认选择",
   "refresh": "刷新文件夹",
+  "retry": "重试",
   "loading": "正在加载…",
   "emptyFolder": "此文件夹为空",
   "roots": "文件夹",

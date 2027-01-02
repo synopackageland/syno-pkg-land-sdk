@@ -20,6 +20,7 @@ import ExecutorSettings from './ExecutorSettings.vue'
 import ExecutorConsent from './ExecutorConsent.vue'
 import type {CapabilityState,CapabilityStatus} from './executor-setup'
 import {ExecutorPreloadKey,ExecutorSetupKey,confirmFailure,lifecycleStatus} from './use-executor-setup'
+import {ShellPageKey} from '../shell/shell-page'
 import {delegateCopy} from './copy'
 import {appLifecycle,lifecycleCopy} from './lifecycle'
 import {useLifecycleRetry} from './use-lifecycle-retry'
@@ -30,7 +31,10 @@ const settingsCtx=computed<Pick<Context,'call'|'webApi'>|undefined>(()=>setup?.c
 const copy=computed(()=>delegateCopy(props.locale))
 const state=ref<CapabilityState|'checking'>('checking'),current=ref<CapabilityStatus>()
 // A context that tells neither its launch nor its host is taken for a window.
-const brand=computed(()=>{const ctx=props.ctx,page=ctx?.fullPage??(ctx?.host?isFullPage({host:ctx.host}):false);return page&&ctx?.displayName?ctx:undefined})
+// Inside AppShell the sidebar (or the phone's bar) names the App; only a full
+// page without the shell names it, inside the card.
+const inShell=inject(ShellPageKey,undefined)!==undefined
+const appName=computed(()=>{const ctx=props.ctx,page=ctx?.fullPage??(ctx?.host?isFullPage({host:ctx.host}):false);return page&&!inShell&&ctx?.displayName?ctx.displayName:undefined})
 function show(next:CapabilityStatus){current.value=next;state.value=next.state}
 let disposed=false,stopReopen:(()=>void)|undefined
 // A later check keeps what is shown until it answers, so the content stays mounted.
@@ -60,10 +64,9 @@ onBeforeUnmount(()=>{disposed=true;stopReopen?.()})
   <slot v-else-if="!setup||state==='ready'" />
   <LoadingArea v-if="setup&&state==='checking'" :text="copy.loading" />
   <div v-else-if="setup&&state!=='ready'" class="executor-approval">
-    <header v-if="brand" class="executor-brand"><img v-if="brand.appIcon" :src="brand.appIcon" alt="" /><span>{{ brand.displayName }}</span></header>
-    <ExecutorSettings v-if="settings" :admin="true" :locale="locale" :ctx="settingsCtx" :initial="current" :purpose="purpose" title="" layout="page" @confirmed="check" />
+    <ExecutorSettings v-if="settings" :admin="true" :locale="locale" :ctx="settingsCtx" :initial="current" :purpose="purpose" title="" layout="page" :app-name="appName" @confirmed="check" />
     <Callout v-else-if="lifecycle" tone="info" role="status">{{ lifecycleCopy(lifecycle,locale) }}</Callout>
-    <ExecutorConsent v-else-if="state==='needs-admin-approval'" :admin="false" :locale="locale" :purpose="purpose" layout="page" />
+    <ExecutorConsent v-else-if="state==='needs-admin-approval'" :admin="false" :locale="locale" :purpose="purpose" layout="page" :app-name="appName" />
     <Callout v-else tone="info">{{ copy.executorBlocked }}</Callout>
   </div>
 </template>
@@ -74,6 +77,4 @@ onBeforeUnmount(()=>{disposed=true;stopReopen?.()})
 .executor-pages { display: contents; }
 .executor-pages.executor-preloading { display: block; position: fixed; inset: 0; visibility: hidden; overflow: hidden; pointer-events: none; }
 .executor-approval { padding: var(--ui-space-6, 24px); }
-.executor-brand { display: flex; align-items: center; gap: var(--ui-space-2, 8px); margin-bottom: var(--ui-space-4, 16px); font-size: var(--ui-font-size-title, 16px); font-weight: 600; color: var(--ui-text); }
-.executor-brand img { width: 24px; height: 24px; }
 </style>

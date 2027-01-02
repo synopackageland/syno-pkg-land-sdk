@@ -73,3 +73,17 @@ for(const [name,component,props,shown] of panels){
  }
 
 }
+
+// A failed File Station check offers Retry in the error's own actions, as every
+// other failed read does.
+test('FilesPage puts Retry in the failed check\'s Callout actions',async()=>{
+ let fail=true
+ const call=vi.fn(async()=>{if(fail)throw {code:'internal'};return {}})
+ const root=await mount(FilesPage,{ctx:{call,locale:'en',reopen:()=>()=>{}}})
+ const retry=root.querySelector<HTMLButtonElement>('[data-files-retry]')!
+ expect(retry.textContent!.trim()).toBe('Retry')
+ expect(retry.closest('[role=alert]')).toBeNull()
+ fail=false;retry.click();await vi.advanceTimersByTimeAsync(0)
+ expect(root.querySelector('[data-files-retry]')).toBeNull()
+ expect(root.querySelector('.files-actions')).not.toBeNull()
+})

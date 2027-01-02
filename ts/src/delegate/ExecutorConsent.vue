@@ -14,7 +14,9 @@ import {profilePurpose} from './profile-purpose'
 import ExecutorUpgrade from './ExecutorUpgrade.vue'
 import type {CapabilityStatus} from './executor-setup'
 import type {ExecutorSetup} from './executor-setup'
-const props=defineProps<{admin:boolean;status?:CapabilityStatus;locale?:string;files?:boolean;purpose?:string;layout?:'page'|'inline';webapiProfiles?:ExecutorSetup['webapiProfiles']}>()
+const props=defineProps<{admin:boolean;status?:CapabilityStatus;locale?:string;files?:boolean;purpose?:string;layout?:'page'|'inline';webapiProfiles?:ExecutorSetup['webapiProfiles']
+ // The App's name over the title, where nothing else on the page names it.
+ appName?:string}>()
 const upgrading=computed(()=>props.status?.code==='task_outdated'||!!props.status?.approval)
 const copy=computed(()=>delegateCopy(props.locale))
 // The SDK's reason and the App's purpose read as one paragraph.
@@ -26,6 +28,7 @@ const points=computed(()=>[copy.value.pointPassword,copy.value.pointLimited,copy
   <span class="executor-consent-icon" aria-hidden="true"><ShieldCheck :size="layout==='page'?24:18" /></span>
   <div class="executor-consent-body">
    <div class="executor-consent-head">
+    <p v-if="appName" class="executor-consent-app" data-consent-app>{{ appName }}</p>
     <p class="executor-consent-title" data-consent-title>{{ admin?(upgrading?copy.upgradeConsentTitle:copy.consentTitle):copy.consentTitleUser }}</p>
     <p class="executor-consent-lead" data-consent-lead>{{ lead }}</p>
     <p v-if="!admin" class="executor-consent-lead executor-consent-ask" data-consent-ask>{{ copy.consentAsk }}</p>
@@ -50,6 +53,7 @@ const points=computed(()=>[copy.value.pointPassword,copy.value.pointLimited,copy
 .executor-consent-body {display:flex;flex-direction:column;gap:var(--ui-space-4,16px);min-width:0;}
 .executor-consent-title {margin:6px 0 var(--ui-space-1,4px);font-size:var(--ui-font-size-lg,14px);font-weight:600;line-height:var(--ui-line-height,20px);color:var(--ui-text);}
 /* Essential text keeps the full foreground; DSM's muted token is below 4.5:1. */
+.executor-consent-app {margin:0;font-size:var(--ui-font-size-sm,12px);line-height:16px;color:var(--ui-text-secondary);}
 .executor-consent-lead {margin:0;font-size:var(--ui-font-size,13px);line-height:var(--ui-line-height,20px);color:var(--ui-text);text-wrap:pretty;}
 .executor-consent-ask {margin-top:var(--ui-space-2,8px);}
 /* The page card: icon over a centred heading, the form below it at reading width. */

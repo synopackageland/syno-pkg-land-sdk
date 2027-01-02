@@ -182,3 +182,29 @@ test('the App\'s tab stays mounted when the platform tab comes or goes',async()=
  expect(second.value).toBe('typed meanwhile')
  expect(two.root.querySelector('[data-app-settings] [data-settings-tab=general]')).not.toBeNull()
 },20000)
+
+// The executor's section shows for an administrator only while there is
+// something to do; background saves show for every user of an App that has
+// them; both come before the portal, the server log last.
+test('the platform tab takes the executor approval and background saves, each only when it has something',async()=>{
+ const tabs=[{id:'general',title:'General'}],general={'tab-general':()=>h('p','General')}
+ const executor=(state:string)=>({status:async()=>({state}),authorize:async()=>({state:'ready'}),control:async()=>({state:'ready'})})
+ const call=(saves:boolean)=>vi.fn(async(method:string)=>{
+  if(method==='delegate.status'&&saves)return {lifetime:'until-revoked',destinations:['exports']}
+  throw {code:'unknown_method'}
+ })
+ const admin={name:'admin',isAdmin:true},user={name:'alice',isAdmin:false}
+ // Ready: nothing to do, no section and no tab for it.
+ expect((await mount({tabs,ctx:{locale:'en',user:admin,executor:executor('ready'),call:call(false)}},general)).tabs()).toEqual([])
+ // Approval needed: the administrator's section.
+ const approval=await mount({tabs,ctx:{locale:'en',user:admin,executor:executor('needs-admin-approval'),call:call(false)}},general)
+ expect(approval.tabs()).toEqual(['general','platform'])
+ expect(approval.root.querySelector('[data-settings-tab=platform] [data-executor-consent]')).not.toBeNull()
+ // An ordinary user is never asked to approve here.
+ expect((await mount({tabs,ctx:{locale:'en',user,executor:executor('needs-admin-approval'),call:call(false)}},general)).tabs()).toEqual([])
+ // Background saves, for an ordinary user too, before the portal.
+ const saves=await mount({tabs,ctx:{locale:'en',user,portal,executor:executor('ready'),call:call(true)}},general)
+ expect(saves.tabs()).toEqual(['general','platform'])
+ const sections=Array.from(saves.root.querySelectorAll('[data-settings-tab=platform] [data-ui-settings-title]')).map(t=>t.textContent!.trim())
+ expect(sections).toEqual(['Background saves','title'])
+},30000)

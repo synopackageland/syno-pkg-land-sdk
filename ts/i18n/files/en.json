@@ -4,6 +4,7 @@
   "choose": "Choose folder",
   "confirm": "Confirm selection",
   "refresh": "Refresh folders",
+  "retry": "Retry",
   "loading": "Loading…",
   "emptyFolder": "This folder is empty",
   "roots": "Folders",

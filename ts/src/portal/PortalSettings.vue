@@ -4,7 +4,7 @@ const pageRemovals=new WeakMap<PortalAccess,'removedFromPage'|'removalUnconfirme
 </script>
 <script setup lang="ts">
 import {computed,onBeforeUnmount,onMounted,ref} from 'vue'
-import {Button,Callout,Dialog,Form,FormItem,Input,Link,SettingsRow,SettingsSection,Skeleton,Space} from '@synopackageland/ui'
+import {Button,Callout,Dialog,Form,FormItem,Input,Link,SettingsSection,Skeleton,Space} from '@synopackageland/ui'
 import type {PortalAccess,PortalStatus} from '../context'
 import {useExecutorSetup} from '../delegate/use-executor-setup'
 // SDK text in DSM's language comes with ctx.portal; DSM decides who may change the alias.
@@ -111,7 +111,11 @@ onBeforeUnmount(()=>{disposed=true})
   <Link href="/" external>{{ m.openDesktop }}</Link>
  </SettingsSection>
  <SettingsSection v-else-if="status||reading" :title="m.title" :description="note" :collapsible="false" :aria-busy="busy||!status">
-  <template v-if="!status"><SettingsRow v-for="([label,height],i) in [[linkLabel,'20px'],[m.alias,'32px']]" :key="i" :label="label" data-placeholder-row><Skeleton width="16rem" :height="height" /></SettingsRow></template>
+  <Form v-if="!status" class="portal-form">
+   <FormItem :label="linkLabel" text-only data-placeholder-row><Skeleton width="16rem" height="20px" /></FormItem>
+   <FormItem :label="m.alias" data-placeholder-row><Skeleton width="16rem" height="28px" /></FormItem>
+   <FormItem :label="false" inset data-placeholder-row><Skeleton width="10rem" height="20px" /></FormItem>
+  </Form>
   <Form v-else class="portal-form" @submit.prevent="run(()=>portal.apply(alias))">
    <FormItem v-if="status.state==='active'" :label="linkLabel" field-width="full" text-only>
     <Space align-items="center" spacing="compact" wrap>

@@ -28,7 +28,7 @@ onBeforeUnmount(()=>{disposed=true;unsubscribe?.();provider.dispose()})
 </script>
 <template>
  <Callout v-if="lifecycle" tone="info" role="status">{{ lifecycleCopy(lifecycle,ctx.locale) }}</Callout>
- <Callout v-if="error" tone="danger"><span role="alert">{{ nasErrorCopy(error,nasCopy(ctx.locale),ctx.locale,ctx.displayName) }}</span><Button variant="secondary" @click="check">{{ nasCopy(ctx.locale).refresh }}</Button></Callout>
+ <Callout v-if="error" tone="danger"><span role="alert">{{ nasErrorCopy(error,nasCopy(ctx.locale),ctx.locale,ctx.displayName) }}</span><template #actions><Button variant="secondary" data-files-retry @click="check">{{ nasCopy(ctx.locale).retry }}</Button></template></Callout>
  <SettingsSection v-if="ready" :title="nasCopy(ctx.locale).title" :collapsible="false">
   <div class="files-actions"><Button variant="secondary" @click="mode='folder';open=true">{{ nasCopy(ctx.locale).choose }}</Button><Button variant="secondary" @click="mode='file';open=true">{{ nasCopy(ctx.locale).chooseFile }}</Button></div>
   <p v-if="selected" class="files-path" role="status"><PathDisplay :path="selected" /></p>

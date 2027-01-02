@@ -30,10 +30,14 @@ slot with `SettingsSection`s; a section registers its draft with
 `useSettingsDraft({dirty, apply, reset, invalid?})`, and the tab gets one
 footer, Reset then Apply, that resets or applies every changed section in
 order (`apply` resolving `false` stops there). The last tab, Advanced, is the
-platform's: the Application Portal (`ctx.portal`), the Shared Folders
-(`sharedFolders`, administrators) and the server log details (`logDetails`,
-administrators, when the backend serves them), shown only when one of them has
-something for this user. With one tab in all there is no tab strip. `refresh()`
+platform's, each part shown only when it has something for this user, what
+the user acts on first: the executor's approval (`ctx.executor`,
+administrators, only while it needs approval or is blocked; ready, nothing),
+the background save folder (`delegate.status` with destinations, every user;
+`sample-save` adds the template's sample button), the Application Portal
+(`ctx.portal`), the Shared Folders (`sharedFolders`, administrators) and the
+server log details (`logDetails`, administrators, when the backend serves
+them). With one tab in all there is no tab strip. `refresh()`
 reads the platform's panels again and leaves the App's drafts.
 
 ```vue
@@ -46,6 +50,12 @@ reads the platform's panels again and leaves the App's drafts.
 `PortalSettings`, `SharedFolderSettings` and `ServerLogSettings` stay exported
 for an App that places them itself. None of them draws a main (blue) button:
 each acts at once, so the page's Apply stays the only one.
+
+`AppShell`'s account row (a full page) signs out of DSM through the host. An
+App with its own standalone sign-in passes its session, `:session="login"`
+(`createSession`): while someone is signed in to it, the row shows that user
+and its sign-out calls `logout()`, and the App's `denied` page then offers
+sign-in again. The App needs no sign-out button of its own.
 
 ## Loading components on demand
 
