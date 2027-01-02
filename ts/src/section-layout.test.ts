@@ -119,14 +119,28 @@ test('LoginPage: the introduction is the description',async()=>{
  const root=await mount(LoginPage,{session,locale:'en'})
  expect(description(root)).toBe(identityCopy('en').intro)
 })
-test('PortalSettings: registering the entry, or opening Control Panel, is the footer',async()=>{
+// Enabling the entry, or the way to Control Panel, is the section's last row
+// (the tools row), after any fields, never a field of its own; the section has
+// no footer. With no field above it, the row starts at the section's edge.
+test('PortalSettings: registering the entry, or opening Control Panel, is the last row',async()=>{
  const base:PortalStatus={state:'inactive',canManage:true,controlPanel:true,defaultAlias:'demo'}
  const portal=(status:PortalStatus)=>({messages:new Proxy({},{get:(_,k)=>String(k)}),status:async()=>status,apply:never,disable:never,register:never,unregister:never,openControlPanel(){}}) as unknown as PortalAccess
- const button=(root:Element,label:string)=>Array.from(root.querySelectorAll('button')).find(b=>b.textContent?.trim()===label)!
+ const tools=(root:Element)=>root.querySelector('[data-portal-tools]')!
+ const lastRow=(root:Element)=>Array.from(root.querySelectorAll('[data-form-item]')).at(-1)
  const entry=await mount(PortalSettings,{portal:portal({...base,entry:'unregistered'})})
- expect(inFooter(entry,button(entry,'register'))).toBe(true)
+ const register=Array.from(tools(entry).querySelectorAll('button')).find(b=>b.textContent?.trim()==='register')
+ expect(register).toBeDefined()
+ expect(lastRow(entry)).toBe(tools(entry))
+ expect(tools(entry).hasAttribute('data-inset')).toBe(false)
+ expect(entry.querySelector('[data-ui-settings-footer]')).toBeNull()
  const viewer=await mount(PortalSettings,{portal:portal({...base,canManage:false})})
- expect(inFooter(viewer,button(viewer,'controlPanel'))).toBe(true)
+ expect(tools(viewer).querySelector('[data-portal-control-panel]')?.textContent?.trim()).toBe('controlPanel')
+ expect(lastRow(viewer)).toBe(tools(viewer))
+ expect(viewer.querySelector('[data-ui-settings-footer]')).toBeNull()
+ // An administrator's way to Control Panel follows the alias on the value column.
+ const admin=await mount(PortalSettings,{portal:portal(base)})
+ expect(lastRow(admin)).toBe(tools(admin))
+ expect(tools(admin).hasAttribute('data-inset')).toBe(true)
 })
 test('PortalSettings: the state note is the description',async()=>{
  const base:PortalStatus={state:'inactive',canManage:true,controlPanel:true,defaultAlias:'demo'}
